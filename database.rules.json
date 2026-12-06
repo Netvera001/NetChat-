@@ -11,7 +11,10 @@
         "lastSeen": {
           ".validate": "newData.isNumber()"
         }
-      }
+      },
+      ".indexOn": [
+        "online"
+      ]
     },
     "typing": {
       "$conversationId": {

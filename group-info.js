@@ -652,7 +652,7 @@ async function leaveGroup() {
 async function deleteGroup() {
   if (!isCreator()) return toast("Only the group creator can delete this group");
   try {
-    await updateDoc(groupRef(), { groupDeleted: true, deletedAt: serverTimestamp(), deletedBy: me() });
+    await updateDoc(groupRef(), { groupDeleted: true, deletedAt: serverTimestamp() });
     closeGroupInfo();
     $("#closeChatBtn")?.click();
     toast("Group deleted for everyone");

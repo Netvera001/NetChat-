@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="X-UA-Compatible" content="ie=edge">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>NetChat — Create your account</title>
 <link rel="stylesheet" href="css/material-icons.css">
-<link rel="stylesheet" href="auth.css">
-
+<link rel="stylesheet" href="auth.css?v=20261115a">
 </head>
-<body>
+<body data-account-state="signed-out">
 
 <div class="bg-grid"></div>
 <div class="orb orb-1"></div>
@@ -25,123 +25,141 @@
         <div class="pulse-dot"></div>
     </header>
 
-    <h2 class="auth-title">Create your account</h2>
-    <p class="auth-sub">Join the neon conversation <span class="spark">✦</span></p>
+    <!-- ============ VIEW: checking the session ============ -->
+    <section id="checkingView" class="state-view" hidden aria-live="polite">
+        <div class="state-spinner" aria-hidden="true"></div>
+        <h2 class="auth-title" id="checkingTitle">Checking your account…</h2>
+        <p class="auth-sub" id="checkingText">One moment while we confirm your session.</p>
+    </section>
 
-    <!-- Profile picture -->
-    <div class="avatar-row">
-        <div class="avatar-upload" id="avatarZone" role="button" tabindex="0" aria-label="Upload profile picture">
-            <div class="avatar-ring">
-                <div class="avatar-inner" id="avatarInner">
-                    <span class="material-symbols-outlined">person</span>
-                </div>
-            </div>
-            <div class="avatar-badge"><span class="material-symbols-outlined">photo_camera</span></div>
-        </div>
-    </div>
-    <p class="avatar-hint">Tap to add a profile picture</p>
-    <p class="avatar-upload-status" id="avatarUploadStatus" aria-live="polite"></p>
-    <input type="file" id="avatarFile" accept="image/*" hidden>
+    <!-- ============ VIEW: verification pending / retry ============ -->
+    <section id="pendingView" class="state-view" hidden>
+        <div class="state-icon warn" id="pendingIcon"><span class="material-symbols-outlined">mark_email_unread</span></div>
+        <h2 class="auth-title" id="pendingTitle">Verify your email</h2>
+        <p class="auth-sub" id="pendingText"></p>
+        <div class="nc-banner" id="pendingBanner" hidden></div>
 
-    <form id="signupForm" novalidate>
-
-        <!-- Full name -->
-        <div class="field" id="nameField">
-            <label for="fullName">Full name</label>
-            <div class="glass">
-                <span class="material-symbols-outlined">person</span>
-                <input type="text" id="fullName" placeholder="Ada Lovelace" autocomplete="name">
-            </div>
-            <p class="note" id="nameNote"></p>
-        </div>
-
-
-
-        <!-- Email -->
-        <div class="field" id="emailField">
-            <label for="email">Email</label>
-            <div class="glass">
-                <span class="material-symbols-outlined">mail</span>
-                <input type="email" id="email" placeholder="you@netchat.app" autocomplete="email">
-            </div>
-            <p class="note" id="emailNote"></p>
-        </div>
-
-        <!-- Password -->
-        <div class="field" id="passField">
-            <label for="password">Password</label>
-            <div class="glass">
-                <span class="material-symbols-outlined">lock</span>
-                <input type="password" id="password" placeholder="••••••••" autocomplete="new-password">
-                <button type="button" class="eye-btn" data-eye="password" aria-label="Show or hide password">
-                    <span class="material-symbols-outlined">visibility</span>
-                </button>
-            </div>
-            <div class="meter" id="meter"><i></i><i></i><i></i><i></i></div>
-            <p class="meter-label" id="meterLabel"></p>
-        </div>
-
-        <!-- Confirm password -->
-        <div class="field" id="confirmField">
-            <label for="confirm">Confirm password</label>
-            <div class="glass" id="confirmWrap">
-                <span class="material-symbols-outlined">lock_reset</span>
-                <input type="password" id="confirm" placeholder="••••••••" autocomplete="new-password">
-                <button type="button" class="eye-btn" data-eye="confirm" aria-label="Show or hide password">
-                    <span class="material-symbols-outlined">visibility</span>
-                </button>
-            </div>
-            <p class="note" id="matchNote"></p>
-        </div>
-
-        <!-- Terms + Remember me -->
-        <div class="form-row">
-            <label class="check-wrap" id="termsWrap">
-                <input type="checkbox" id="terms">
-                <span class="check-box"><span class="material-symbols-outlined">check</span></span>
-                <span class="txt">I agree to the <a id="termsLink">Terms of Service</a> &amp; <a id="privacyLink">Privacy Policy</a></span>
-            </label>
-            <label class="switch-wrap">
-                <input type="checkbox" id="remember" checked>
-                <span class="switch-track"></span>
-                <span>Remember me</span>
-            </label>
-        </div>
-
-        <section id="verifyNotice" class="verify-notice" hidden aria-live="polite" style="margin:14px 0;padding:14px;border:1px solid rgba(120,140,255,.35);border-radius:14px;background:rgba(100,120,255,.09);color:inherit">
-            <strong style="display:block;margin-bottom:6px">Verify your email to continue</strong>
-            <p id="verifyNoticeText" style="margin:0 0 12px;line-height:1.5"></p>
-            <button type="button" id="resendVerifyBtn" class="submit-btn" style="width:100%"><span class="btn-text">Resend verification email</span></button>
-        </section>
-
-        <button class="submit-btn" type="submit" id="createBtn">
-            <span class="btn-text">Create Account →</span>
+        <button type="button" class="submit-btn" id="checkVerifiedBtn">
+            <span class="btn-text">I've verified my email</span>
             <span class="spinner"></span>
         </button>
-        <p class="login-link">Already on NetChat? <a href="#login" id="loginToggle">Log in</a></p>
-        <p class="login-link" id="forgotWrap" hidden><a href="#reset" id="forgotPassword">Forgot password?</a></p>
-    </form>
+        <button type="button" class="ghost-btn" id="resendBtn">
+            <span class="btn-text">Resend verification email</span>
+        </button>
+        <button type="button" class="ghost-btn" id="retryProfileBtn" hidden>
+            <span class="btn-text">Retry creating my profile</span>
+        </button>
+        <p class="login-link"><a href="#" id="pendingSignOut">Use a different account</a></p>
+    </section>
+
+    <!-- ============ VIEW: sign-up / log-in form ============ -->
+    <div id="formView">
+        <h2 class="auth-title" id="authTitle">Create your account</h2>
+        <p class="auth-sub" id="authSub">Join the neon conversation <span class="spark">✦</span></p>
+
+        <div class="nc-banner" id="formBanner" hidden></div>
+
+        <!-- Profile picture -->
+        <div class="avatar-row" id="avatarRow">
+            <div class="avatar-upload" id="avatarZone" role="button" tabindex="0" aria-label="Upload profile picture">
+                <div class="avatar-ring">
+                    <div class="avatar-inner" id="avatarInner">
+                        <span class="material-symbols-outlined">person</span>
+                    </div>
+                </div>
+                <div class="avatar-badge"><span class="material-symbols-outlined">photo_camera</span></div>
+            </div>
+        </div>
+        <p class="avatar-hint" id="avatarHint">Tap to add a profile picture (optional)</p>
+        <p class="avatar-upload-status" id="avatarUploadStatus" role="status" aria-live="polite"></p>
+        <input type="file" id="avatarFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+
+        <form id="signupForm" novalidate>
+
+            <!-- Full name -->
+            <div class="field" id="nameField">
+                <label for="fullName">Full name</label>
+                <div class="glass">
+                    <span class="material-symbols-outlined">person</span>
+                    <input type="text" id="fullName" placeholder="Ada Lovelace" autocomplete="name" maxlength="80">
+                </div>
+                <p class="note" id="nameNote"></p>
+            </div>
+
+            <!-- Email -->
+            <div class="field" id="emailField">
+                <label for="email">Email</label>
+                <div class="glass">
+                    <span class="material-symbols-outlined">mail</span>
+                    <input type="email" id="email" placeholder="you@netchat.app" autocomplete="email" inputmode="email" autocapitalize="off">
+                </div>
+                <p class="note" id="emailNote"></p>
+            </div>
+
+            <!-- Password -->
+            <div class="field" id="passField">
+                <label for="password">Password</label>
+                <div class="glass">
+                    <span class="material-symbols-outlined">lock</span>
+                    <input type="password" id="password" placeholder="••••••••" autocomplete="new-password">
+                    <button type="button" class="eye-btn" data-eye="password" aria-label="Show password">
+                        <span class="material-symbols-outlined">visibility</span>
+                    </button>
+                </div>
+                <div class="meter" id="meter"><i></i><i></i><i></i><i></i></div>
+                <p class="meter-label" id="meterLabel"></p>
+            </div>
+
+            <!-- Confirm password -->
+            <div class="field" id="confirmField">
+                <label for="confirm">Confirm password</label>
+                <div class="glass" id="confirmWrap">
+                    <span class="material-symbols-outlined">lock_reset</span>
+                    <input type="password" id="confirm" placeholder="••••••••" autocomplete="new-password">
+                    <button type="button" class="eye-btn" data-eye="confirm" aria-label="Show password">
+                        <span class="material-symbols-outlined">visibility</span>
+                    </button>
+                </div>
+                <p class="note" id="matchNote"></p>
+            </div>
+
+            <!-- Terms + Remember me -->
+            <div class="form-row">
+                <label class="check-wrap" id="termsWrap">
+                    <input type="checkbox" id="terms">
+                    <span class="check-box"><span class="material-symbols-outlined">check</span></span>
+                    <span class="txt">I agree to the <a id="termsLink" href="#">Terms of Service</a> &amp; <a id="privacyLink" href="#">Privacy Policy</a></span>
+                </label>
+                <label class="switch-wrap">
+                    <input type="checkbox" id="remember" checked>
+                    <span class="switch-track"></span>
+                    <span>Remember me</span>
+                </label>
+            </div>
+
+            <button class="submit-btn" type="submit" id="createBtn">
+                <span class="btn-text">Create Account →</span>
+                <span class="spinner"></span>
+            </button>
+            <p class="login-link" id="switchModeWrap">Already on NetChat? <a href="#login" id="loginToggle">Log in</a></p>
+            <p class="login-link" id="forgotWrap" hidden><a href="#reset" id="forgotPassword">Forgot password?</a></p>
+        </form>
+    </div>
 </main>
 
-<!-- Main app placeholder (shown after signup) -->
-<section class="main-app" id="mainApp" hidden>
-    <h1>✦ Welcome to NetChat</h1>
-    <p>Your account is ready. Time to light up the chat.</p>
-</section>
-
-<!-- Success overlay -->
-<div class="done-overlay" id="doneOverlay">
+<!-- Success overlay: shown ONLY after Firebase confirmed the email AND the Firestore profile exists -->
+<div class="done-overlay" id="doneOverlay" role="status" aria-live="polite">
     <div class="done-check"><span class="material-symbols-outlined">check</span></div>
-    <h2>Welcome to NetChat!</h2>
-    <p>Your account is ready. Time to light up the chat.</p>
+    <h2 id="doneTitle">Account created successfully</h2>
+    <p id="doneText">Your email is verified. Taking you into NetChat…</p>
 </div>
 
 <!-- Toast -->
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- Policy modal -->
 <div class="modal-backdrop" id="policyModal">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal-head">
             <h3 id="modalTitle">Terms of Service</h3>
             <button class="modal-close" id="modalClose" aria-label="Close">
@@ -155,17 +173,6 @@
     </div>
 </div>
 
-<script type="module" src="auth.js"></script>
+<script type="module" src="auth.js?v=20261115a"></script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-

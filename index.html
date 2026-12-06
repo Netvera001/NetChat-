@@ -6,6 +6,11 @@
   <meta http-equiv="X-UA-Compatible" content="ie=edge">
   <title>NetChat</title>
   <meta name="theme-color" content="#071923">
+  <!-- Auth gate: the app stays invisible until script.js confirms a signed-in user whose email Firebase
+       reports as verified. If scripts fail to load, the page stays blank (fail closed). -->
+  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
+  <script>document.documentElement.classList.add("nc-auth-pending")</script>
+  <script>try{var r=new URLSearchParams(location.search).get("ref");if(r&&/^[A-Za-z0-9]{6,16}$/.test(r))localStorage.setItem("nx:pendingRef",r.toUpperCase())}catch(e){}</script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/netchat-192.png">
   <link rel="stylesheet" href="css/material-icons.css">
@@ -15,7 +20,9 @@
   <link rel="stylesheet" href="style.css?v=20261111a">
   
   <link rel="stylesheet" href="netchat-upgrades.css?v=20261111a">
+<link rel="stylesheet" href="netchat-complete.css?v=20261124a">
   <link rel="stylesheet" href="voice-note-fix.css?v=20261111a">
+  
   <link rel="stylesheet" href="vera.css?v=20261111a">
 
 </head>
@@ -1261,6 +1268,9 @@
 <script type="module" src="script.js?v=20261111a"></script>
 
 <script type="module" src="netchat-upgrades.js?v=20261111a"></script>
+<script type="module" src="netchat-avatar-fallback.js?v=1"></script>
+<script type="module" src="netchat-complete.js?v=20261206b"></script>
+<script type="module" src="netchat-account-guard.js?v=1"></script>
 <script src="emoji-picker-bridge.js?v=20261111a" defer></script>
 <script src="vera-config.js?v=20261111a"></script>
 <script type="module" src="vera.js?v=20261111a"></script>

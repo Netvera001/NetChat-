@@ -370,3 +370,36 @@ body {
 
 
 [hidden] { display: none !important; }
+
+/* ============ NetChat auth overhaul (v20261115a) ============ */
+[hidden] { display: none !important; }
+
+/* Message banners — red errors, green success, amber warnings/pending, blue info */
+.nc-banner { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; line-height: 1.5; border: 1px solid; text-align: left; }
+.nc-banner.error   { color: #fda4af; background: rgba(248,113,113,.10); border-color: rgba(248,113,113,.45); }
+.nc-banner.success { color: #6ee7b7; background: rgba(52,211,153,.10);  border-color: rgba(52,211,153,.45); }
+.nc-banner.warning { color: #fcd34d; background: rgba(251,191,36,.10);  border-color: rgba(251,191,36,.45); }
+.nc-banner.info    { color: #7dd3fc; background: rgba(56,189,248,.10);  border-color: rgba(56,189,248,.42); }
+.toast.warning { color: #fcd34d; border-color: rgba(251,191,36,.48); }
+
+/* State views (checking / pending) */
+.state-view { text-align: center; }
+.state-view .auth-title, .state-view .auth-sub { text-align: center; }
+.state-view .auth-sub { line-height: 1.55; }
+.state-icon { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; margin: 4px auto 16px; border: 1px solid; }
+.state-icon .material-symbols-outlined { font-size: 32px; }
+.state-icon.warn { color: #fcd34d; background: rgba(251,191,36,.10); border-color: rgba(251,191,36,.45); }
+.state-icon.bad  { color: #fda4af; background: rgba(248,113,113,.10); border-color: rgba(248,113,113,.45); }
+.state-spinner { width: 38px; height: 38px; margin: 14px auto 18px; border-radius: 50%; border: 4px solid rgba(255,255,255,.18); border-top-color: var(--wa-neon-blue); border-right-color: var(--wa-neon-purple); animation: spin .8s linear infinite; }
+
+.ghost-btn { width: 100%; margin-top: 12px; padding: 13px; border-radius: 15px; cursor: pointer; font: 700 14px inherit; font-family: inherit; color: var(--wa-text-primary); background: var(--wa-glass-bg); border: 1px solid var(--wa-glass-border); transition: background .2s, opacity .2s; }
+.ghost-btn:hover:not(:disabled) { background: rgba(255,255,255,.09); }
+.ghost-btn:disabled { opacity: .6; cursor: not-allowed; }
+.ghost-btn.loading { cursor: wait; }
+.state-view .submit-btn { margin-top: 8px; }
+
+/* Success overlay: green check + green heading (only after the profile is confirmed) */
+.done-check { background: linear-gradient(135deg, #34d399, #10b981) !important; color: #04281e !important; border-color: rgba(52,211,153,.7) !important; box-shadow: 0 0 40px rgba(52,211,153,.45) !important; }
+.done-overlay h2 { color: #6ee7b7; }
+
+@media (prefers-reduced-motion: reduce) { .state-spinner, .avatar-upload.uploading::after { animation-duration: 2.4s; } }

@@ -2,7 +2,7 @@ let messagesUnsubscribe = null;
 const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import { app, auth } from "./firebase-core.js";   // single shared Firebase app + Auth instance
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
   getFirestore,
@@ -24,7 +24,8 @@ import {
   arrayRemove,
   deleteDoc,
   deleteField,
-  writeBatch
+  writeBatch,
+  limit
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 import {
@@ -36,7 +37,7 @@ import {
   serverTimestamp as rtdbServerTimestamp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 
-import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+import { onAuthStateChanged, signOut, reload } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 
 // Global Window Bindings
 window.netChatUpdateDoc = updateDoc;
@@ -317,17 +318,6 @@ if (!window.netChatUserReady) {
   });
 }
 
-const firebaseConfig = {
-  apiKey: "AIzaSyCbwcl2SX_oogemIA4Z9pdZmhBAPXQDzA4",
-  authDomain: "example-48a2b.firebaseapp.com",
-  projectId: "example-48a2b",
-  storageBucket: "example-48a2b.firebasestorage.app",
-  messagingSenderId: "242187342146",
-  appId: "1:242187342146:web:2c9861750c9a69d45bb8db",
-  measurementId: "G-K4BJ5VLEFS"
-};
-
-const app = initializeApp(firebaseConfig);
 window.netChatFirebaseApp = app;
 // Shared HTML escaping helper for group-management callbacks defined outside feature closures.
 window.safe = window.safe || ((v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
@@ -356,124 +346,155 @@ try {
 window.netChatDB = db;
 const placeholder = document.querySelector(".in");
 
-const auth = getAuth(app);
 window.netChatAuth = auth;
 const realtimeDB = getDatabase(app);
 window.netChatRealtimeDB = realtimeDB;
 
+/*
+ * AUTH GATE — nothing below runs for a user whose email Firebase has not verified.
+ * Frontend checks are only the first layer: firestore.rules / database.rules.json also require
+ * request.auth.token.email_verified == true, so an unverified token cannot read or write data.
+ */
+function netChatReleaseAuthGate() {
+  document.getElementById("ncAuthGate")?.remove();   // un-hides <body> (see index.html)
+  document.documentElement.classList.remove("nc-auth-pending");
+}
+
+function netChatGoToAuth(query) {
+  location.replace("auth.html" + (query || ""));
+}
+
 onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    // Distinguish an expired/revoked session from a first visit or an explicit logout.
+    let wasSignedIn = false;
+    try {
+      wasSignedIn = sessionStorage.getItem("netchat_was_signed_in") === "1" && sessionStorage.getItem("netchat_logout") !== "1";
+      sessionStorage.removeItem("netchat_was_signed_in");
+      sessionStorage.removeItem("netchat_logout");
+    } catch (_) {}
+    location.replace("auth.html" + (wasSignedIn ? "?session=expired" : ""));
+    return;
+  }
+
+  // 1) Always ask Firebase for the real emailVerified value (a cached user object may be stale).
+  try {
+    await reload(user);
+  } catch (error) {
+    if (["auth/user-token-expired", "auth/user-disabled", "auth/user-not-found", "auth/invalid-user-token"].includes(error.code)) {
+      try { await signOut(auth); } catch (_) {}
+      location.replace("auth.html?session=expired");
+      return;
+    }
+    // Offline / transient: we can only trust a user that is ALREADY known to be verified.
+    console.warn("Could not refresh the Firebase user:", error);
+  }
+  if (!user.emailVerified) {
+    location.replace("auth.html?pending=1");   // pending registration: verification screen lives on auth.html
+    return;
+  }
+
   if (!navigator.onLine) {
     alert("NetChat requires an internet connection.");
     return;
   }
 
-  if (user) {
-    window.netChatAuthUser = user;
-    if (typeof renderMyCard === "function") renderMyCard();
+  // 2) Security Rules read email_verified from the ID token; refresh it if it is stale.
+  try {
+    const tokenResult = await user.getIdTokenResult();
+    if (tokenResult.claims.email_verified !== true) await user.getIdToken(true);
+  } catch (error) {
+    console.warn("Could not refresh the ID token:", error);
+  }
 
-    const userDocRef = doc(db, "user", user.uid);
-    window.netChatUserRef = userDocRef;
+  try { sessionStorage.setItem("netchat_was_signed_in", "1"); } catch (_) {}
+  window.netChatAuthUser = user;
+  if (typeof renderMyCard === "function") renderMyCard();
 
-    let userSnapshot;
+  const userDocRef = doc(db, "user", user.uid);
+  window.netChatUserRef = userDocRef;
+
+  let userSnapshot;
+  try {
+    userSnapshot = await getDoc(userDocRef);
+  } catch (error) {
+    console.log("Online Firestore read failed:", error);
     try {
-      userSnapshot = await getDoc(userDocRef);
-    } catch (error) {
-      console.log("Online Firestore read failed:", error);
-      try {
-        userSnapshot = await getDocFromCache(userDocRef);
-      } catch (cacheError) {
-        console.error("Offline cache read failed:", cacheError);
-        // Do not leave the rest of the UI waiting forever for netChatUserReady.
-        // A signed-in user without a readable profile should be sent through the
-        // normal auth flow rather than seeing a half-initialized application.
-        window.netChatAuthUser = user;
-        window.netChatUserData = {
-          uid: user.uid,
-          userFullname: user.displayName || (user.email ? user.email.split("@")[0] : "NetChat User"),
-          userEmail: user.email || "",
-          netChatID: `NC-${user.uid.slice(0, 8).toUpperCase()}`
-        };
-        window.resolveNetChatUserReady?.(window.netChatUserData);
-        return;
-      }
-    }
-
-    if (!userSnapshot.exists()) {
-      // Recover gracefully if an Auth account exists but its profile document is missing.
-      const recoveredProfile = {
+      userSnapshot = await getDocFromCache(userDocRef);
+    } catch (cacheError) {
+      console.error("Offline cache read failed:", cacheError);
+      // Verified user, profile unreadable (offline): keep the shell usable rather than leaving
+      // the UI waiting forever for netChatUserReady. This does NOT write anything.
+      window.netChatUserData = {
         uid: user.uid,
         userFullname: user.displayName || (user.email ? user.email.split("@")[0] : "NetChat User"),
         userEmail: user.email || "",
-        netChatID: `NC-${user.uid.slice(0, 8).toUpperCase()}`,
-        profileImage: user.photoURL || "",
-        about: "Hey there! I am using NetChat.",
-        privacy: { lastSeen: "Everyone", pfp: "Everyone", readReceipts: true, typing: true, grpInv: "Everyone" },
-        createdAt: serverTimestamp()
+        netChatID: `NC-${user.uid.slice(0, 8).toUpperCase()}`
       };
-      try {
-        await setDoc(userDocRef, recoveredProfile, { merge: true });
-        userSnapshot = await getDoc(userDocRef);
-      } catch (profileError) {
-        console.error("Could not recover missing profile document:", profileError);
-        window.netChatUserData = recoveredProfile;
-        window.resolveNetChatUserReady?.(recoveredProfile);
-        return;
-      }
+      netChatReleaseAuthGate();
+      window.resolveNetChatUserReady?.(window.netChatUserData);
+      return;
     }
-
-    const userData = userSnapshot.data();
-
-    if (!userData.privacy) {
-      const defaultPrivacy = {
-        lastSeen: "Everyone",
-        pfp: "Everyone",
-        readReceipts: true,
-        typing: true,
-        grpInv: "Everyone"
-      };
-      userData.privacy = defaultPrivacy;
-      try {
-        await setDoc(userDocRef, { privacy: defaultPrivacy }, { merge: true });
-      } catch (error) {
-        console.error("Failed to save default privacy settings:", error);
-      }
-    }
-
-    window.netChatUserData = userData;
-    window.resolveNetChatUserReady(userData);
-
-    const profileImage = document.getElementById("profileImage");
-
-    if (userData && userData.profileImage) {
-      profileImage.src = userData.profileImage;
-      profileImage.style.display = "block";
-
-      const myStatusAvatarImg = document.getElementById("myAvatarImg");
-      if (myStatusAvatarImg) myStatusAvatarImg.src = userData.profileImage;
-
-      placeholder.style.display = "none";
-
-      const statusProfileImage = document.getElementById("statusProfileImage");
-      if (statusProfileImage) statusProfileImage.src = userData.profileImage;
-    } else {
-      profileImage.style.display = "none";
-      placeholder.style.display = "flex";
-    }
-
-    document.getElementById("profileName").textContent = userData.userFullname || "";
-
-    const statusProfileName = document.getElementById("statusProfileName");
-    if (statusProfileName) statusProfileName.textContent = userData.userFullname || "My status";
-
-    document.getElementById("netchatIdValue").textContent = userData.netChatID || "—";
-    const settingsEmailEl = document.getElementById("settingsEmail");
-    if (settingsEmailEl) settingsEmailEl.textContent = user.email || userData.userEmail || "—";
-    const settingsIdEl = document.getElementById("settingsNetchatId");
-    if (settingsIdEl) settingsIdEl.textContent = userData.netChatID || "—";
-    document.getElementById("bio").textContent = userData.about || "";
-  } else {
-    location.href = "auth.html";
   }
+
+  if (!userSnapshot.exists()) {
+    // A verified Auth account without a Firestore profile is an INCOMPLETE registration.
+    // The client no longer fabricates profiles here; auth.html creates it once, safely.
+    netChatGoToAuth("?complete=1");
+    return;
+  }
+
+  const userData = userSnapshot.data();
+  netChatReleaseAuthGate();
+
+  if (!userData.privacy) {
+    const defaultPrivacy = {
+      lastSeen: "Everyone",
+      pfp: "Everyone",
+      readReceipts: true,
+      typing: true,
+      grpInv: "Everyone"
+    };
+    userData.privacy = defaultPrivacy;
+    try {
+      await setDoc(userDocRef, { privacy: defaultPrivacy }, { merge: true });
+    } catch (error) {
+      console.error("Failed to save default privacy settings:", error);
+    }
+  }
+
+  window.netChatUserData = userData;
+  window.resolveNetChatUserReady(userData);
+
+  const profileImage = document.getElementById("profileImage");
+
+  if (userData && userData.profileImage) {
+    profileImage.src = userData.profileImage;
+    profileImage.style.display = "block";
+
+    const myStatusAvatarImg = document.getElementById("myAvatarImg");
+    if (myStatusAvatarImg) myStatusAvatarImg.src = userData.profileImage;
+
+    placeholder.style.display = "none";
+
+    const statusProfileImage = document.getElementById("statusProfileImage");
+    if (statusProfileImage) statusProfileImage.src = userData.profileImage;
+  } else {
+    profileImage.style.display = "none";
+    placeholder.style.display = "flex";
+  }
+
+  document.getElementById("profileName").textContent = userData.userFullname || "";
+
+  const statusProfileName = document.getElementById("statusProfileName");
+  if (statusProfileName) statusProfileName.textContent = userData.userFullname || "My status";
+
+  document.getElementById("netchatIdValue").textContent = userData.netChatID || "—";
+  const settingsEmailEl = document.getElementById("settingsEmail");
+  if (settingsEmailEl) settingsEmailEl.textContent = user.email || userData.userEmail || "—";
+  const settingsIdEl = document.getElementById("settingsNetchatId");
+  if (settingsIdEl) settingsIdEl.textContent = userData.netChatID || "—";
+  document.getElementById("bio").textContent = userData.about || "";
 });
 
 const chatList = document.getElementById("chatList");
@@ -591,8 +612,9 @@ function renderPollMessage(messageData, messageId) {
   const validVotes = votes.filter(([, value]) => (Array.isArray(value) ? value : [value]).some((id) => optionIds.has(id)));
   const mySelection = myUid ? (votes.find(([uid]) => uid === myUid)?.[1] || []) : [];
   const mine = Array.isArray(mySelection) ? mySelection : [mySelection];
-  const closeDate = poll.closesAt ? new Date(poll.closesAt) : null;
-  const closed = !!(closeDate && !Number.isNaN(closeDate.getTime()) && closeDate.getTime() <= Date.now());
+  const closeMs = poll.closesAt?.toMillis ? poll.closesAt.toMillis() : (poll.closesAt ? new Date(poll.closesAt).getTime() : 0);
+  const closeDate = closeMs && !Number.isNaN(closeMs) ? new Date(closeMs) : null;
+  const closed = poll.closed === true || !!(closeDate && closeDate.getTime() <= Date.now());
   const counts = Object.fromEntries(poll.options.map((option) => [option.id, 0]));
   validVotes.forEach(([, value]) => (Array.isArray(value) ? value : [value]).forEach((id) => { if (id in counts) counts[id] += 1; }));
   const totalSelections = Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -766,7 +788,7 @@ function listenToConversationMessages(conversationId) {
       const sender = messageProfiles.get(messageData.senderId) || { uid: messageData.senderId, userFullname: "NetChat User", profileImage: "" };
       const groupAvatar = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-avatar sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}" aria-label="View ${escapeHTML(sender.userFullname)}"><img src="${escapeHTML(sender.profileImage || "default-avatar.png")}" alt=""></button>` : "";
       const senderName = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-name sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}">${escapeHTML(sender.userFullname)}</button>` : "";
-      const bubble = `<div class="msg-bubble">${senderName}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${!isDeleted && fullText ? `<p class="msg-text">${escapeHTML(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta"><span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
+      const bubble = `<div class="msg-bubble">${senderName}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta"><span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
       messagesHTML += `<div class="msg-row ${isOutgoing ? "outgoing" : "incoming"} ${isGroup && !isOutgoing ? "group-incoming" : ""}" data-message-id="${escapeHTML(messageId)}" data-sender-uid="${escapeHTML(messageData.senderId || "")}">${groupAvatar}${isGroup && !isOutgoing ? `<div class="msg-group-content">${bubble}</div>` : bubble}</div>`;
     });
 
@@ -1113,7 +1135,7 @@ function renderNetChatSystemCard() {
       <p>${escapeHTML(
         latestItem.type === "contact_request"
           ? "Someone sent you a contact request"
-          : "You have a new NetChat message"
+          : (latestItem.title || "You have a new NetChat message")
       )}</p>
     </div>
     <div class="chat-right">
@@ -1144,6 +1166,25 @@ async function renderNetChatSystemItems() {
   }
 
   for (const item of visibleItems) {
+    // Official NetChat messages written by staff (announcements, warnings, restrictions, support replies, report updates).
+    if (["announcement", "warning", "restriction", "restoration", "support_reply", "report_update"].includes(item.type)) {
+      const ico = { announcement: "campaign", warning: "warning", restriction: "gpp_maybe", restoration: "lock_open", support_reply: "support_agent", report_update: "flag" }[item.type];
+      const card = document.createElement("div");
+      card.className = "netchat-system-item";
+      card.innerHTML = `<div class="netchat-request-card" style="border-color:rgba(34,228,255,.35)">
+        <div class="netchat-request-tag"><span class="material-symbols-outlined">${ico}</span> Official NetChat message</div>
+        <h4>${escapeHTML(item.title || "NetChat")}</h4>
+        <p style="white-space:pre-wrap">${escapeHTML(item.body || "")}</p>
+        <small style="opacity:.7">${item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString() : ""}</small>
+        <div class="netchat-request-actions"><button type="button" class="netchat-decline-btn" data-dismiss="${item.id}"><span class="material-symbols-outlined">done</span> Dismiss</button></div></div>`;
+      body.appendChild(card);
+      card.querySelector("[data-dismiss]").addEventListener("click", async () => {
+        try { await updateDoc(doc(window.netChatDB, "systemInbox", window.netChatAuthUser.uid, "items", item.id), { resolved: true, resolvedAt: serverTimestamp(), read: true }); }
+        catch (e) { console.error("Could not dismiss official message:", e); }
+      });
+      if (item.read !== true) updateDoc(doc(window.netChatDB, "systemInbox", window.netChatAuthUser.uid, "items", item.id), { read: true }).catch(() => {});
+      continue;
+    }
     if (item.type === "contact_request") {
       const senderRef = doc(window.netChatDB, "user", item.fromUid);
       const senderSnap = await getDoc(senderRef);
@@ -1291,7 +1332,7 @@ window.netChatUserReady.then(() => {
     const resolvedChats = (await Promise.all(chatDataPromises)).filter(Boolean);
     resolvedChats.sort((a, b) => Number((b.chatData.pinnedBy || []).includes(currentUserId)) - Number((a.chatData.pinnedBy || []).includes(currentUserId)) || ((b.chatData.lastMessageAt?.toMillis?.() || 0) - (a.chatData.lastMessageAt?.toMillis?.() || 0)));
 
-    if (activeConversationId && !resolvedChats.some((c) => c.chatId === activeConversationId)) {
+    if (activeConversationId && !resolvedChats.some((c) => c.chatId === activeConversationId) && !(archiveStates.get(activeConversationId) && !archiveStates.get(activeConversationId).deletedAt)) {
       if (messagesUnsubscribe) { messagesUnsubscribe(); messagesUnsubscribe = null; }
       activeConversationId = null;
       activeTargetUser = null;
@@ -4342,6 +4383,32 @@ async function toggleMessageReaction(messageId, emoji) {
 }
 
 /* ---- chat dropdown tools (clear chat, search, media, etc.) ---- */
+/* The chat dropdown has two panes (#mainMenuView / #moreMenuView). resetMenuView() restores the main pane.
+   It was called in ~13 places but never defined, which threw "ReferenceError: resetMenuView is not defined"
+   (e.g. in "Delete group for everyone") and left an unhandled promise rejection. */
+/* Clickable links. Works on the RAW text: every non-link piece is HTML-escaped, and an <a> is only produced for a URL
+   that parses as http: or https:, so message text can never inject HTML, javascript:, data: or other schemes. */
+const MSG_URL_RE = /(?<![@\w.\/-])((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|io|co|app|dev|me|ng|uk|us|info|xyz|ly|tv|gg|edu|gov|ai|in|za|gh|ke)\b(?:[\/?#][^\s<>"'`]*)?)/gi;
+function linkifyMessageText(text) {
+  const raw = String(text ?? ""); let out = "", last = 0, m;
+  MSG_URL_RE.lastIndex = 0;
+  while ((m = MSG_URL_RE.exec(raw))) {
+    let url = m[1], trail = "";
+    const t = url.match(/[.,;:!?)\]}'"]+$/); if (t) { trail = t[0]; url = url.slice(0, -trail.length); }
+    if (url.includes("(") === false && trail.startsWith(")") === false) { /* keep trailing punctuation outside */ }
+    let href = ""; try { const u = new URL(/^https?:\/\//i.test(url) ? url : "https://" + url); if (u.protocol === "http:" || u.protocol === "https:") href = u.href; } catch {}
+    out += escapeHTML(raw.slice(last, m.index));
+    out += href ? `<a class="msg-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer nofollow ugc">${escapeHTML(url)}</a>` : escapeHTML(url);
+    out += escapeHTML(trail); last = m.index + m[0].length;
+  }
+  return out + escapeHTML(raw.slice(last));
+}
+window.netChatLinkify = linkifyMessageText;
+
+function resetMenuView() {
+  document.getElementById("mainMenuView")?.classList.remove("hidden");
+  document.getElementById("moreMenuView")?.classList.add("hidden");
+}
 const moreMenuViewForGroup = document.getElementById("moreMenuView");
 if (moreMenuViewForGroup && !document.getElementById("deleteGroupMenuItem")) {
   const groupDeleteItem = document.createElement("li");
@@ -4373,10 +4440,11 @@ document.getElementById("deleteGroupMenuItem")?.addEventListener("click", async 
     activeTargetUser = null;
     const chatScreen = document.getElementById("chatScreen");
     if (chatScreen) chatScreen.style.display = "none";
+    chatDropdown.classList.remove("active"); resetMenuView();
     toast("Group deleted for everyone");
   } catch (error) {
     console.error("Delete group failed:", error);
-    toast("Could not delete group. Check the Firestore rules.");
+    toast(error && error.code === "unavailable" ? "Unable to connect. Please check your internet connection and try again." : "The group could not be deleted right now. Please try again.");
   }
 });
 document.querySelectorAll("#chatDropdown .menu-item").forEach((item) => {
@@ -4590,10 +4658,15 @@ document.querySelectorAll("#chatDropdown .menu-item").forEach((item) => {
       if (reason === null) return;
       try {
         const report = { reporterUid: user.uid, targetUid: reportTargetUid, targetType: reportIsGroup ? "group" : "user", targetName: activeTargetUser.userFullname || "NetChat User", reason: String(reason || "").trim().slice(0, 1000), conversationId: activeConversationId || null, createdAt: serverTimestamp(), status: "submitted" };
-        await addDoc(collection(window.netChatDB, "reports"), report);
-        await addDoc(collection(window.netChatDB, "user", user.uid, "reports"), { ...report, reportRef: "reports" });
+        const reportCtx = { f: { getDocs, query, collection, orderBy, limit, writeBatch, doc, serverTimestamp }, d: window.netChatDB, u: user, id: activeConversationId };
+        if (window.netChatSubmitReportWithEvidence && activeConversationId) {
+          await window.netChatSubmitReportWithEvidence(reportCtx, { targetUid: report.targetUid, targetType: report.targetType, targetName: report.targetName, reason: report.reason || "Other", description: "" });
+        } else {
+          await addDoc(collection(window.netChatDB, "reports"), report);
+          await addDoc(collection(window.netChatDB, "user", user.uid, "reports"), { ...report, reportRef: "reports" });
+        }
         toast("Report submitted successfully");
-      } catch (error) { console.error("Report submission failed:", error); toast("Could not submit report. Check the deployed Firestore rules."); }
+      } catch (error) { console.error("Report submission failed:", error); toast("Your report could not be submitted right now. Please try again later."); }
     });
   }
   if (label.startsWith("Block")) {
@@ -4798,11 +4871,12 @@ document.addEventListener("keydown", (e) => {
   }
   async function renderFeature(id) {
     ensureRoot(); activeFeature = id;
-    const titles = { communities:"Communities", calls:"Calls", achievements:"Achievements", newGroup:"Create a group", broadcast:"Broadcast", starred:"Starred messages", linkedDevices:"Linked devices", archived:"Archived chats", blocked:"Blocked users" };
+    const titles = { communities:"Communities", calls:"Calls", achievements:"Achievements", newGroup:"Create a group", broadcast:"Broadcast", starred:"Starred messages", linkedDevices:"Linked devices", archived:"Archived chats", blocked:"Blocked users", help:"Help Center", support:"Contact support", report:"Report a problem", storage:"Storage & data", changePassword:"Change password", accountInfo:"Account information", clearCache:"Clear web cache" };
     featureTitle.textContent = titles[id] || "NetChat";
-    featureRoot.querySelector("#ncFeatureSubtitle").textContent = id === "achievements" ? "Your progress, saved to your account" : "Connected to your NetChat account";
+    featureRoot.querySelector("#ncFeatureSubtitle").textContent = id === "achievements" ? "Calculated from your real activity" : "Connected to your NetChat account";
     featureBody.innerHTML = `<div class="nc-loading">${icon("progress_activity")} Loading…</div>`;
     try {
+      if (window.netChatFeatureRenderers?.[id]) return await window.netChatFeatureRenderers[id](featureBody, { icon, empty, safe, toast: featureToast, reopen: () => renderFeature(id) });
       if (id === "communities") return await renderCommunities();
       if (id === "calls") return await renderCalls();
       if (id === "achievements") return await renderAchievements();
@@ -4888,8 +4962,11 @@ document.addEventListener("keydown", (e) => {
 
     featureBody.querySelectorAll("[data-community-open]").forEach(btn=>btn.addEventListener("click",async()=>{
       const id=btn.dataset.communityOpen; const c=mine.find(x=>x.id===id); if(!c)return; let members=[],groups=[];try{const s=await getDocs(collection(db,"communities",id,"members"));members=s.docs.map(d=>({id:d.id,...d.data()}));}catch(e){}try{const s=await getDocs(collection(db,"communities",id,"groups"));groups=s.docs.map(d=>({id:d.id,...d.data()}));}catch(e){}
-      featureBody.innerHTML=`<button class="nc-btn secondary" id="ncCommunityBack">← Back to communities</button><div class="nc-hero"><div class="nc-hero-icon">${icon("groups_3")}</div><div><h3>${safe(c.name)}</h3><p>${safe(c.description||"Community space")} · ${c.visibility==="public"?"Public":"Private"}</p></div></div><h3 class="nc-section-title">Members <span>${members.length}</span></h3><div class="nc-list">${members.length?members.map(m=>`<article class="nc-list-card"><div class="nc-avatar">${icon("person")}</div><div class="nc-list-copy"><b>${safe(m.uid===uid?"You":m.uid)}</b><small>${safe(m.role||"Member")}</small></div></article>`).join(""):empty("No members loaded","Check membership permissions.")}</div><h3 class="nc-section-title">Groups in this community <span>${groups.length}</span></h3><div class="nc-list">${groups.length?groups.map(g=>`<article class="nc-list-card"><div class="nc-avatar">${icon("forum")}</div><div class="nc-list-copy"><b>${safe(g.name||"Group chat")}</b><p>${safe(g.chatId||g.id)}</p></div><button class="nc-btn secondary" data-open-community-chat="${safe(g.chatId||g.id)}">Open chat</button></article>`).join(""):empty("No groups yet","Create a group from this community's card.")}</div>`;
-      featureBody.querySelector("#ncCommunityBack")?.addEventListener("click",renderCommunities);featureBody.querySelectorAll("[data-open-community-chat]").forEach(b=>b.addEventListener("click",()=>{const chatId=b.dataset.openCommunityChat;closeFeature();document.getElementById("chatsNavBtn")?.click();const card=[...document.querySelectorAll(".chat-card[data-conversation-id]")].find(el=>el.dataset.conversationId===chatId);if(card)card.click();else featureToast("Group created. If it is not visible yet, refresh Chats and try again.");}));
+      featureBody.innerHTML=`<button class="nc-btn secondary" id="ncCommunityBack">← Back to communities</button><div class="nc-hero"><div class="nc-hero-icon">${icon("groups_3")}</div><div><h3>${safe(c.name)}</h3><p>${safe(c.description||"Community space")} · ${c.visibility==="public"?"Public":"Private"}</p></div></div><h3 class="nc-section-title">Members <span>${members.length}</span></h3><div class="nc-list">${members.length?members.slice().sort((a,b)=>({owner:0,admin:1}[a.role]??2)-({owner:0,admin:1}[b.role]??2)).map(m=>`<article class="nc-list-card nc-member-card" data-member-uid="${safe(m.uid||m.id)}"><div class="nc-avatar nc-member-av"><img src="default-avatar.png" alt="" data-avatar="true" loading="lazy" width="48" height="48"></div><div class="nc-list-copy"><b class="nc-member-name">${m.uid===uid?"You":"Loading…"}</b><small class="nc-member-id"></small></div><span class="nc-role-badge nc-role-${safe(m.role||"member")}">${safe(({owner:"Owner",admin:"Admin"})[m.role]||"Member")}</span></article>`).join(""):empty("No members loaded","Check membership permissions.")}</div><h3 class="nc-section-title">Groups in this community <span>${groups.length}</span></h3><div class="nc-list">${groups.length?groups.map(g=>`<article class="nc-list-card"><div class="nc-avatar">${icon("forum")}</div><div class="nc-list-copy"><b>${safe(g.name||"Group chat")}</b><p>${safe(g.chatId||g.id)}</p></div><button class="nc-btn secondary" data-open-community-chat="${safe(g.chatId||g.id)}">Open chat</button></article>`).join(""):empty("No groups yet","Create a group from this community's card.")}</div>`;
+      /* Real member profiles (photo, real name, NetChat ID; never e-mail). Live listeners are capped at 40 and cleaned up on leaving. */
+      (window.__ncMemberUnsubs||[]).forEach(u=>{try{u();}catch{}}); window.__ncMemberUnsubs=[];
+      [...featureBody.querySelectorAll(".nc-member-card")].slice(0,40).forEach(card=>{const mu=card.dataset.memberUid; window.__ncMemberUnsubs.push(onSnapshot(doc(db,"user",mu),snap=>{const p=snap.exists()?snap.data():null; const img=card.querySelector("img"); if(p&&p.profileImage&&/^https?:/.test(p.profileImage)){img.dataset.avFallback="0";img.src=p.profileImage;}else img.src="default-avatar.png"; card.querySelector(".nc-member-name").textContent=(mu===uid?"You · ":"")+(p?.userFullname||"NetChat user"); card.querySelector(".nc-member-id").textContent=p?.netChatID||"";},()=>{card.querySelector(".nc-member-name").textContent="NetChat user";}));});
+      featureBody.querySelector("#ncCommunityBack")?.addEventListener("click",()=>{(window.__ncMemberUnsubs||[]).forEach(u=>{try{u();}catch{}});window.__ncMemberUnsubs=[];renderCommunities();});featureBody.querySelectorAll("[data-open-community-chat]").forEach(b=>b.addEventListener("click",()=>{const chatId=b.dataset.openCommunityChat;closeFeature();document.getElementById("chatsNavBtn")?.click();const card=[...document.querySelectorAll(".chat-card[data-conversation-id]")].find(el=>el.dataset.conversationId===chatId);if(card)card.click();else featureToast("Group created. If it is not visible yet, refresh Chats and try again.");}));
     }));
 
     featureBody.querySelectorAll("[data-community-group]").forEach(btn=>btn.addEventListener("click",async()=>{
@@ -5131,7 +5208,7 @@ document.addEventListener("keydown", (e) => {
         await deleteDoc(doc(db, "user", user.uid, "archivedChats", button.dataset.restoreChat));
         const chatSnap = await getDoc(doc(db, "chats", button.dataset.restoreChat));
         if (chatSnap.exists()) await updateDoc(chatSnap.ref, { [`unreadCount.${user.uid}`]: Number(chatSnap.data().unreadCount?.[user.uid] || 0) });
-        featureToast("Chat restored"); await renderArchived();
+        import("./netchat-achievements.js").then((m) => m.recordArchiveRestore(db, user.uid)).catch(() => {}); featureToast("Chat restored"); await renderArchived();
       } catch (error) { console.error(error); featureToast("Could not restore chat"); button.disabled = false; }
     }));
   }

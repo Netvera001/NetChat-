@@ -1,0 +1,37 @@
+/* NetChat v2.4.1 completion layer. Uses the existing nc-* components and the app's own
+   colours (cyan #00f0ff / violet #9d4edd on the Midnight Neon dark surfaces). */
+.nxc-section{margin:0 0 22px}.nxc-section h4,.nxc-h{margin:0 0 10px;padding:0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#9fb0c8}
+.nxc-guide{border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.035);border-radius:14px;margin-bottom:8px;overflow:hidden}
+.nxc-guide summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:600;color:#eef4ff;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px}
+.nxc-guide summary::-webkit-details-marker{display:none}.nxc-guide summary::after{content:"expand_more";font-family:"Material Symbols Outlined";font-size:22px;color:#9fb0c8;transition:transform .2s}
+.nxc-guide[open] summary::after{transform:rotate(180deg)}.nxc-guide p{margin:0;padding:0 16px 16px;line-height:1.6;color:#cbd5e1;font-size:14px}
+.nxc-row{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}.nxc-row .nc-btn{flex:1 1 140px}
+.nxc-error{margin:0;color:#ff8f8f;font-size:13px}.nxc-note{margin:14px 4px;font-size:12.5px;line-height:1.55;color:#9fb0c8}
+.nc-form textarea,.nc-form select{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:12px;min-height:44px}
+.nc-form select option{background:#0b0f17}.nc-form small{color:#9fb0c8;justify-self:end}
+.nxc-meter{display:flex;height:12px;border-radius:99px;overflow:hidden;background:rgba(255,255,255,.08);margin:0 0 18px}.nxc-meter i{display:block;height:100%}
+.nxc-cat{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}.nxc-cat>.material-symbols-outlined{margin-left:auto;color:#9fb0c8}
+.nxc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;color:#cbd5e1;font-size:13px}.nxc-toolbar .nc-btn{display:inline-flex;align-items:center;gap:6px}
+.nxc-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}@media(min-width:520px){.nxc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.nxc-tile{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:rgba(255,255,255,.05);display:block}
+.nxc-tile img,.nxc-tile video{width:100%;height:100%;object-fit:cover;display:block}
+.nxc-tile input{position:absolute;top:6px;left:6px;width:22px;height:22px;accent-color:#00f0ff}.nxc-tile small{position:absolute;right:6px;bottom:6px;padding:2px 6px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;font-size:11px}
+.nc-list-card input[type=checkbox]{margin-left:auto;width:22px;height:22px;accent-color:#00f0ff;flex:0 0 auto}
+.nxc-confirm{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6)}
+.nxc-confirm-card{width:min(100%,380px);padding:20px;border-radius:18px;background:#111826;border:1px solid rgba(255,255,255,.1)}.nxc-confirm-card h3{margin:0 0 8px}.nxc-confirm-card p{margin:0 0 6px;color:#cbd5e1;line-height:1.5}
+.nxc-archive-row{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;min-height:56px;padding:10px 16px;border:0;border-bottom:1px solid rgba(255,255,255,.06);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.nxc-archive-row b{flex:1;font-weight:600}.nxc-archive-row .material-symbols-outlined{color:#34d399;width:40px;text-align:center}.nxc-archive-row span:not(.material-symbols-outlined):not(.nxc-badge){color:#9fb0c8;font-size:13px}
+.nxc-badge{min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:99px;background:#00f0ff;color:#04101a;font-size:12px;font-weight:700;display:inline-grid;place-items:center}
+.nxc-arch{cursor:pointer}.nxc-arch .nc-btn{margin-left:8px;flex:0 0 auto}
+.nxc-level{font-style:normal;font-size:11px;padding:2px 8px;border-radius:99px;margin-left:6px;vertical-align:middle;background:rgba(255,255,255,.1)}
+.nxc-lv-bronze .nxc-level{background:#a8693a;color:#fff}.nxc-lv-silver .nxc-level{background:#aab4c3;color:#111}.nxc-lv-gold .nxc-level{background:#f5b82e;color:#241800}.nxc-lv-diamond .nxc-level{background:linear-gradient(90deg,#00f0ff,#9d4edd);color:#04101a}
+.nxc-tiers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.nxc-tiers span{font-size:11px;padding:3px 8px;border-radius:99px;border:1px solid rgba(255,255,255,.12);color:#9fb0c8}.nxc-tiers span.done{border-color:#00f0ff;color:#00f0ff}
+.nxc-reward{display:block;margin-top:6px;color:#fbbf24}
+.nxc-invite{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding:16px;margin:0 0 22px;border-radius:16px;background:rgba(0,240,255,.06);border:1px solid rgba(0,240,255,.25)}
+.nxc-invite p{margin:4px 0;font-size:13px;line-height:1.5;color:#cbd5e1}.nxc-invite small{color:#9fb0c8}.nxc-invite-code{display:flex;align-items:center;gap:10px}.nxc-invite-code code{font-size:18px;letter-spacing:.14em;color:#00f0ff}
+.nxc-invite .nc-btn{display:inline-flex;align-items:center;gap:6px}
+.nxc-held{position:relative}.nxc-download{position:absolute;inset:0;margin:auto;width:max-content;height:max-content;display:inline-flex;align-items:center;gap:6px;padding:10px 16px;border-radius:99px;border:1px solid rgba(255,255,255,.25);background:rgba(8,12,20,.8);color:#fff;font:inherit;cursor:pointer;z-index:2}
+/* Font size: chat text follows Settings → Appearance → Font Size */
+html[data-nx-font="small"]{--nx-msg:13px}html[data-nx-font="default"]{--nx-msg:15px}html[data-nx-font="large"]{--nx-msg:17px}html[data-nx-font="xl"]{--nx-msg:19px}
+html[data-nx-font] .msg-text,html[data-nx-font] .is-group-chat .msg-text,html[data-nx-font] .msg-row .msg-bubble .msg-text{font-size:var(--nx-msg)!important;line-height:1.45}
+html[data-nx-font] .chat-composer textarea,html[data-nx-font] #messageInput{font-size:max(16px,var(--nx-msg))}

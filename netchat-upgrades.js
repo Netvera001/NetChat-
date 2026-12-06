@@ -1,7 +1,7 @@
 /* NetChat integrated repairs. Loaded after script.js; uses the existing composer. */
 import {
   doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, query, where,
-  onSnapshot, arrayUnion, arrayRemove, deleteDoc, serverTimestamp, Timestamp
+  onSnapshot, arrayUnion, arrayRemove, deleteDoc, deleteField, serverTimestamp, Timestamp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { ref, onValue } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 
@@ -660,7 +660,7 @@ function openPollCreator() {
     const closeValue = String(values.get("closesAt") || "");
     if (options.length < 2 || new Set(options.map((x) => x.toLowerCase())).size !== options.length) { notify("Enter at least two different options"); submit.disabled = false; return; }
     if (closeValue && new Date(closeValue).getTime() <= Date.now()) { notify("Choose a future closing time"); submit.disabled = false; return; }
-    const poll = { question: String(values.get("question")).trim(), options: options.map((text, index) => ({ id: `option_${index + 1}`, text })), multiple: values.get("multiple") === "on", closesAt: closeValue ? new Date(closeValue).toISOString() : null };
+    const poll = { question: String(values.get("question")).trim(), options: options.map((text, index) => ({ id: `option_${index + 1}`, text })), multiple: values.get("multiple") === "on", closesAt: closeValue ? Timestamp.fromDate(new Date(closeValue)) : null, closed: false, createdBy: me() };
     const sent = await window.netChatSendMessage?.({ text: "", files: [], extra: { type: "poll", poll, pollVotes: {} } });
     if (sent) modal.close(); else submit.disabled = false;
   };
@@ -674,34 +674,47 @@ function openPollCreator() {
 
 
 
-/* Live poll voting uses the same message document as the composer. */
-$("#chatMessagesBody")?.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-poll-vote]");
-  if (!button) return;
+/* Live poll voting uses the same message document as the composer.
+   One canonical handler. Votes are written as a plain string (single choice) or a plain list
+   (multiple choice) at pollVotes.<uid>; a retraction DELETES the key. These are the only shapes
+   the Firestore rules accept (arrayUnion/arrayRemove transforms and `null` were rejected). */
+const pollTimeMs = (value) => value?.toMillis ? value.toMillis() : value ? new Date(value).getTime() || 0 : 0;
+const pollVotes = new Set();
+async function castPollVote(messageId, optionId) {
   const uid = me();
-  if (!uid) return;
-  const messageId = button.dataset.pollMessageId;
-  const optionId = button.dataset.pollVote;
+  const key = `${messageId}:${optionId}`;
+  if (!uid || pollVotes.has(key)) return false;
   const messageDoc = window.currentChatSnapshotDocs?.find((item) => item.id === messageId);
-  if (!messageDoc) return;
+  if (!messageDoc) return false;
   const data = messageDoc.data();
-  const closeTime = data.poll?.closesAt ? new Date(data.poll.closesAt).getTime() : 0;
-  if (closeTime && closeTime <= Date.now()) { notify("This poll is closed"); return; }
+  const poll = data.poll;
+  if (!poll || !(poll.options || []).some((option) => option.id === optionId)) return false;
+  const closeTime = pollTimeMs(poll.closesAt);
+  if (poll.closed || (closeTime && closeTime <= Date.now())) { notify("This poll is closed"); return false; }
   const current = data.pollVotes?.[uid];
-  if (!data.poll?.multiple && current === optionId) return;
-  button.disabled = true;
+  let next;
+  if (poll.multiple) {
+    const list = Array.isArray(current) ? current : current ? [current] : [];
+    const updated = list.includes(optionId) ? list.filter((id) => id !== optionId) : [...list, optionId];
+    next = updated.length ? updated : deleteField();
+  } else {
+    next = current === optionId ? deleteField() : optionId;
+  }
+  pollVotes.add(key);
   try {
-    if (data.poll?.multiple) {
-      const selected = Array.isArray(current) && current.includes(optionId);
-      await updateDoc(messageDoc.ref, { [`pollVotes.${uid}`]: selected ? arrayRemove(optionId) : arrayUnion(optionId) });
-    } else {
-      await updateDoc(messageDoc.ref, { [`pollVotes.${uid}`]: optionId });
-    }
+    await updateDoc(messageDoc.ref, { [`pollVotes.${uid}`]: next });
+    return true;
   } catch (error) {
     console.error("Poll vote failed:", error);
-    notify("Vote could not be saved. Check your connection and Firestore rules.");
-    button.disabled = false;
-  }
+    notify(error?.code === "permission-denied" ? "Voting is not allowed on this poll." : "Vote could not be saved. Check your connection.");
+    return false;
+  } finally { pollVotes.delete(key); }
+}
+window.netChatVotePoll = castPollVote;
+$("#chatMessagesBody")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-poll-vote]");
+  if (!button) return;
+  castPollVote(button.dataset.pollMessageId, button.dataset.pollVote);
 });
 
 let recorder = null, recordStream = null, recordChunks = [], recordStarted = 0, recordTimer = null;
@@ -788,7 +801,24 @@ setInterval(() => {
 const soundDefaults = { sent: true, received: true, typing: false, call: true };
 function soundPreferences() { try { return { ...soundDefaults, ...JSON.parse(localStorage.getItem("nx:sounds") || "{}") }; } catch { return { ...soundDefaults }; } }
 let audioContext;
+/* Vibration: real navigator.vibrate patterns, honouring Message Notifications / Group sounds. */
+function vibrateFor(kind) {
+  try {
+    if (!navigator.vibrate) return;
+    const mode = JSON.parse(localStorage.getItem("nx:vibrate") ?? '"Default"');
+    if (mode === "Off" || kind === "typing" || kind === "sent") return;
+    if (kind === "received") {
+      if (JSON.parse(localStorage.getItem("nx:msgNotif") ?? "true") === false) return;
+      const active = window.netChatGetActiveConversation?.();
+      if (active?.target?.isGroup && JSON.parse(localStorage.getItem("nx:grpNotif") ?? "true") === false) return;
+    }
+    const patterns = { Default: { received: [60], call: [200, 100, 200] }, Long: { received: [250], call: [500, 200, 500, 200, 500] } };
+    const pattern = (patterns[mode] || patterns.Default)[kind];
+    if (pattern) navigator.vibrate(pattern);
+  } catch {}
+}
 function playSound(kind) {
+  vibrateFor(kind);
   if (!soundPreferences()[kind]) return;
   try {
     if (kind === "received" && JSON.parse(localStorage.getItem("nx:msgNotif") ?? "true") === false) return;
@@ -977,10 +1007,7 @@ if (chatList) {
   }, { passive: true });
 }
 /* ---------- avatar fallback and two-party call hardening ---------- */
-document.addEventListener("error", (event) => {
-  const image = event.target;
-  if (image instanceof HTMLImageElement && !image.dataset.fallbackApplied) { image.dataset.fallbackApplied = "true"; image.src = "default-avatar.png"; }
-}, true);
+/* avatar fallback moved to netchat-avatar-fallback.js (restricted to avatar images so media is never replaced) */
 const NativePC = window.RTCPeerConnection;
 if (NativePC) {
   window.RTCPeerConnection = class NetChatPeerConnection extends NativePC {

@@ -1,0 +1,467 @@
+[
+  {
+    "test": "routing",
+    "ok": true,
+    "msg": "clicking a Settings row opens the suite page via menu.js"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "shows name"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "shows NetChat ID"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "name/about/signature saved to user doc"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "NetChat ID preserved"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "profile view refreshed"
+  },
+  {
+    "test": "profile",
+    "ok": true,
+    "msg": "invalid name rejected"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "shows registered email"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "wrong current password → clear error"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "weak password rejected before calling Firebase"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "mismatched confirmation rejected"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "password changed after re-authentication"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "reauthenticated before updatePassword"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "password never stored in Firestore or localStorage"
+  },
+  {
+    "test": "account",
+    "ok": true,
+    "msg": "sign out everywhere calls the Cloud Function then the existing logout"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "last seen / photo / group invitations saved to Firestore"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "typing + read receipts toggles saved"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "turning typing off stops any live typing broadcast and updates live state"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "failed save rolls the control back"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "blocked list shows real blocked account"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "unblock deletes the Firestore block doc"
+  },
+  {
+    "test": "privacy",
+    "ok": true,
+    "msg": "block by NetChat ID writes the block doc"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "Enter-key setting saved locally and to account"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "wallpaper saved + applied"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "wallpaper survives restart (reload)"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "archived list shows the archived group (and not the unarchived chat)"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "unarchived chats are not in the archived list"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "archived chat can be opened (conversation opens)"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "opening an archived chat does not un-archive it"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "a new message in an archived chat keeps it archived and shows the unread count"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "restore removes the archive marker"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "archive/restore never touches the chat or its participants"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "archived private chat listed with the other person's name"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "starred screen lists starred messages across chats (2)"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "shows message text and original conversation name"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "can open the original conversation"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "unstar removes only my star"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "list updates live after unstar"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "export contains chats + messages"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "export has no emails or passwords"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "attachment metadata included"
+  },
+  {
+    "test": "chats",
+    "ok": true,
+    "msg": "archived flag exported"
+  },
+  {
+    "test": "notifications",
+    "ok": true,
+    "msg": "message notifications, sound cues and vibration saved to account"
+  },
+  {
+    "test": "notifications",
+    "ok": true,
+    "msg": "sound cues stored where the sound engine reads them"
+  },
+  {
+    "test": "notifications",
+    "ok": true,
+    "msg": "with Message notifications OFF an incoming message causes no vibration"
+  },
+  {
+    "test": "notifications",
+    "ok": true,
+    "msg": "with it ON and vibration = Long an incoming message vibrates long"
+  },
+  {
+    "test": "notifications",
+    "ok": true,
+    "msg": "group sound/vibration switch is honoured for group messages"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "four font sizes change the root size: {\"Small\":14,\"Default\":16,\"Large\":18,\"Extra Large\":20}"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "font size persisted to account"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "font attribute + CSS variable set for px-based chat text"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "px-based chat header text actually scales (computed 21.25px)"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "theme applied"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "Midnight Neon preserved/restorable"
+  },
+  {
+    "test": "appearance",
+    "ok": true,
+    "msg": "bubble shape + outgoing colour applied"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "headline \"5 attachments · 18.0 MB known\": 5 attachments · 18.0 MB known"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "meter + four category legend"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "notes present"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "unknown-size attachment flagged, not guessed"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "clearly says this is not the device free space"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "images category lists images"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "received image is locked (only own attachments deletable)"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "confirmation dialog before delete"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "deletion goes through the secure Cloud Function"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "freed space reported only after success: Deleted 1. Freed 5.0 MB."
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "deleted image removed from list"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "if the function is unavailable nothing is deleted and no space is claimed"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "the message document itself is never deleted by the client"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "quota saved; upload over the limit is refused with guidance"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "quota check uses real usage"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "no limit by default / when 0"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "policy matrix on mobile data: {\"All\":[true,true],\"Photos Only\":[true,false],\"Wi-Fi Only\":[false,false],\"Never\":[false,false]}"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "Wi-Fi Only downloads on Wi-Fi"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "unknown connection type has a defined fallback"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "blocked media is not fetched (src withheld) and shows a tap-to-download button"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "tapping the placeholder downloads it"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "Data Saver: no auto video, compressed images"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "data mode persisted"
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "reports how many entries were cleared: Cleared 2 entries from 1 cache."
+  },
+  {
+    "test": "storage",
+    "ok": true,
+    "msg": "caches gone; localStorage and sign-in untouched"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "search finds topics"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "empty state when nothing matches"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "validates subject"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "no confirmation when the write fails"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "support request stored with category/subject/description/uid/email/version"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "confirmation shown only after success"
+  },
+  {
+    "test": "help",
+    "ok": true,
+    "msg": "problem report stored as kind=problem"
+  },
+  {
+    "test": "about",
+    "ok": true,
+    "msg": "shows v2.4.1 from the single version constant"
+  },
+  {
+    "test": "about",
+    "ok": true,
+    "msg": "logo + name"
+  },
+  {
+    "test": "about",
+    "ok": true,
+    "msg": "terms page"
+  },
+  {
+    "test": "about",
+    "ok": true,
+    "msg": "privacy policy flags items the owner must confirm"
+  },
+  {
+    "test": "navigation",
+    "ok": true,
+    "msg": "back from a nested view returns to the section, then closes"
+  },
+  {
+    "test": "navigation",
+    "ok": true,
+    "msg": "second back closes the page"
+  },
+  {
+    "test": "runtime",
+    "ok": true,
+    "msg": "no uncaught page errors"
+  }
+]

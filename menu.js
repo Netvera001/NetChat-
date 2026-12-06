@@ -44,7 +44,15 @@
     abyss:    "#000000",
     aurora:   "#100c26"
   };
-  const FONT_SIZES = { Compact: "14px", Default: "16px", Large: "18px" };
+  const FONT_SIZES = { Small: "14px", Compact: "14px", Default: "16px", Large: "18px", "Extra Large": "20px" };
+  const FONT_KEY = { Small: "small", Compact: "small", Default: "default", Large: "large", "Extra Large": "xl" };
+  /* Root size scales rem-based UI; data-nx-font drives the chat text (see netchat-complete.css). */
+  function applyFontSize(name) {
+    const label = FONT_SIZES[name] ? name : "Default";
+    document.documentElement.style.fontSize = FONT_SIZES[label];
+    document.documentElement.dataset.nxFont = FONT_KEY[label];
+  }
+  window.netChatApplyFontSize = applyFontSize;
 
   function applyAppearance() {
     const accent = store.get("accent", "#00f0ff");
@@ -53,8 +61,7 @@
     const theme = store.get("theme", "midnight");
     document.documentElement.style.setProperty("--wa-bg-dark", THEMES[theme] || THEMES.midnight);
 
-    const fs = store.get("fontSize", "Default");
-    document.documentElement.style.fontSize = FONT_SIZES[fs] || FONT_SIZES.Default;
+    applyFontSize(store.get("fontSize", "Default"));
 
     const wall = store.get("wallpaper", null);
     if (wall) document.querySelector(".chat-messages-body")?.style.setProperty("background-color", wall);
@@ -279,7 +286,8 @@
       desc: "Security and sign-in details for your account.",
       rows: [
         { t:"info", tint:"violet", icon:"mail",     label:"Email", value:"—" },
-        { t:"nav",  tint:"violet", icon:"password", label:"Change Password", desc:"Send a secure reset email", action:"resetPassword" },
+        { t:"nav",  tint:"violet", icon:"badge", label:"Account Information", desc:"Your sign-in and profile details", action:"accountInfo" },
+        { t:"nav",  tint:"violet", icon:"password", label:"Change Password", desc:"Confirm your current password, then set a new one", action:"resetPassword" },
         { t:"nav",  tint:"violet", icon:"devices",  label:"Active Sessions", desc:"Review device pairing availability", action:"activeSessions" },
         { t:"nav",  tint:"violet", icon:"download", label:"Request Account Data", action:"exportAccount" },
       ]
@@ -336,17 +344,17 @@
           ]},
         { t:"swatches", tint:"purple", key:"accent", icon:"format_color_fill", label:"Accent Glow", desc:"Pick your neon",
           colors:["#00f0ff","#9d4edd","#f472b6","#34d399","#fbbf24"] },
-        { t:"chips", tint:"purple", key:"fontSize", icon:"format_size", label:"Font Size", options:["Compact","Default","Large"] },
+        { t:"chips", tint:"purple", key:"fontSize", icon:"format_size", label:"Font Size", options:["Small","Default","Large","Extra Large"] },
       ]
     },
     storage: {
       title: "Storage & Data", tint: "blue", icon: "storage",
       desc: "What's on your device, and what moves over the network.",
       rows: [
-        { t:"nav", tint:"blue", icon:"pie_chart", label:"Calculate Media Usage", desc:"Sum sizes stored on your message attachments", action:"calculateStorage" },
+        { t:"nav", tint:"blue", icon:"pie_chart", label:"Calculate Media Usage", desc:"Browse and manage your attachments", action:"calculateStorage" },
         { t:"chips", tint:"blue", key:"autoDl", icon:"download", label:"Media Auto-Download", desc:"On mobile data", options:["All","Photos Only","Wi-Fi Only","Never"] },
         { t:"chips", tint:"blue", key:"dataMode", icon:"query_stats", label:"Data Usage Mode", options:["Normal","Data Saver"] },
-        { t:"nav", tint:"blue", icon:"delete", label:"Clear Web Cache", desc:"Remove Cache Storage entries on this device", action:"clearCache" },
+        { t:"nav", tint:"blue", icon:"delete", label:"Clear Web Cache", desc:"Remove Cache Storage entries on this device", action:"clearCacheNow" },
       ]
     },
     groups: {
@@ -362,9 +370,9 @@
       title: "Help & Support", tint: "sky", icon: "help",
       desc: "We're here when you need us.",
       rows: [
-        { t:"nav", tint:"sky", icon:"menu_book", label:"Help Center", desc:"Guides, tips and FAQs" },
-        { t:"nav", tint:"sky", icon:"support_agent", label:"Contact NetChat Support" },
-        { t:"nav", tint:"sky", icon:"flag", label:"Report a Problem" },
+        { t:"nav", tint:"sky", icon:"menu_book", label:"Help Center", desc:"Guides, tips and FAQs", action:"helpCenter" },
+        { t:"nav", tint:"sky", icon:"support_agent", label:"Contact NetChat Support", desc:"Send a request to the NetChat team", action:"contactSupport" },
+        { t:"nav", tint:"sky", icon:"flag", label:"Report a Problem", desc:"Tell us what went wrong", action:"reportProblem" },
       ]
     },
     about: {
@@ -607,7 +615,12 @@
       if (action === "activeSessions") return window.netChatOpenFeature?.("linkedDevices");
       if (action === "soundSettings") return window.netChatOpenSoundSettings?.();
       if (action === "groupSettings") { toast("Open a group chat and tap Members to manage its settings"); return; }
-      if (action === "resetPassword") {
+      if (["helpCenter","contactSupport","reportProblem","accountInfo","calculateStorage","clearCacheNow"].includes(action)) {
+        const map = { helpCenter:"help", contactSupport:"support", reportProblem:"report", accountInfo:"accountInfo", calculateStorage:"storage", clearCacheNow:"clearCache" };
+        return window.netChatOpenFeature?.(map[action]);
+      }
+      if (action === "resetPassword") return window.netChatOpenFeature?.("changePassword");
+      if (false) {
         const email = window.netChatAuthUser?.email;
         if (!email) return toast("No account email is available");
         row.disabled = true;
@@ -619,7 +632,7 @@
         finally { row.disabled = false; }
         return;
       }
-      if (action === "exportAccount" || action === "calculateStorage") {
+      if (action === "exportAccount") {
         row.disabled = true;
         try {
           const user = window.netChatAuthUser;
@@ -656,7 +669,7 @@
     };
     $$('[data-action]', subBody).forEach((row) => row.addEventListener("click", (event) => {
       const action = row.dataset.action;
-      if (!["editProfile", "changeProfilePicture", "clearCache"].includes(action)) { event.preventDefault(); event.stopImmediatePropagation(); runAction(action, row); }
+      if (!["editProfile", "changeProfilePicture"].includes(action)) { event.preventDefault(); event.stopImmediatePropagation(); runAction(action, row); }
     }, true));
 
     /* nav rows: route supported settings to real screens/actions */
@@ -734,7 +747,7 @@
 
           /* live-apply the visible preferences */
           if (key === "fontSize") {
-            document.documentElement.style.fontSize = FONT_SIZES[chip.dataset.val] || FONT_SIZES.Default;
+            applyFontSize(chip.dataset.val);
           }
           toast(`${chip.dataset.val} selected`);
         });
@@ -790,6 +803,7 @@
     logoutModal.classList.remove("show");
     closeSettings();
     try {
+      sessionStorage.setItem("netchat_logout", "1");   // explicit logout: do not show "session expired"
       await window.signOut(window.netChatAuth);
       Object.keys(localStorage).filter(k => k.startsWith("nx:")).forEach(k => localStorage.removeItem(k));
     } catch {}

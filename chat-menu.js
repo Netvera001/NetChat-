@@ -208,9 +208,9 @@
     const c=await ctx();if(!c)throw new Error("Open a chat first.");if(c.group)throw new Error("Blocking is available for individual chats only.");
     const p=await peerProfile(c), name=p.userFullname||"this user";
     const m=modal2(mode==="report"?"Report this user":"Block "+name,`
-      ${mode==="report"?`<p>Tell us what happened. Reports are private.</p>`:`<p>Blocking prevents this person from messaging or calling you.</p>`}
+      ${mode==="report"?`<p>Tell us what happened. Reports are private.</p><p class="nxm3-note">${EVIDENCE_NOTE}</p>`:`<p>Blocking prevents this person from messaging or calling you.</p>`}
       <label>Reason${mode==="report"?"":" (optional)"}<select id="nxReasonType">
-        ${mode==="report"?'<option value="">Choose a reason</option><option>Spam</option><option>Harassment</option><option>Impersonation</option><option>Inappropriate content</option><option>Fraud or scam</option><option>Other</option>':'<option value="">No reason</option><option>Spam</option><option>Harassment</option><option>Safety concern</option><option>Other</option>'}
+        ${mode==="report"?'<option value="">Choose a reason</option><option>Spam</option><option>Harassment</option><option>Impersonation</option><option>Inappropriate content</option><option>Threatening behaviour</option><option>Fake account</option><option>Fraud or scam</option><option>Other</option>':'<option value="">No reason</option><option>Spam</option><option>Harassment</option><option>Safety concern</option><option>Other</option>'}
       </select></label>
       <label>Additional details (optional)<textarea id="nxReason" rows="3" maxlength="1000" placeholder="Add context if you wish"></textarea></label>
       ${mode==="report"?`<button class="primary" id="nxReportOnly">Report only</button><button class="danger" id="nxReportBlock">Report and block</button><button class="danger" id="nxReportBlockDelete">Report, block and delete chat</button>`:`<button class="danger" id="nxDoBlock">Block user</button><button class="danger" id="nxDoBlockDelete">Block and delete chat</button>`}
@@ -219,8 +219,7 @@
       const reasonType=$("#nxReasonType",m.root).value;
       if(!reasonType){toast2("Choose a report reason");return;}
       const description=$("#nxReason",m.root).value.trim();
-      const report=await c.f.addDoc(c.f.collection(c.d,"reports"),{reporterUid:c.u.uid,targetUid:c.peer,targetType:"user",chatId:c.id,reason:reasonType,description:description.slice(0,1000),status:"submitted",createdAt:c.f.serverTimestamp()});
-      await c.f.setDoc(c.f.doc(c.d,"user",c.u.uid,"reports",report.id),{reportId:report.id,targetUid:c.peer,reason:reasonType,createdAt:c.f.serverTimestamp()});
+      await submitReportWithEvidence(c,{targetUid:c.peer,targetType:"user",targetName:name,reason:reasonType,description});
       if(alsoBlock)await c.f.setDoc(c.f.doc(c.d,"user",c.u.uid,"blockedUsers",c.peer),{uid:c.peer,reason:reasonType,description:description.slice(0,1000),blockedAt:c.f.serverTimestamp()});
       m.close();toast2(alsoBlock?"Report submitted and user blocked":"Report submitted");
       if(alsoBlock)blockPanel(name,true);
@@ -482,11 +481,29 @@
   }
 
   /* ================= report ================= */
+  /* ADMIN SYSTEM: a report and the evidence the REPORTER chooses to submit (the 20 most recent messages of this
+     conversation, saved as unmodifiable copies) are written in ONE atomic batch, so a report can never claim
+     evidence that was not stored. Administrators cannot read private chats; they can only read this snapshot,
+     and only after a logged investigation is opened (see firestore.rules / ADMIN-SYSTEM-README.md). */
+  async function submitReportWithEvidence(c,{targetUid,targetType,targetName,reason,description}){
+    let docs=[];
+    try{const snap=await c.f.getDocs(c.f.query(c.f.collection(c.d,"chats",c.id,"messages"),c.f.orderBy("timestamp","desc"),c.f.limit(20)));docs=snap.docs;}
+    catch(e){console.warn("Conversation evidence could not be read; submitting the report without it:",e);}
+    const reportedIds=docs.filter(d=>d.data().senderId===targetUid).map(d=>d.id);
+    const b=c.f.writeBatch(c.d),ref=c.f.doc(c.f.collection(c.d,"reports"));
+    b.set(ref,{reporterUid:c.u.uid,targetUid,targetType,targetName:String(targetName||"").slice(0,120),chatId:c.id,conversationId:c.id,reason,category:reason,description:String(description||"").slice(0,900),reportedMessageIds:reportedIds.slice(0,40),evidenceCount:docs.length,status:"submitted",createdAt:c.f.serverTimestamp()});
+    b.set(c.f.doc(c.d,"user",c.u.uid,"reports",ref.id),{reportId:ref.id,targetUid,targetType,reason,createdAt:c.f.serverTimestamp()});
+    docs.forEach(d=>{const m=d.data();b.set(c.f.doc(c.d,"reports",ref.id,"evidence",d.id),{messageId:d.id,senderId:String(m.senderId||""),text:String(m.text||"").slice(0,5000),media:(Array.isArray(m.media)?m.media:[]).slice(0,10).map(x=>({url:String((x&&x.url)||(typeof x==="string"?x:"")||"").slice(0,1000),type:String((x&&(x.type||x.resourceType))||"").slice(0,40),name:String((x&&x.name)||"").slice(0,120)})).filter(x=>/^https:\/\//.test(x.url)),type:String(m.type||"").slice(0,20),sentAt:m.timestamp||null,savedAt:c.f.serverTimestamp(),conversationId:c.id});});
+    await b.commit();return ref.id;
+  }
+  window.netChatSubmitReportWithEvidence=submitReportWithEvidence;
+  const EVIDENCE_NOTE="To help our team review this, the 20 most recent messages in this chat are shared with NetChat moderators. Nothing else in your chats is accessible to them.";
   const reporting=new Set();
   async function reportFlow(){
     const c=await need(),group=c.group,name=group?(c.data.groupName||headerName()):headerName();
     const m=modal2(group?"Report this group":"Report "+name,`<p class="nxm3-note" style="margin-top:0">Reports are private and reviewed by the NetChat team. ${group?"":"The other person is not told."}</p>
-      <label>Reason<select id="nxRepReason"><option value="">Choose a reason</option><option>Spam</option><option>Harassment or bullying</option><option>Impersonation</option><option>Inappropriate content</option><option>Hate or violence</option><option>Fraud or scam</option><option>Other</option></select></label>
+      <label>Reason<select id="nxRepReason"><option value="">Choose a reason</option><option>Spam</option><option>Harassment or bullying</option><option>Impersonation</option><option>Inappropriate content</option><option>Threatening behaviour</option><option>Fake account</option><option>Hate or violence</option><option>Fraud or scam</option><option>Other</option></select></label>
+      <p class="nxm3-note">${EVIDENCE_NOTE}</p>
       <label>Additional details<textarea id="nxRepDetails" rows="3" maxlength="900" placeholder="What happened? (required for Other)"></textarea></label>
       ${group?"":`<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="nxRepBlock" style="width:auto;margin:0"> Also block ${esc(name)}</label>`}
       <div class="nxm3-actions"><button class="secondary" data-x>Cancel</button><button class="danger" id="nxRepGo">Submit report</button></div>`);
@@ -501,14 +518,13 @@
       reporting.add(key);btn.disabled=true;btn.textContent="Submitting…";
       try{
         const targetUid=group?c.id:c.peer;
-        const ref=await c.f.addDoc(c.f.collection(c.d,"reports"),{reporterUid:c.u.uid,targetUid,targetType:group?"group":"user",targetName:name,chatId:c.id,conversationId:c.id,reason,description:details.slice(0,900),status:"submitted",createdAt:c.f.serverTimestamp()});
-        await c.f.setDoc(c.f.doc(c.d,"user",c.u.uid,"reports",ref.id),{reportId:ref.id,targetUid,targetType:group?"group":"user",reason,createdAt:c.f.serverTimestamp()}).catch(e=>console.warn("Report receipt not saved:",e));
+        await submitReportWithEvidence(c,{targetUid,targetType:group?"group":"user",targetName:name,reason,description:details});
         try{localStorage.setItem(key,String(Date.now()));}catch{}
         let blocked=false;
         if(!group&&$("#nxRepBlock",m.root)?.checked){await c.f.setDoc(c.f.doc(c.d,"user",c.u.uid,"blockedUsers",c.peer),{uid:c.peer,reason,blockedAt:c.f.serverTimestamp()});blocked=true;}
         m.close();toast2(blocked?"Report submitted and user blocked":"Report submitted. Thank you.");
         if(blocked)refreshBlockState();
-      }catch(e){console.error(e);err("Your report was NOT submitted. "+(e.code==="permission-denied"?"Permission denied: deploy the updated firestore.rules.":(e.message||"Please try again.")));btn.disabled=false;btn.textContent="Submit report";}
+      }catch(e){console.error(e);err("Your report could not be submitted right now. Please try again later.");btn.disabled=false;btn.textContent="Submit report";}
       finally{reporting.delete(key);}
     };
   }

@@ -32,3 +32,13 @@
 
 ## Data behavior
 Unverified users exist in Firebase Authentication because Firebase needs an account to send and validate the verification link. This is expected. Their NetChat Firestore profile is not created until they verify and successfully sign in. The minimal pending profile is kept in browser localStorage on the registration device and Auth displayName/photoURL are used as a fallback. Do not store passwords or verification codes in Firestore or localStorage.
+
+
+## Verified-return flow correction
+- Registration no longer signs the user out immediately after sending the verification email.
+- The signup form remains on the registration page and displays a pending-verification state; it does not claim that NetChat registration is complete.
+- The branded `reset-password.html` page validates `mode=verifyEmail` action codes with Firebase `applyActionCode`.
+- After successful verification, its Continue link returns to `auth.html?verified=1`.
+- `auth.js` reloads the current Firebase user, checks `emailVerified`, and only then creates the Firestore profile and redirects to `index.html`.
+- If the email link opens in a browser context without the original Firebase session, the user is asked to sign in to finish profile creation. This is intentional; the app must never store the user's password to auto-login.
+- `reset-password.html` is the shared Firebase email-action handler: it handles both password reset (`mode=resetPassword`) and email verification (`mode=verifyEmail`). It is not the normal chat page.
