@@ -279,6 +279,9 @@
         { t:"info", tint:"cyan", icon:"calendar_month", label:"Joined", value:"—" },
         { t:"nav", tint:"violet", icon:"edit", label:"Edit Profile", action:"editProfile" },
         { t:"nav", tint:"violet", icon:"photo_camera", label:"Change Profile Picture", action:"changeProfilePicture" },
+        { t:"nav", tint:"cyan", icon:"qr_code_2", label:"My QR Code", desc:"Let people add you by scanning", action:"openMyQR" },
+        { t:"nav", tint:"cyan", icon:"qr_code_scanner", label:"Scan QR Code", desc:"Scan a NetChat QR code", action:"openScanQR" },
+        { t:"nav", tint:"cyan", icon:"verified", label:"Verification & Growth", desc:"Your verification status and challenges", action:"openVerification" },
       ]
     },
     account: {
@@ -427,7 +430,7 @@
             ? `<img src="${esc(user.profileImage)}" alt="Profile picture">`
             : icon(cfg.icon)}
         </div>
-        <h3>${id === "profile" ? esc(user.userFullname || "My Profile") : cfg.title}</h3>
+        <h3>${id === "profile" ? esc(user.userFullname || "My Profile") + `<span class="vb-slot" data-vk="user_${esc(user.uid || window.netChatAuthUser?.uid || "")}"></span>` : cfg.title}</h3>
         <p>${cfg.desc}</p>
       </div>
       <div class="set-group">
@@ -608,6 +611,9 @@
 
     /* concrete actions, including account recovery and honest storage data */
     const runAction = async (action, row) => {
+      if (action === "openMyQR") return window.netChatOpenMyQR ? window.netChatOpenMyQR() : toast("QR code is still loading");
+      if (action === "openScanQR") return window.netChatOpenScanQR ? window.netChatOpenScanQR() : toast("QR scanner is still loading");
+      if (action === "openVerification") return window.netChatOpenVerification ? window.netChatOpenVerification({ type: "user" }) : toast("Verification is still loading");
       if (action === "openStarred") return window.netChatOpenFeature?.("starred");
       if (action === "openArchived") return window.netChatOpenFeature?.("archived");
       if (action === "openBlocked") return window.netChatOpenFeature?.("blocked");

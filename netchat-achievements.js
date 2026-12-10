@@ -76,7 +76,7 @@ export async function syncAchievements({ db, uid, cfg, userDoc }) {
       cnt(F.query(F.collection(db, "calls"), F.where("offer.callerId", "==", uid))),
       cnt(F.collection(db, "user", uid, "statuses")),
       cnt(F.query(F.collection(db, "user", uid, "communityMemberships"), F.where("role", "==", "owner"))),
-      cnt(F.query(F.collection(db, "inviteClaims"), F.where("inviter", "==", uid)))
+      cnt(F.query(F.collection(db, "user"), F.where("referredBy", "==", uid)))
     ]);
     Object.assign(live, { contacts, callsPlaced: calls, statusesPosted: statuses, communitiesCreated: comms, invitesCredited: invites });
     let reacts = 0, votes = 0, stars = 0, ok = true;
@@ -85,7 +85,7 @@ export async function syncAchievements({ db, uid, cfg, userDoc }) {
       const [a, b, s] = await Promise.all([
         cnt(F.query(col, F.where(new F.FieldPath("reactions", uid), ">", ""))),
         cnt(F.query(col, F.where(new F.FieldPath("pollVotes", uid), ">", ""))),
-        cnt(F.query(col, F.where("starredBy", "array-contains", uid)))]);
+        cnt(F.query(col, F.where(new F.FieldPath("stars", uid), "==", true)))]);
       if (a === null || b === null || s === null) ok = false; else { reacts += a; votes += b; stars += s; }
     }
     if (ok) Object.assign(live, { reactionsGiven: reacts, pollVotes: votes, starsGiven: stars });
@@ -104,15 +104,13 @@ export async function syncAchievements({ db, uid, cfg, userDoc }) {
         const fresh = (await tx.get(sumRef)).data() || {};
         if (Number(fresh.wm || 0) !== wm) throw Object.assign(new Error("changed"), { retry: true });
         tx.set(sumRef, { ...next, archiveCycle: Math.max(next.archiveCycle, Number(fresh.archiveCycle || 0)), updatedAt: F.serverTimestamp() });
-        for (const [id, level] of newly) tx.set(F.doc(db, "user", uid, "achievements", id), { [level + "At"]: F.serverTimestamp(), updatedAt: F.serverTimestamp() }, { merge: true });
       });
-    } catch (e) {
-      if (e.retry) continue;
-      if (e.code === "permission-denied") {   // find out which write the rules refused
-        try { await F.setDoc(sumRef, { ...next, updatedAt: F.serverTimestamp() }); e.step = "save unlocked achievements (stats were accepted)"; }
-        catch (e2) { e.step = "save stats (appStats/summary)"; }
-      }
-      throw e;
+    } catch (e) { if (e.retry) continue; e.step = e.step || "save stats (appStats/summary)"; throw e; }
+    // Unlocks are written AFTER the stats are committed, one achievement per write (the rules read the saved stat).
+    const byId = {}; for (const [id, level] of newly) (byId[id] = byId[id] || {})[level + "At"] = F.serverTimestamp();
+    for (const [id, fields] of Object.entries(byId)) {
+      try { await F.setDoc(F.doc(db, "user", uid, "achievements", id), { ...fields, updatedAt: F.serverTimestamp() }, { merge: true }); }
+      catch (e) { e.step = `save unlocked achievement "${id}"`; throw e; }
     }
     const fresh = {}; (await F.getDocs(F.collection(db, "user", uid, "achievements"))).forEach((d) => (fresh[d.id] = d.data()));
     const unlocked = {}; let tiersUnlocked = 0, tiersTotal = 0, started = 0;

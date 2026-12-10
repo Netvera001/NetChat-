@@ -5,7 +5,7 @@
   window.__clippardyEmojiBridgeInstalled = true;
   let panel = null, composer = null, originalStyle = null, input = null;
   let caretStart = 0, caretEnd = 0, pickerPromise = null, outsideHandler = null;
-  let activeTab = 'emoji', gifFiles = [];
+  let activeTab = 'emoji', gifFiles = [], reactionPick = null;
   const $ = (s, root = document) => root.querySelector(s);
   const STORAGE_KEY = 'clippardy.personalStickers.v1';
   const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,7 +15,13 @@
     caretEnd = input.selectionEnd ?? caretStart;
   }
   function layout() {
-    if (!panel || !composer) return;
+    if (!panel) return;
+    if (!composer) {   // reaction mode: no composer to dock, just a bottom sheet
+      const vv0 = window.visualViewport, vh0 = vv0?.height || window.innerHeight;
+      panel.style.height = `${Math.max(270, Math.min(vh0 * .56, 480))}px`;
+      panel.style.bottom = `${vv0 ? Math.max(0, window.innerHeight - (vv0.offsetTop + vv0.height)) : 0}px`;
+      return;
+    }
     const vv = window.visualViewport;
     const vh = vv?.height || window.innerHeight;
     const bottomGap = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
@@ -40,7 +46,7 @@
       else composer.setAttribute('style', originalStyle);
       composer.classList.remove('clippardy-picker-composer');
     }
-    composer = null; originalStyle = null;
+    composer = null; originalStyle = null; reactionPick = null;
     $('#emojiBtn')?.setAttribute('aria-expanded','false');
   }
   function insertEmoji(emoji) {
@@ -97,7 +103,7 @@
       if(!pickerPromise) pickerPromise=import('https://cdn.jsdelivr.net/npm/emoji-picker-element@1/index.js').catch(err=>{pickerPromise=null;throw err;});
       await pickerPromise; if(!panel?.isConnected)return;
       const picker=document.createElement('emoji-picker'); picker.className='clippardy-native-emoji-picker'; picker.setAttribute('locale','en');
-      picker.addEventListener('emoji-click',e=>{if(e.detail?.unicode)insertEmoji(e.detail.unicode);});
+      picker.addEventListener('emoji-click',e=>{const u=e.detail?.unicode; if(!u)return; if(reactionPick){const cb=reactionPick; close(); cb(u);} else insertEmoji(u);});
       wrap.replaceChildren(picker);
     }catch(err){console.error('Clippardy emoji library load failed',err);if(!panel?.isConnected)return;wrap.innerHTML='<div class="clippardy-emoji-status"><b>Could not load emojis</b><small>Check your internet connection and retry.</small><button type="button" class="clippardy-emoji-retry">Retry</button></div>';$('.clippardy-emoji-retry',wrap)?.addEventListener('click',()=>{pickerPromise=null;loadEmoji(wrap);});}
   }
@@ -107,21 +113,26 @@
     if(tab==='emoji'){host.innerHTML='<div class="clippardy-emoji-mount"></div>';loadEmoji($('.clippardy-emoji-mount',host));}
     else {host.innerHTML='<div class="clippardy-media-view"></div>';if(tab==='gif')renderGifs();else renderStickers();}
   }
-  function open(){
-    input=$('#messageInput'); if(!input)return;
+  function open(onPick){
+    const reacting = typeof onPick === 'function';
+    if(reacting && panel) close();
+    input=$('#messageInput'); if(!input && !reacting)return;
     if(panel){close();return;}
-    composer=input.closest('.chat-input-bar'); if(!composer)return;
-    originalStyle=composer.getAttribute('style'); caretStart=input.selectionStart??input.value.length;caretEnd=input.selectionEnd??caretStart;input.blur();
+    if(reacting){ composer=null; originalStyle=null; reactionPick=onPick; caretStart=caretEnd=0; }
+    else { composer=input.closest('.chat-input-bar'); if(!composer)return;
+    originalStyle=composer.getAttribute('style'); caretStart=input.selectionStart??input.value.length;caretEnd=input.selectionEnd??caretStart;input.blur(); }
     panel=document.createElement('section');panel.className='clippardy-keyboard-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Emoji GIF and sticker picker');
     panel.innerHTML=`<div class="clippardy-keyboard-grabber"><span></span></div><div class="clippardy-keyboard-toolbar"><button type="button" class="clippardy-picker-search-icon" aria-label="Search emojis">⌕</button><div class="clippardy-picker-tabs" role="tablist"><button type="button" data-tab="emoji" role="tab" aria-selected="true" class="active">☺ <span>Emoji</span></button><button type="button" data-tab="gif" role="tab" aria-selected="false">GIF</button><button type="button" data-tab="stickers" role="tab" aria-selected="false">▢ <span>Stickers</span></button></div><button type="button" class="clippardy-picker-close" aria-label="Close picker">×</button></div><div class="clippardy-picker-content"><div class="clippardy-picker-mount"></div></div>`;
-    document.body.appendChild(panel);composer.classList.add('clippardy-picker-composer');$('#emojiBtn')?.setAttribute('aria-expanded','true');layout();
+    document.body.appendChild(panel);if(reacting)panel.classList.add('clippardy-reaction-mode');else{composer.classList.add('clippardy-picker-composer');$('#emojiBtn')?.setAttribute('aria-expanded','true');}layout();
     $('.clippardy-picker-close',panel).addEventListener('click',close);
     panel.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
     $('.clippardy-picker-search-icon',panel).addEventListener('click',()=>{const search=panel.querySelector('emoji-picker')?.shadowRoot?.querySelector('input[type="search"],input');search?.focus();});
-    outsideHandler=e=>{if(panel&&!panel.contains(e.target)&&!composer?.contains(e.target))close();};document.addEventListener('pointerdown',outsideHandler,true);
+    outsideHandler=e=>{if(panel&&!panel.contains(e.target)&&!composer?.contains(e.target)&&!e.target.closest?.('[data-react-open]'))close();};document.addEventListener('pointerdown',outsideHandler,true);
     switchTab('emoji');
   }
   document.addEventListener('click',e=>{if(!e.target.closest?.('#emojiBtn'))return;e.preventDefault();e.stopImmediatePropagation();open();},true);
+  /* Public hook: open this same emoji picker to choose ONE emoji (used for channel reactions). */
+  window.netChatPickEmoji = (cb) => open(cb);
   document.addEventListener('pointerdown',e=>{if(panel&&e.target.closest?.('#messageInput'))close();},true);
   document.addEventListener('selectionchange',rememberCaret);
   window.addEventListener('resize',layout);window.addEventListener('orientationchange',()=>requestAnimationFrame(layout));window.visualViewport?.addEventListener('resize',layout);

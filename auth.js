@@ -44,6 +44,17 @@ import {
     serverTimestamp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
+
+/* Invitation capture: keep ?ref=<NetChat ID> for the whole registration (survives the e-mail verification step). */
+(function captureReferral() {
+    try {
+        const r = new URLSearchParams(location.search).get('ref');
+        // First link wins: a forwarded/second link never replaces the owner already captured (for 30 days).
+        const at = Number(localStorage.getItem('nx:pendingRefAt') || 0), fresh = localStorage.getItem('nx:pendingRef') && Date.now() - at < 30 * 864e5;
+        if (r && /^NC[0-9]{11}$/i.test(r.trim()) && !fresh) { localStorage.setItem('nx:pendingRef', r.trim().toUpperCase()); localStorage.setItem('nx:pendingRefAt', String(Date.now())); }
+    } catch (e) { /* storage unavailable: referral simply is not recorded */ }
+})();
+
 const database = getFirestore(app);
 
 (function () {
@@ -431,7 +442,15 @@ const database = getFirestore(app);
             const e = new Error('cooldown'); e.code = 'netchat/cooldown'; throw e;
         }
         try {
-            await sendEmailVerification(user, actionSettings('verify'));
+            try {
+                await sendEmailVerification(user, actionSettings('verify'));
+            } catch (inner) {
+                // The website address isn't in Firebase "Authorized domains" yet. Don't block sign-up:
+                // send the standard verification e-mail (no return link); the screen detects verification by itself.
+                const c = inner && inner.code;
+                if (c === 'auth/unauthorized-continue-uri' || c === 'auth/invalid-continue-uri' || c === 'auth/missing-continue-uri') await sendEmailVerification(user);
+                else throw inner;
+            }
             store.set(rk, String(Date.now() + RESEND_COOLDOWN_MS));
         } catch (error) {
             if (error && error.code === 'auth/too-many-requests') store.set(rk, String(Date.now() + RATE_LIMIT_COOLDOWN_MS));
@@ -513,6 +532,16 @@ const database = getFirestore(app);
         const image = String(pending.profileImage || user.photoURL || '');
         const netChatID = await generateUniqueNetChatID();
 
+        // Referral: only a real, different, existing user can be recorded, and only when the profile is first created.
+        let referredBy = '';
+        try {
+            const code = (localStorage.getItem('nx:pendingRef') || '').toUpperCase();
+            if (/^NC[0-9]{11}$/.test(code)) {
+                const hit = await getDocs(query(collection(database, 'user'), where('netChatID', '==', code), limit(1)));
+                if (!hit.empty && hit.docs[0].id !== user.uid) referredBy = hit.docs[0].id;
+            }
+        } catch (e) { console.warn('Referral lookup skipped:', e && e.code); }
+
         const created = await runTransaction(database, async (tx) => {
             const snap = await tx.get(profileRef);
             if (snap.exists()) return false;                    // another tab won the race: never overwrite
@@ -525,6 +554,7 @@ const database = getFirestore(app);
                 profileImagePublicId: String(pending.profileImagePublicId || ''),
                 about: "Hi, I'm using NetChat.",
                 privacy: { lastSeen: 'Everyone', pfp: 'Everyone', readReceipts: true, typing: true, grpInv: 'Everyone' },
+                ...(referredBy ? { referredBy } : {}),
                 createdAt: serverTimestamp()
             });
             return true;
@@ -534,6 +564,7 @@ const database = getFirestore(app);
         const confirmed = await getDocFromServer(profileRef);
         if (!confirmed.exists()) throw new Error('The profile could not be confirmed on the server.');
         clearPending();
+        try { localStorage.removeItem('nx:pendingRef'); localStorage.removeItem('nx:pendingRefAt'); } catch (e) { /* ignore */ }
         return { created };
     }
 

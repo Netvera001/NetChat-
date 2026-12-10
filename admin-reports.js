@@ -36,7 +36,7 @@ async function load(reset) {
       $("#rlist").insertAdjacentHTML("beforebegin", `<div class="note glass idxnote">${icon("info")}<p>Showing the 100 newest reports. Deploy <code>firestore.indexes.json</code> (firebase deploy --only firestore:indexes) for full paging.</p></div>`);
     }
     st.rows = st.rows.concat(s.docs.map((d) => ({ id: d.id, ...d.data() }))); st.cursor = s.docs[s.docs.length - 1] || st.cursor; st.more = s.size === PAGE;
-    await Promise.all(st.rows.slice(-s.size).flatMap((r) => [getProfile(r.reporterUid), r.targetType !== "group" ? getProfile(r.targetUid) : null]));
+    await Promise.all(st.rows.slice(-s.size).flatMap((r) => [getProfile(r.reporterUid), r.targetType !== "group" && r.targetType !== "channel" ? getProfile(r.targetUid) : null]));
     paint();
   } catch (e) { list.innerHTML = errState(friendlyError(e, "load reports")); const b = $("[data-retry]", list); if (b) b.onclick = () => load(true); }
 }
@@ -46,7 +46,7 @@ async function paint() {
   if (!rows.length) { list.innerHTML = empty(st.tab === "settled" ? "task_alt" : "flag", st.tab === "settled" ? "No settled reports" : "No reports here", "New reports from users appear here automatically."); $("#rmore").innerHTML = ""; return; }
   const name = (uid) => { const c = S.cache.get("u:" + uid); return c ? displayName(c.v) : "…"; };
   list.innerHTML = `<div class="table glass"><div class="tr th r5"><span>Category</span><span>Reported</span><span class="hide-sm">Reporter</span><span class="hide-sm">Submitted</span><span>Status</span></div>` + rows.map((r) =>
-    `<button class="tr r5" data-id="${r.id}"><span><b>${esc(catOf(r))}</b><small class="mute block">${esc((r.description || "").slice(0, 60))}</small></span><span>${esc(r.targetType === "group" ? (r.targetName || "Group") + " (group)" : name(r.targetUid))}</span><span class="hide-sm">${esc(name(r.reporterUid))}</span><span class="hide-sm">${ago(r.createdAt)}</span><span>${pill(REPORT_STATUS[r.status] || r.status, statusTone(r.status))}</span></button>`).join("") + `</div>`;
+    `<button class="tr r5" data-id="${r.id}"><span><b>${esc(catOf(r))}</b><small class="mute block">${esc((r.description || "").slice(0, 60))}</small></span><span>${esc(r.targetType === "group" ? (r.targetName || "Group") + " (group)" : r.targetType === "channel" ? (r.targetName || "Channel") + " (channel)" : name(r.targetUid))}</span><span class="hide-sm">${esc(name(r.reporterUid))}</span><span class="hide-sm">${ago(r.createdAt)}</span><span>${pill(REPORT_STATUS[r.status] || r.status, statusTone(r.status))}</span></button>`).join("") + `</div>`;
   $("#rmore").innerHTML = st.more ? `<button class="btn ghost" id="rmoreb">Load more</button>` : ""; const mb = $("#rmoreb"); if (mb) mb.onclick = () => { mb.disabled = true; load(false); };
 }
 
@@ -57,12 +57,12 @@ async function openReport(id) {
     const snap = await F.getDoc(F.doc(db, "reports", id));
     if (!snap.exists()) { body.innerHTML = empty("search_off", "Report not found", "Check the report ID."); return; }
     const r = { id, ...snap.data() };
-    const [reporter, target] = await Promise.all([getProfile(r.reporterUid), r.targetType === "group" ? null : getProfile(r.targetUid)]);
+    const [reporter, target] = await Promise.all([getProfile(r.reporterUid), r.targetType === "group" || r.targetType === "channel" ? null : getProfile(r.targetUid)]);
     let inv = null; try { const i = await F.getDoc(F.doc(db, "investigations", id)); inv = i.exists() ? i.data() : null; } catch (e) { console.warn(e); }
     const settled = ["action_taken", "dismissed", "resolved"].includes(r.status);
     const card = (label, p, extra = "") => `<div class="pcard">${avatar(p, 44)}<div><small class="mute">${label}</small><b>${esc(displayName(p))}</b><span class="mute">${esc(p.netChatID || "")}${extra}</span></div>${p.uid && !p.missing ? `<button class="btn ghost sm" data-open="${esc(p.uid)}">Profile</button>` : ""}</div>`;
     body.innerHTML = `<div class="prof"><h2>Report <code>${esc(id)}</code></h2><p>${pill(REPORT_STATUS[r.status] || r.status, statusTone(r.status))} ${pill(catOf(r), "info")}</p>
-      <div class="pcards">${card("Reporter", reporter)}${r.targetType === "group" ? `<div class="pcard"><span class="av av-ph" style="width:44px;height:44px">${icon("groups")}</span><div><small class="mute">Reported group</small><b>${esc(r.targetName || "Group")}</b><span class="mute">ID ${esc(r.targetUid)}</span></div></div>` : card("Reported user", target)}</div>
+      <div class="pcards">${card("Reporter", reporter)}${r.targetType === "group" || r.targetType === "channel" ? `<div class="pcard"><span class="av av-ph" style="width:44px;height:44px">${icon(r.targetType === "channel" ? "campaign" : "groups")}</span><div><small class="mute">Reported ${r.targetType}</small><b>${esc(r.targetName || (r.targetType === "channel" ? "Channel" : "Group"))}</b><span class="mute">ID ${esc(r.targetUid)}</span></div></div>` : card("Reported user", target)}</div>
       <dl class="kv"><dt>Category</dt><dd>${esc(catOf(r))}</dd><dt>Description</dt><dd class="pre">${esc(r.description || "(none provided)")}</dd><dt>Submitted</dt><dd>${fmtDate(r.createdAt)}</dd><dt>Conversation ID</dt><dd><code>${esc(r.conversationId || r.chatId || "—")}</code></dd>
         <dt>Reported message IDs</dt><dd>${(r.reportedMessageIds || []).length ? (r.reportedMessageIds || []).map((m) => `<code>${esc(m)}</code>`).join(" ") : "None attached"}</dd>
         ${settled ? `<dt>Decision</dt><dd>${esc(r.decision || "")} — ${esc(r.decisionReason || "")}</dd><dt>Reviewed</dt><dd>${fmtDate(r.reviewedAt)}</dd>` : ""}</dl>
@@ -102,7 +102,7 @@ async function openReport(id) {
     const act = $("#ract", body);
     if (!settled && can("reports")) {
       act.innerHTML = `<h4>Decision</h4><p class="hint">Every decision needs a reason. Several reports never trigger an automatic penalty.</p>
-        <button class="btn ghost" data-d="dismiss">${icon("close")}Dismiss</button>${r.targetType !== "group" ? `<button class="btn ghost" data-d="warn">${icon("warning")}Warn user</button><button class="btn warn" data-d="suspend">${icon("pause_circle")}Suspend user</button>${can("userBan") ? `<button class="btn danger" data-d="ban">${icon("gpp_bad")}Ban user</button>` : ""}` : ""}<button class="btn primary" data-d="resolve">${icon("task_alt")}Resolve (no action)</button>
+        <button class="btn ghost" data-d="dismiss">${icon("close")}Dismiss</button>${r.targetType !== "group" && r.targetType !== "channel" ? `<button class="btn ghost" data-d="warn">${icon("warning")}Warn user</button><button class="btn warn" data-d="suspend">${icon("pause_circle")}Suspend user</button>${can("userBan") ? `<button class="btn danger" data-d="ban">${icon("gpp_bad")}Ban user</button>` : ""}` : ""}<button class="btn primary" data-d="resolve">${icon("task_alt")}Resolve (no action)</button>
         ${r.status === "submitted" ? `<button class="btn ghost" data-d="review">${icon("visibility")}Mark under review</button>` : ""}`;
       act.onclick = async (e) => { const b = e.target.closest("[data-d]"); if (!b) return; const d = b.dataset.d;
         if (d === "review") { try { await F.updateDoc(F.doc(db, "reports", id), { status: "under_review", reviewedBy: S.user.uid, reviewedAt: F.serverTimestamp() }); await auditNow("report_under_review", id, "", {}, "report"); toast("Marked under review."); openReport(id); } catch (er) { toast(friendlyError(er, "update this report"), "err"); } return; }

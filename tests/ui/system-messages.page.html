@@ -1,0 +1,157 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<link rel=stylesheet href="file:///home/claude/nkwo/style.css"></head><body style="background:#080c18">
+<div id="netChatSystemBody"></div>
+<script>
+function escapeHTML(str) {
+  return String(str).replace(/[&<>'"]/g,
+    tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
+  );
+}
+
+const MSG_URL_RE = /(?<![@\w.\/-])((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|io|co|app|dev|me|ng|uk|us|info|xyz|ly|tv|gg|edu|gov|ai|in|za|gh|ke)\b(?:[\/?#][^\s<>"'`]*)?)/gi;
+function linkifyMessageText(text) {
+  const raw = String(text ?? ""); let out = "", last = 0, m;
+  MSG_URL_RE.lastIndex = 0;
+  while ((m = MSG_URL_RE.exec(raw))) {
+    let url = m[1], trail = "";
+    const t = url.match(/[.,;:!?)\]}'"]+$/); if (t) { trail = t[0]; url = url.slice(0, -trail.length); }
+    if (url.includes("(") === false && trail.startsWith(")") === false) { /* keep trailing punctuation outside */ }
+    let href = ""; try { const u = new URL(/^https?:\/\//i.test(url) ? url : "https://" + url); if (u.protocol === "http:" || u.protocol === "https:") href = u.href; } catch {}
+    out += escapeHTML(raw.slice(last, m.index));
+    out += href ? `<a class="msg-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer nofollow ugc">${escapeHTML(url)}</a>` : escapeHTML(url);
+    out += escapeHTML(trail); last = m.index + m[0].length;
+  }
+  return out + escapeHTML(raw.slice(last));
+}
+window.netChatLinkify = linkifyMessageText;
+window.netChatDB={}; window.netChatAuthUser={uid:'U1'};
+window.__writes=[]; window.__fail=false;
+const doc=(...a)=>({path:a.slice(1).join('/')}); const serverTimestamp=()=>'TS';
+const updateDoc=(r,d)=>new Promise((res,rej)=>setTimeout(()=>{ if(window.__fail) rej(new Error('denied')); else {window.__writes.push([r.path,d]);res();} },30));
+const getDoc=async()=>({exists:()=>true,data:()=>({userFullname:'Ada Obi',profileImage:'',netChatID:'NC1'})});
+const acceptContactRequest=async()=>true, declineContactRequest=async()=>true;
+let netChatSystemItems=[];
+if (!window.netChatToast) {
+  window.netChatToast = (message) => {
+    let t = document.getElementById("ncGlobalToast");
+    if (!t) { t = document.createElement("div"); t.id = "ncGlobalToast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    t.textContent = message; t.classList.add("show");
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2800);
+    return true;
+  };
+}
+const nsmDismissing = new Set();
+const NSM_ICONS = { announcement: "campaign", warning: "warning", restriction: "gpp_maybe", restoration: "lock_open", support_reply: "support_agent", report_update: "flag", invitation: "group_add" };
+const NSM_LABEL = { invitation: "NetChat invitation" };
+let nsmRenderTick = 0;
+
+/* Dismiss: animate immediately (fade + lift + collapse, ~220 ms), save to THIS user's own inbox record
+ * (resolved:true — the original message is never deleted and other users/messages are untouched),
+ * and bring the card back with a message if saving fails. */
+function nsmDismiss(card, item) {
+  if (nsmDismissing.has(item.id) || !window.netChatAuthUser) return;
+  nsmDismissing.add(item.id);
+  const h = card.offsetHeight;
+  card.style.height = h + "px";
+  void card.offsetHeight;
+  card.classList.add("nsm-leaving");
+  card.style.height = "0px";
+  const done = updateDoc(doc(window.netChatDB, "systemInbox", window.netChatAuthUser.uid, "items", item.id), { resolved: true, resolvedAt: serverTimestamp(), read: true });
+  const anim = new Promise((r) => setTimeout(r, 230));
+  done.then(async () => { await anim; card.remove(); nsmDismissing.delete(item.id); item.resolved = true;
+      if (!document.querySelector("#netChatSystemBody .netchat-system-item")) renderNetChatSystemItems(); })
+    .catch((e) => {
+      console.error("Could not dismiss message:", e);
+      nsmDismissing.delete(item.id);
+      card.classList.remove("nsm-leaving"); card.style.height = "";
+      window.netChatToast?.("Couldn't dismiss this message. Please try again.");
+    });
+}
+
+function nsmTime(item) {
+  const d = item.createdAt?.toDate ? item.createdAt.toDate() : null;
+  return d ? d.toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+function nsmOfficialCard(item) {
+  const wrap = document.createElement("div");
+  wrap.className = "netchat-system-item nsm-item"; wrap.dataset.id = item.id;
+  const isInvite = item.type === "invitation";
+  wrap.innerHTML = `<article class="nsm-card nsm-${escapeHTML(item.type)}">
+    <header class="nsm-head">
+      <span class="nsm-icon"><span class="material-symbols-outlined">${NSM_ICONS[item.type] || "campaign"}</span></span>
+      <div class="nsm-headcopy"><span class="nsm-tag">${isInvite ? "NetChat invitation" : "Official NetChat message"}</span><h4 class="nsm-title">${escapeHTML(item.title || "NetChat")}</h4></div>
+    </header>
+    ${isInvite ? `<div class="nsm-from"><img class="nsm-from-av" src="default-avatar.png" alt="" width="36" height="36"><span class="nsm-from-name">From a NetChat contact</span></div>` : ""}
+    <div class="nsm-body">${linkifyMessageText(item.body || "")}</div>
+    <footer class="nsm-foot"><time class="nsm-time">${escapeHTML(nsmTime(item))}</time>
+      <div class="nsm-actions">${isInvite ? `<button type="button" class="nsm-btn nsm-btn-primary" data-forward><span class="material-symbols-outlined">share</span>Share onward</button>` : ""}<button type="button" class="nsm-btn" data-dismiss><span class="material-symbols-outlined">done</span>Dismiss</button></div></footer>
+  </article>`;
+  wrap.querySelector("[data-dismiss]").addEventListener("click", () => nsmDismiss(wrap, item));
+  if (isInvite) {
+    wrap.querySelector("[data-forward]").addEventListener("click", async () => {
+      // The text still contains the ORIGINAL sender's link, so referral ownership never changes when forwarded.
+      try { if (navigator.share) { await navigator.share({ title: "NetChat invitation", text: item.body }); return; } } catch (e) { if (e.name === "AbortError") return; }
+      try { await navigator.clipboard.writeText(item.body); window.netChatToast?.("Invitation copied"); } catch { prompt("Copy the invitation:", item.body); }
+    });
+    if (item.fromUid) getDoc(doc(window.netChatDB, "user", item.fromUid)).then((snap) => {
+      if (!snap.exists()) return; const u = snap.data();
+      const img = wrap.querySelector(".nsm-from-av"); if (img && /^https?:/.test(u.profileImage || "")) img.src = u.profileImage;
+      const nm = wrap.querySelector(".nsm-from-name"); if (nm) nm.textContent = `From ${u.userFullname || "a NetChat contact"}`;
+    }).catch(() => {});
+  }
+  if (item.read !== true) updateDoc(doc(window.netChatDB, "systemInbox", window.netChatAuthUser.uid, "items", item.id), { read: true }).catch(() => {});
+  return wrap;
+}
+
+async function nsmContactCard(item) {
+  const senderSnap = await getDoc(doc(window.netChatDB, "user", item.fromUid));
+  if (!senderSnap.exists()) return null;
+  const sender = senderSnap.data();
+  const requestCard = document.createElement("div");
+  requestCard.className = "netchat-system-item nsm-item"; requestCard.dataset.id = item.id;
+  requestCard.innerHTML = `
+    <div class="netchat-request-card">
+      <div class="netchat-request-header">
+        <div class="netchat-request-avatar"><img src="${escapeHTML(sender.profileImage || 'default-avatar.png')}" alt="User Avatar" /><div class="netchat-avatar-badge"><span class="material-symbols-outlined">add</span></div></div>
+        <div class="netchat-request-content"><div class="netchat-request-tag"><span class="material-symbols-outlined">person_add</span>Contact Request</div>
+          <h4>${escapeHTML(sender.userFullname || "NetChat User")}</h4><p>wants to add you to their contacts.</p></div>
+      </div>
+      <div class="netchat-request-actions">
+        <button type="button" class="netchat-accept-btn" data-request-id="${escapeHTML(item.requestId || item.id)}"><span class="material-symbols-outlined">check</span>Accept</button>
+        <button type="button" class="netchat-decline-btn" data-request-id="${escapeHTML(item.requestId || item.id)}"><span class="material-symbols-outlined">close</span>Decline</button>
+      </div></div>`;
+  const finish = async (fn, btn) => { if (btn.disabled) return; btn.disabled = true; const ok = await fn(btn.dataset.requestId); if (ok) { requestCard.remove(); renderNetChatSystemItems(); } else btn.disabled = false; };
+  requestCard.querySelector(".netchat-accept-btn").addEventListener("click", (e) => finish(acceptContactRequest, e.currentTarget));
+  requestCard.querySelector(".netchat-decline-btn").addEventListener("click", (e) => finish(declineContactRequest, e.currentTarget));
+  return requestCard;
+}
+
+/* Incremental: existing cards stay in place; only new items are added and gone items removed. */
+async function renderNetChatSystemItems() {
+  const body = document.getElementById("netChatSystemBody");
+  if (!body) return;
+  const tick = ++nsmRenderTick;
+  const visible = netChatSystemItems
+    .filter((item) => item.resolved !== true && !nsmDismissing.has(item.id))
+    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const keep = new Set(visible.map((i) => i.id));
+  body.querySelectorAll(".netchat-system-item[data-id]").forEach((el) => { if (!keep.has(el.dataset.id) && !el.classList.contains("nsm-leaving")) el.remove(); });
+  body.querySelector(".netchat-system-empty")?.remove();
+  body.querySelectorAll(":scope > :not(.netchat-system-item)").forEach((el) => el.remove());
+  for (const item of visible) {
+    if (body.querySelector(`.netchat-system-item[data-id="${CSS.escape(item.id)}"]`)) continue;
+    let card = null;
+    if (item.type === "contact_request") card = await nsmContactCard(item);
+    else if (["announcement", "warning", "restriction", "restoration", "support_reply", "report_update", "invitation"].includes(item.type)) card = nsmOfficialCard(item);
+    if (tick !== nsmRenderTick && body.querySelector(`.netchat-system-item[data-id="${CSS.escape(item.id)}"]`)) continue;   // a newer render added it
+    if (card) body.appendChild(card);
+  }
+  visible.forEach((item) => { const el = body.querySelector(`.netchat-system-item[data-id="${CSS.escape(item.id)}"]`); if (el) body.appendChild(el); });
+  if (!body.querySelector(".netchat-system-item")) {
+    body.innerHTML = `<div class="netchat-system-empty"><span class="material-symbols-outlined">verified</span><p>No new messages from NetChat.</p></div>`;
+  }
+}
+
+
+</script></body></html>

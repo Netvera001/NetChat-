@@ -298,7 +298,7 @@ async function render() {
 function groupHero(compact = false) {
   return `<div class="gi-group-hero ${compact ? "compact" : ""}">
     <button type="button" class="gi-avatar-button" data-view="photo" aria-label="View or change group photo"><span class="gi-group-avatar"><img src="${esc(state.group.groupImage || "default-avatar.png")}" alt="${esc(groupName())}">${canEditInfo() ? `<i>${icon("photo_camera")}</i>` : ""}</span></button>
-    <div class="gi-hero-copy"><h3>${esc(groupName())}</h3><p>${esc(countLabel())}</p>${!compact ? `<span>${esc(groupDescription())}</span>` : ""}</div>
+    <div class="gi-hero-copy"><h3>${esc(groupName())}<span class="vb-slot" data-vk="group_${esc(state.chatId)}"></span></h3><p>${esc(countLabel())}</p>${!compact ? `<span>${esc(groupDescription())}</span>` : ""}</div>
   </div>`;
 }
 
@@ -314,7 +314,7 @@ function memberRow(profile, detailed = false) {
   const lastSeen = state.presence[profile.uid]?.lastSeen;
   const status = online ? "Online" : lastSeen ? `Last seen ${new Date(lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Member";
   return `<article class="gi-member" data-member-row="${esc(profile.uid)}">
-    <button type="button" class="gi-member-profile" data-action="member-actions" data-uid="${esc(profile.uid)}"><img src="${avatar(profile)}" alt=""><span><b>${esc(displayName(profile, profile.uid))}</b><small class="${online ? "online" : ""}">${esc(status)}</small></span></button>
+    <button type="button" class="gi-member-profile" data-action="member-actions" data-uid="${esc(profile.uid)}"><img src="${avatar(profile)}" alt=""><span><b>${esc(displayName(profile, profile.uid))}<span class="vb-slot" data-vk="user_${esc(profile.uid)}"></span></b><small class="${online ? "online" : ""}">${esc(status)}</small></span></button>
     ${admin ? `<span class="gi-admin-badge">Admin</span>` : ""}
     ${detailed && profile.uid !== me() ? `<button type="button" class="gi-member-menu" data-action="member-actions" data-uid="${esc(profile.uid)}" aria-label="Member actions">${icon("more_vert")}</button>` : ""}
   </article>`;
@@ -347,6 +347,7 @@ async function renderInfo(renderId) {
     </section>
     <section class="gi-section gi-info-footer">
       ${isAdmin() ? actionRow({ view: "admin", iconName: "admin_panel_settings", label: "Admin Panel", description: "Manage members, permissions and group settings" }) : ""}
+      ${isCreator() ? actionRow({ action: "open-verification", iconName: "verified", label: "Verification & Growth", description: "Member growth and verification status" }) : ""}
       ${actionRow({ action: "report", iconName: "report", label: "Report Group", description: "Report inappropriate content", danger: true })}
       ${actionRow({ action: isCreator() ? "delete-group" : "leave-group", iconName: isCreator() ? "delete" : "logout", label: isCreator() ? "Delete Group" : "Leave Group", description: isCreator() ? "This action cannot be undone" : "You will stop receiving group messages", danger: true })}
     </section>`;
@@ -586,7 +587,11 @@ async function addSelectedMembers(event) {
   submit.disabled = true;
   try {
     const unread = Object.fromEntries(selected.map(uid => [`unreadCount.${uid}`, 0]));
-    await saveGroup({ participants: arrayUnion(...selected), ...unread }, `${selected.length} member${selected.length === 1 ? "" : "s"} added`);
+    if (window.NFGrowth) {
+      // Growth records (verification challenges): the join event is written in the SAME batch as the membership change.
+      await window.NFGrowth.addGroupMembers(state.chatId, selected, { participants: arrayUnion(...selected), ...unread }, me());
+      toast(`${selected.length} member${selected.length === 1 ? "" : "s"} added`);
+    } else await saveGroup({ participants: arrayUnion(...selected), ...unread }, `${selected.length} member${selected.length === 1 ? "" : "s"} added`);
     navigate("members");
   } catch {
     $("#giAddError").textContent = "Members could not be added. Check your permissions and try again.";
@@ -695,6 +700,7 @@ body?.addEventListener("click", event => {
   if (action === "remove-photo") confirmDialog({ title: "Remove group photo?", text: "The default NetChat group avatar will be shown instead.", confirmLabel: "Remove", onConfirm: () => saveGroup({ groupImage: "", groupImagePublicId: deleteField() }, "Group photo removed").then(renderPhoto) });
   if (action === "leave-group") confirmDialog({ title: `Leave ${groupName()}?`, text: "You will no longer receive messages from this group.", confirmLabel: "Leave Group", onConfirm: leaveGroup });
   if (action === "delete-group") confirmDialog({ title: `Delete ${groupName()}?`, text: "The group will disappear for every member. This action cannot be undone.", confirmLabel: "Delete Group", onConfirm: deleteGroup });
+  if (action === "open-verification") { if (window.netChatOpenVerification) window.netChatOpenVerification({ type: "group", id: state.chatId, name: groupName() }); else toast("Verification is still loading"); }
   if (action === "report") navigate("report");
   if (action === "jump-message") {
     closeGroupInfo();

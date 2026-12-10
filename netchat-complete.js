@@ -11,7 +11,7 @@ import { app, passwordProblems } from "./firebase-core.js";
 import * as ACH from "./netchat-achievements.js";
 import { auth } from "./firebase-core.js";
 import {
-  doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp
+  doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, writeBatch, getCountFromServer
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 
@@ -356,11 +356,80 @@ const LEVEL_NAMES = { bronze: "Bronze", silver: "Silver", gold: "Gold", diamond:
 const rewards = { bronze: "Bronze badge", silver: "Silver badge", gold: "Gold badge", diamond: "Diamond badge" };
 let cfgCache = null;
 async function loadConfig() { if (!cfgCache) cfgCache = await (await fetch("achievements-config.json", { cache: "no-cache" })).json(); return cfgCache; }
-function inviteLink(code) { const base = location.href.split("?")[0].replace(/[^/]*$/, ""); return `${base}index.html?ref=${encodeURIComponent(code)}`; }
-async function shareInvite(code) {
-  const link = inviteLink(code), text = `Join me on NetChat! Sign up with my invite link: ${link}`;
-  try { if (navigator.share) { await navigator.share({ title: "NetChat invitation", text, url: link }); return; } } catch (e) { if (e.name === "AbortError") return; }
-  try { await navigator.clipboard.writeText(link); toast("Invite link copied"); } catch { prompt("Copy your invite link:", link); }
+/* Public invitation links ALWAYS use the real website, never localhost / the current address. */
+const PUBLIC_SITE = "https://netvera001.github.io/NetChat-/";
+function inviteLink(code) { return `${PUBLIC_SITE}index.html?ref=${encodeURIComponent(String(code || "").toUpperCase())}`; }
+/* Default invitation wording (original NetChat text); the sender's own link is inserted automatically. */
+const inviteMessage = (link) => `You're invited to join NetChat!
+
+Stay connected with friends and family through simple, fast and convenient messaging and calling.
+
+Join NetChat today and let's stay connected!
+
+Register here: ${link}
+
+We look forward to connecting with you on NetChat.`;
+
+/* Outside NetChat: native share sheet (WhatsApp, Telegram, SMS …); otherwise copy the full message. */
+async function shareExternally(code) {
+  const link = inviteLink(code), text = inviteMessage(link);
+  try { if (navigator.share) { await navigator.share({ title: "NetChat invitation", text }); return; } } catch (e) { if (e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(text); toast("Invitation message copied. Paste it into any app."); return; } catch {}
+  try { const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(t); t.select(); const ok = document.execCommand("copy"); t.remove(); if (ok) { toast("Invitation message copied. Paste it into any app."); return; } } catch {}
+  prompt("Copy your invitation:", text);
+}
+
+/* Contact selector: real contacts from user/{me}/contacts (accepted), profile data from user/{uid}. */
+async function openInviteSelector(code, onSent) {
+  const uid = me(); if (!uid) return;
+  document.querySelector(".nxi-modal")?.remove();
+  const modal = document.createElement("div");
+  modal.className = "nxi-modal"; modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true"); modal.setAttribute("aria-label", "Share invitation");
+  modal.innerHTML = `<div class="nxi-sheet"><header class="nxi-sheet-head"><div><h3>Share invitation</h3><p>Choose who should receive your NetChat invitation.</p></div><button type="button" class="nxi-x" data-close aria-label="Close">${icon("close")}</button></header>
+    <div class="nxi-toolbar"><button type="button" class="nxi-link" data-all disabled>Select all</button><span class="nxi-count" aria-live="polite">0 contacts selected</span></div>
+    <div class="nxi-list" data-list><div class="nxi-state">${icon("progress_activity")}<span>Loading your contacts…</span></div></div>
+    <footer class="nxi-sheet-foot"><button type="button" class="nxi-btn nxi-btn-primary" data-send disabled>${icon("send")}Send invitation</button><button type="button" class="nxi-btn" data-ext>${icon("ios_share")}Share outside NetChat</button></footer></div>`;
+  document.body.appendChild(modal); document.documentElement.classList.add("nxi-lock");
+  const close = () => { modal.remove(); document.documentElement.classList.remove("nxi-lock"); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+  modal.querySelector("[data-close]").onclick = close;
+  modal.querySelector("[data-ext]").onclick = () => shareExternally(code);
+  const list = modal.querySelector("[data-list]"), sendBtn = modal.querySelector("[data-send]"), allBtn = modal.querySelector("[data-all]"), countEl = modal.querySelector(".nxi-count");
+  let people = [];
+  try {
+    const [cs, sent] = await Promise.all([getDocs(collection(db(), "user", uid, "contacts")), getDocs(collection(db(), "user", uid, "sentInvites"))]);
+    const sentSet = new Set(sent.docs.map((d) => d.id));
+    const ids = cs.docs.filter((d) => d.data().status === "accepted" && d.id !== uid).map((d) => d.id);
+    const profiles = await Promise.all(ids.map((id) => getDoc(doc(db(), "user", id)).then((s) => (s.exists() ? { id, ...s.data() } : null)).catch(() => null)));
+    people = profiles.filter(Boolean).map((p) => ({ id: p.id, name: p.userFullname || "NetChat user", nid: p.netChatID || "", img: /^https?:/.test(p.profileImage || "") ? p.profileImage : "default-avatar.png", invited: sentSet.has(p.id) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) { console.error("contacts failed", e); list.innerHTML = `<div class="nxi-state">${icon("error")}<span>Couldn't load your contacts. You can still share outside NetChat.</span></div>`; return; }
+  if (!people.length) { list.innerHTML = `<div class="nxi-state">${icon("group")}<span>You have no NetChat contacts yet. Use “Share outside NetChat” to invite people.</span></div>`; return; }
+  list.innerHTML = people.map((p) => `<label class="nxi-row${p.invited ? " is-invited" : ""}"><img src="${esc(p.img)}" alt="" width="44" height="44" loading="lazy"><span class="nxi-who"><b>${esc(p.name)}</b><small>${esc(p.nid)}</small></span>${p.invited ? `<span class="nxi-badge">Invited</span>` : `<input type="checkbox" value="${esc(p.id)}" aria-label="Select ${esc(p.name)}"><span class="nxi-check">${icon("check")}</span>`}</label>`).join("");
+  const boxes = () => [...list.querySelectorAll("input[type=checkbox]")];
+  const refresh = () => { const n = boxes().filter((b) => b.checked).length; countEl.textContent = `${n} contact${n === 1 ? "" : "s"} selected`; sendBtn.disabled = n === 0; sendBtn.lastChild.textContent = n ? `Send to ${n}` : "Send invitation"; const all = boxes().length && boxes().every((b) => b.checked); allBtn.textContent = all ? "Deselect all" : "Select all"; allBtn.disabled = !boxes().length; };
+  list.addEventListener("change", refresh);
+  allBtn.onclick = () => { const all = boxes().every((b) => b.checked); boxes().forEach((b) => (b.checked = !all)); refresh(); };
+  refresh();
+  sendBtn.onclick = async () => {
+    const chosen = boxes().filter((b) => b.checked).map((b) => b.value); if (!chosen.length || sendBtn.disabled) return;
+    sendBtn.disabled = true; allBtn.disabled = true;
+    const prof = (await getDoc(doc(db(), "user", uid))).data() || {};
+    const text = inviteMessage(inviteLink(prof.netChatID || code));
+    const results = await Promise.allSettled(chosen.map((to) => {
+      const b = writeBatch(db());
+      b.set(doc(db(), "systemInbox", to, "items", "invite_" + uid), { type: "invitation", title: "NetChat invitation", body: text, fromUid: uid, createdAt: serverTimestamp(), read: false });
+      b.set(doc(db(), "user", uid, "sentInvites", to), { to, createdAt: serverTimestamp() });
+      return b.commit();
+    }));
+    const ok = results.filter((r) => r.status === "fulfilled").length, bad = results.length - ok;
+    results.forEach((r, i) => { if (r.status === "rejected") console.warn("invite failed", chosen[i], r.reason?.code); else { const row = list.querySelector(`input[value="${CSS.escape(chosen[i])}"]`)?.closest(".nxi-row"); if (row) { row.classList.add("is-invited"); row.querySelector("input").remove(); row.querySelector(".nxi-check")?.remove(); row.insertAdjacentHTML("beforeend", `<span class="nxi-badge">Invited</span>`); } } });
+    if (ok) onSent?.();
+    toast(bad ? (ok ? `Sent to ${ok}. ${bad} could not be sent (already invited or no longer a contact).` : "Couldn't send. They may already have been invited, or are no longer contacts.") : `Invitation sent to ${ok} contact${ok === 1 ? "" : "s"}.`);
+    refresh();
+  };
 }
 renderers.achievements = async (body, h) => {
   await ready();
@@ -373,7 +442,7 @@ renderers.achievements = async (body, h) => {
     body.querySelector("[data-retry]").onclick = h.reopen; return;
   }
   const stats = state.stats || {};
-  if (userDoc.netChatID) invite = { code: userDoc.netChatID, credited: Number(stats.invitesCredited || 0) };
+  if (userDoc.netChatID) invite = { code: userDoc.netChatID, credited: Number(stats.invitesCredited || 0), sent: (await getCountFromServer(collection(db(), "user", me(), "sentInvites")).then((s) => s.data().count).catch(() => 0)) };
   const pstat = ACH.profileStatus(userDoc);
   const stats_ = stats, unlocked = state.unlocked || {}, LV = cfg.levels;
   const sum = state.summary || { tiersUnlocked: 0, tiersTotal: 0 };
@@ -389,11 +458,15 @@ renderers.achievements = async (body, h) => {
       ${u ? `<small class="nxc-reward">Reward: ${rewards[u.level]}</small>` : ""}</div></article>`;
   };
   body.innerHTML = `<div class="nc-achievement-summary"><div class="nc-achievement-medal">${icon("emoji_events")}</div><div><strong>${sum.tiersUnlocked} / ${sum.tiersTotal}</strong><p>Levels unlocked · ${sum.achievementsStarted} of ${sum.achievementsTotal} achievements started</p><div class="nc-progress"><i style="width:${pct}%"></i></div></div></div>
-  ${invite ? `<section class="nxc-invite"><div><b>Invite friends</b><p>A friend counts when they open your link, sign up, verify their email and enter your code. You can't invite yourself and each person counts once.</p><small>${invite.credited} friend${invite.credited === 1 ? "" : "s"} joined with your code</small></div><div class="nxc-invite-code"><code>${esc(invite.code)}</code><button class="nc-btn" data-share>${icon("share")} Share</button></div></section>` : ""}
+  ${invite ? `<section class="nxi"><div class="nxi-top"><span class="nxi-icon">${icon("group_add")}</span><div><h3>Invite friends to NetChat</h3><p>Share your personal link. You get credit when someone finishes registering with it.</p></div></div>
+    <div class="nxi-id"><span>Your referral ID</span><b>${esc(invite.code)}</b></div>
+    <div class="nxi-stats"><div><b>${invite.credited}</b><span>Joined with your link</span></div><div><b>${invite.sent}</b><span>Invitations sent</span></div></div>
+    <button type="button" class="nxi-share" data-share>${icon("share")}Share invitation</button>
+    <small class="nxi-note">Only completed, verified registrations count. Link clicks and unfinished sign-ups aren't counted.</small></section>` : ""}
   ${pstat.missing.length ? `<section class="nxc-invite" id="nxProfileFill"><div><b>Finish "Make It Yours"</b><p>Only what's missing from your profile is listed — nothing you already filled in will change.</p>${pstat.missing.includes("name") ? `<input class="nxc-in" data-fill="userFullname" maxlength="60" placeholder="Your name" aria-label="Your name">` : ""}${pstat.missing.includes("about") ? `<textarea class="nxc-in" data-fill="about" maxlength="200" rows="2" placeholder="About you" aria-label="About you"></textarea>` : ""}${pstat.missing.includes("photo") ? `<p><small>Profile photo is missing.</small></p><button class="nc-btn secondary" data-fill-photo>${icon("add_a_photo")} Add photo</button>` : ""}</div>${pstat.missing.some((m) => m !== "photo") ? `<button class="nc-btn" data-fill-save>Save</button>` : ""}</section>` : ""}
   ${cats.map((c) => `<section class="nxc-section"><h4>${esc(c)}</h4><div class="nc-achievement-grid">${cfg.achievements.filter((a) => a.category === c).map(card).join("")}</div></section>`).join("")}
   <p class="nxc-note">Progress is worked out from your real chats, contacts, calls and profile, saved to your account (so it follows you to other devices) and unlock dates are set by the server and can't be edited. It is not fully tamper-proof: without a paid server, a technical user could still write inflated numbers to their own account. Archive progress counts restores made from now on.</p>${state.unavailable?.length ? `<p class="nxc-note">Couldn't refresh: ${esc(state.unavailable.join("; "))}.</p>` : ""}`;
-  body.querySelector("[data-share]")?.addEventListener("click", () => shareInvite(invite.code));
+  body.querySelector("[data-share]")?.addEventListener("click", () => openInviteSelector(invite.code));
   body.querySelector("[data-fill-photo]")?.addEventListener("click", () => { window.netChatCloseFeature?.(); window.NXSuite?.open?.("profile"); });
   body.querySelector("[data-fill-save]")?.addEventListener("click", async (e) => {
     const upd = {}; body.querySelectorAll("[data-fill]").forEach((el) => { const v = el.value.trim(); if (v) upd[el.dataset.fill] = v; });
@@ -404,14 +477,8 @@ renderers.achievements = async (body, h) => {
 };
 
 /* ----- invitation capture (invitee side) ----- */
-async function settleInvite() {
-  try {
-    await window.netChatUserReady; const u = window.netChatAuthUser; if (!u?.emailVerified) return;
-    const code = localStorage.getItem("nx:pendingRef"); if (!code) return;
-    try { await ACH.claimInvite(db(), auth, code); localStorage.removeItem("nx:pendingRef"); toast("Invitation recorded"); }
-    catch (e) { if (["not-found", "self", "permission-denied", "already-exists"].includes(e.code)) localStorage.removeItem("nx:pendingRef"); console.warn("Invite claim skipped:", e.code || e.message); }
-  } catch (e) { console.warn("Invite settle skipped:", e.message); }
-}
+/* Referrals are recorded when the NEW account's profile is created (auth.js), so nothing is claimed here. */
+async function settleInvite() {}
 
 /* ================= Media auto-download + Data Saver ================= */
 function onWifi() { const c = navigator.connection; if (!c) return null; if (c.type) return c.type === "wifi" || c.type === "ethernet"; return null; }

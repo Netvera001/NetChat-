@@ -49,6 +49,7 @@ function stopGroupListeners() {
 }
 
 function groupBlockReason() {
+  if (window.netChatSendHook?.active?.()) return "";   // channel composer: group membership rules of the last chat do not apply
   if (!state.isGroup || !state.chatData || !me()) return "";
   if (!(state.chatData.participants || []).includes(me())) return "You are no longer a member of this group";
   if (state.chatData.groupDeleted) return "This group was deleted";

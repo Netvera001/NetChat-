@@ -39,3 +39,21 @@ Rules can't count messages, so a technically skilled user can write inflated sta
 ## Testing done
 `tests/achievements/test.mjs` (run `node test.mjs` after pointing the import to a copy of the module with the Firebase URL replaced by `./mock.mjs`; see file) uses an in-memory Firestore mock: 14 checks pass — profile detection, partial profile, derived metrics, streaks, incremental scans without double counting, stats never decreasing, preserved unlock dates.
 NOT tested: the Firestore rules (no emulator available), the real Firestore queries/indexes, the UI in a browser, multi-device sync, invites end to end.
+
+## Referral system (v2) — replaces the inviteClaims approach
+- Invitation link: `https://netvera001.github.io/NetChat-/index.html?ref=<NetChat ID>` (hard-coded public site, never localhost).
+- A visitor who is not signed in is sent to the registration form (`auth.html`, signup mode); `?ref=` is stored locally and survives the e-mail verification step.
+- A referral is recorded ONLY when the new account's profile is first created (after e-mail verification): `user/{newUid}.referredBy = <referrer uid>`. Rules: set once, never editable, must be a different existing user. Clicks, page visits, copying and unfinished sign-ups are never counted.
+- Referral count = number of `user` docs with `referredBy == me`; it feeds the existing "invites" achievement (`invitesCredited`).
+- Limits: if the friend finishes verifying on a different browser than the one that opened the link, the code is lost and nothing is recorded. A person could farm referrals with extra verified accounts (needs server-side checks to prevent). Existing accounts cannot be referred retroactively.
+- Tested (simulation only): link builder, referral counting, achievement tiers. NOT tested: real signup flow, rules, Firebase.
+
+## Official messages + Invitation redesign (v3)
+- Official messages: card layout; Dismiss fades/lifts/collapses (~220 ms), saves `resolved:true` on THIS user's own `systemInbox/{uid}/items/{id}` (never deletes the original, never touches others), no list reload, double-click safe, card returns with a message if saving fails. Dismissals persist across refresh (Firestore).
+- Invitation card: one primary "Share invitation" button (Copy button removed). Opens a selector listing the user's REAL accepted contacts (`user/{uid}/contacts` + profile), Select all / individual / Deselect all, live counter, "Send to N", and "Share outside NetChat" (Web Share API, else copies the full message).
+- Delivery: an `invitation` item is written to each selected contact's system inbox (`systemInbox/{contact}/items/invite_{myUid}`, create-only → no duplicates) + `user/{me}/sentInvites/{contact}`. Rules: only to an accepted contact, never self, never across a block, text ≤1500. The recipient sees an "NetChat invitation" card with "Share onward" which forwards the SAME text → the original sender's link/NetChat ID, so ownership never changes. A user's own Share always builds a link with their own NetChat ID.
+- Referral capture is first-link-wins for 30 days (a second link never replaces the first).
+- Stats shown: Joined with your link (= verified registrations that name you in `referredBy`) and Invitations sent. Link CLICKS are not tracked: counting them needs unauthenticated writes, which the rules cannot protect on Spark.
+- Honest note: NetChat contacts are already registered, so a referral only happens when they pass the invitation to someone new (via "Share onward" or any app).
+- Tested in a real Chromium (mocked Firestore): 14 checks on message cards/dismiss, 19 on the selector. NOT tested: against live Firebase, the new rules, real devices/share sheets.
+Rules added: `validInviteItem` (inbox create), `user/{uid}/sentInvites`.

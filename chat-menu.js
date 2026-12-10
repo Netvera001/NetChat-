@@ -326,7 +326,7 @@
     // Same profile card (and fields) that opens when you tap a member inside a group.
     $("#modalUserAvatar").src=profile.profileImage||"default-avatar.png";
     $("#modalNetchatId").textContent=profile.netChatID||"";
-    $("#modalUserName").textContent=profile.userFullname||"NetChat User";
+    $("#modalUserName").textContent=profile.userFullname||"NetChat User";window.NFVerify?.mark($("#modalUserName"),"user_"+c.peer);
     $("#modalUserBio").textContent=profile.about||"No bio available yet.";
     $("#userProfileModal")?.classList.add("active");$("#profileBackdrop")?.classList.add("active");
   }
@@ -529,6 +529,7 @@
     };
   }
   async function searchMessages(){
+    if(window.NFSearch){window.NFSearch.open({scope:"chat"});return;}   // Advanced Message Search (netchat-features.js)
     const c=await ctx();
     const m=modal2("Search messages",`<input id="nxMsgQuery" type="search" placeholder="Search in this conversation…" autocomplete="off"><div id="nxMsgResults" class="nxm2-results"><p>Enter a word or phrase to search this conversation.</p></div>`);
     const input=$("#nxMsgQuery",m.root), results=$("#nxMsgResults",m.root);let timer;

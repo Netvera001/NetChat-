@@ -1,0 +1,90 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<link rel=stylesheet href="file:///home/claude/nkwo/netchat-complete.css"><link rel=stylesheet href="https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined"></head><body style="background:#080c18;color:#fff"><div id=nxToast></div>
+<script>
+const esc=(v)=>String(v??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const icon=(n)=>`<span class="material-symbols-outlined">${n}</span>`;
+const me=()=>'U1'; const db=()=>({}); window.__toasts=[]; const toast=(m)=>window.__toasts.push(m);
+const serverTimestamp=()=>'TS'; window.__batches=[]; window.__failTo=null;
+const collection=(_d,...p)=>({p:p.join('/')}); const doc=(_d,...p)=>({p:p.join('/'),id:p[p.length-1]});
+const DATA={'user/U1/contacts':[['A',{status:'accepted'}],['B',{status:'accepted'}],['C',{status:'accepted'}],['P',{status:'pending'}]],'user/U1/sentInvites':[['C',{to:'C'}]]};
+const PROF={A:{userFullname:'Ada',netChatID:'NC1',profileImage:''},B:{userFullname:'Bayo',netChatID:'NC2',profileImage:''},C:{userFullname:'Chi',netChatID:'NC3',profileImage:''},U1:{userFullname:'Me',netChatID:'NC11003325615'}};
+const getDocs=async(c)=>{const l=DATA[c.p]||[];return {docs:l.map(([id,d])=>({id,data:()=>d}))}};
+const getDoc=async(r)=>{const id=r.id;return {exists:()=>!!PROF[id],data:()=>PROF[id]}};
+const writeBatch=()=>{const ops=[];return {set:(r,d)=>ops.push([r.p,d]),commit:async()=>{const to=ops[0][0].split('/')[1]; if(window.__failTo===to) throw Object.assign(new Error('x'),{code:'permission-denied'}); window.__batches.push(ops);}}};
+const PUBLIC_SITE = "https://netvera001.github.io/NetChat-/";
+function inviteLink(code) { return `${PUBLIC_SITE}index.html?ref=${encodeURIComponent(String(code || "").toUpperCase())}`; }
+/* Default invitation wording (original NetChat text); the sender's own link is inserted automatically. */
+const inviteMessage = (link) => `You're invited to join NetChat!
+
+Stay connected with friends and family through simple, fast and convenient messaging and calling.
+
+Join NetChat today and let's stay connected!
+
+Register here: ${link}
+
+We look forward to connecting with you on NetChat.`;
+
+/* Outside NetChat: native share sheet (WhatsApp, Telegram, SMS …); otherwise copy the full message. */
+async function shareExternally(code) {
+  const link = inviteLink(code), text = inviteMessage(link);
+  try { if (navigator.share) { await navigator.share({ title: "NetChat invitation", text }); return; } } catch (e) { if (e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(text); toast("Invitation message copied. Paste it into any app."); return; } catch {}
+  try { const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(t); t.select(); const ok = document.execCommand("copy"); t.remove(); if (ok) { toast("Invitation message copied. Paste it into any app."); return; } } catch {}
+  prompt("Copy your invitation:", text);
+}
+
+/* Contact selector: real contacts from user/{me}/contacts (accepted), profile data from user/{uid}. */
+async function openInviteSelector(code, onSent) {
+  const uid = me(); if (!uid) return;
+  document.querySelector(".nxi-modal")?.remove();
+  const modal = document.createElement("div");
+  modal.className = "nxi-modal"; modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true"); modal.setAttribute("aria-label", "Share invitation");
+  modal.innerHTML = `<div class="nxi-sheet"><header class="nxi-sheet-head"><div><h3>Share invitation</h3><p>Choose who should receive your NetChat invitation.</p></div><button type="button" class="nxi-x" data-close aria-label="Close">${icon("close")}</button></header>
+    <div class="nxi-toolbar"><button type="button" class="nxi-link" data-all disabled>Select all</button><span class="nxi-count" aria-live="polite">0 contacts selected</span></div>
+    <div class="nxi-list" data-list><div class="nxi-state">${icon("progress_activity")}<span>Loading your contacts…</span></div></div>
+    <footer class="nxi-sheet-foot"><button type="button" class="nxi-btn nxi-btn-primary" data-send disabled>${icon("send")}Send invitation</button><button type="button" class="nxi-btn" data-ext>${icon("ios_share")}Share outside NetChat</button></footer></div>`;
+  document.body.appendChild(modal); document.documentElement.classList.add("nxi-lock");
+  const close = () => { modal.remove(); document.documentElement.classList.remove("nxi-lock"); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+  modal.querySelector("[data-close]").onclick = close;
+  modal.querySelector("[data-ext]").onclick = () => shareExternally(code);
+  const list = modal.querySelector("[data-list]"), sendBtn = modal.querySelector("[data-send]"), allBtn = modal.querySelector("[data-all]"), countEl = modal.querySelector(".nxi-count");
+  let people = [];
+  try {
+    const [cs, sent] = await Promise.all([getDocs(collection(db(), "user", uid, "contacts")), getDocs(collection(db(), "user", uid, "sentInvites"))]);
+    const sentSet = new Set(sent.docs.map((d) => d.id));
+    const ids = cs.docs.filter((d) => d.data().status === "accepted" && d.id !== uid).map((d) => d.id);
+    const profiles = await Promise.all(ids.map((id) => getDoc(doc(db(), "user", id)).then((s) => (s.exists() ? { id, ...s.data() } : null)).catch(() => null)));
+    people = profiles.filter(Boolean).map((p) => ({ id: p.id, name: p.userFullname || "NetChat user", nid: p.netChatID || "", img: /^https?:/.test(p.profileImage || "") ? p.profileImage : "default-avatar.png", invited: sentSet.has(p.id) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) { console.error("contacts failed", e); list.innerHTML = `<div class="nxi-state">${icon("error")}<span>Couldn't load your contacts. You can still share outside NetChat.</span></div>`; return; }
+  if (!people.length) { list.innerHTML = `<div class="nxi-state">${icon("group")}<span>You have no NetChat contacts yet. Use “Share outside NetChat” to invite people.</span></div>`; return; }
+  list.innerHTML = people.map((p) => `<label class="nxi-row${p.invited ? " is-invited" : ""}"><img src="${esc(p.img)}" alt="" width="44" height="44" loading="lazy"><span class="nxi-who"><b>${esc(p.name)}</b><small>${esc(p.nid)}</small></span>${p.invited ? `<span class="nxi-badge">Invited</span>` : `<input type="checkbox" value="${esc(p.id)}" aria-label="Select ${esc(p.name)}"><span class="nxi-check">${icon("check")}</span>`}</label>`).join("");
+  const boxes = () => [...list.querySelectorAll("input[type=checkbox]")];
+  const refresh = () => { const n = boxes().filter((b) => b.checked).length; countEl.textContent = `${n} contact${n === 1 ? "" : "s"} selected`; sendBtn.disabled = n === 0; sendBtn.lastChild.textContent = n ? `Send to ${n}` : "Send invitation"; const all = boxes().length && boxes().every((b) => b.checked); allBtn.textContent = all ? "Deselect all" : "Select all"; allBtn.disabled = !boxes().length; };
+  list.addEventListener("change", refresh);
+  allBtn.onclick = () => { const all = boxes().every((b) => b.checked); boxes().forEach((b) => (b.checked = !all)); refresh(); };
+  refresh();
+  sendBtn.onclick = async () => {
+    const chosen = boxes().filter((b) => b.checked).map((b) => b.value); if (!chosen.length || sendBtn.disabled) return;
+    sendBtn.disabled = true; allBtn.disabled = true;
+    const prof = (await getDoc(doc(db(), "user", uid))).data() || {};
+    const text = inviteMessage(inviteLink(prof.netChatID || code));
+    const results = await Promise.allSettled(chosen.map((to) => {
+      const b = writeBatch(db());
+      b.set(doc(db(), "systemInbox", to, "items", "invite_" + uid), { type: "invitation", title: "NetChat invitation", body: text, fromUid: uid, createdAt: serverTimestamp(), read: false });
+      b.set(doc(db(), "user", uid, "sentInvites", to), { to, createdAt: serverTimestamp() });
+      return b.commit();
+    }));
+    const ok = results.filter((r) => r.status === "fulfilled").length, bad = results.length - ok;
+    results.forEach((r, i) => { if (r.status === "rejected") console.warn("invite failed", chosen[i], r.reason?.code); else { const row = list.querySelector(`input[value="${CSS.escape(chosen[i])}"]`)?.closest(".nxi-row"); if (row) { row.classList.add("is-invited"); row.querySelector("input").remove(); row.querySelector(".nxi-check")?.remove(); row.insertAdjacentHTML("beforeend", `<span class="nxi-badge">Invited</span>`); } } });
+    if (ok) onSent?.();
+    toast(bad ? (ok ? `Sent to ${ok}. ${bad} could not be sent (already invited or no longer a contact).` : "Couldn't send. They may already have been invited, or are no longer contacts.") : `Invitation sent to ${ok} contact${ok === 1 ? "" : "s"}.`);
+    refresh();
+  };
+}
+
+window.__open=()=>openInviteSelector('NC11003325615');
+</script></body></html>

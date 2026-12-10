@@ -17,8 +17,8 @@ export const S = { user: null, role: null, roleDoc: null, unsubs: [], cache: new
 
 /* ------------------------------------------------------------------ permissions (UI only) */
 const P = {
-  owner:     { overview: 1, users: 1, userSuspend: 1, userBan: 1, reports: 1, investigate: 1, support: 1, broadcast: 1, broadcastSend: 1, analytics: 1, health: 1, audit: 1, settings: 1, roles: 1, seeEmail: 1 },
-  admin:     { overview: 1, users: 1, userSuspend: 1, userBan: 1, reports: 1, investigate: 1, support: 1, broadcast: 1, analytics: 1, health: 1, audit: 1, settings: 1, seeEmail: 1 },
+  owner:     { overview: 1, users: 1, userSuspend: 1, userBan: 1, reports: 1, investigate: 1, support: 1, broadcast: 1, broadcastSend: 1, analytics: 1, health: 1, audit: 1, settings: 1, roles: 1, seeEmail: 1, verify: 1 },
+  admin:     { overview: 1, users: 1, userSuspend: 1, userBan: 1, reports: 1, investigate: 1, support: 1, broadcast: 1, analytics: 1, health: 1, audit: 1, settings: 1, seeEmail: 1, verify: 1 },
   moderator: { overview: 1, users: 1, userSuspend: 1, reports: 1, investigate: 1 },
   support:   { overview: 1, support: 1 }
 };
@@ -28,7 +28,7 @@ export const PERMISSION_TABLE = [
   ["Open the dashboard", "overview"], ["Manage users (view, warn)", "users"], ["Suspend / restore accounts", "userSuspend"],
   ["Permanently ban (application level)", "userBan"], ["Review reports", "reports"], ["Open investigations / evidence", "investigate"],
   ["Support inbox & replies", "support"], ["View broadcast history", "broadcast"], ["Send broadcasts", "broadcastSend"],
-  ["Analytics & system health", "analytics"], ["Audit log", "audit"], ["Assign / remove roles", "roles"], ["See user e-mail addresses", "seeEmail"]
+  ["Analytics & system health", "analytics"], ["Audit log", "audit"], ["Assign / remove roles", "roles"], ["See user e-mail addresses", "seeEmail"], ["Verification (challenges, requests, badges)", "verify"]
 ];
 export const rolesWith = (perm) => Object.keys(P).filter((r) => P[r][perm]);
 

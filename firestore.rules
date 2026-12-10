@@ -205,7 +205,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return d.keys().hasOnly([
           'userFullname', 'userEmail', 'netChatID', 'theNewCreatedUser', 'profileImage',
-          'profileImagePublicId', 'about', 'privacy', 'createdAt'
+          'profileImagePublicId', 'about', 'privacy', 'createdAt', 'referredBy'
         ])
         && d.keys().hasAll(['userFullname', 'userEmail', 'netChatID', 'theNewCreatedUser'])
         && d.theNewCreatedUser == userId                                  // cannot impersonate another UID
@@ -216,7 +216,11 @@ service cloud.firestore {
         && (d.get('profileImage', '') == '' || d.get('profileImage', '').matches('^https://.*'))
         && d.get('profileImagePublicId', '') is string && d.get('profileImagePublicId', '').size() <= 256
         && d.get('about', '') is string && d.get('about', '').size() <= 200
-        && d.get('privacy', {}) is map;
+        && d.get('privacy', {}) is map
+        // Referral: set once at creation, never editable; must name a different, existing user.
+        && (d.get('referredBy', '') == ''
+            || (d.referredBy is string && d.referredBy != userId
+                && exists(/databases/$(database)/documents/user/$(d.referredBy))));
     }
     function validProfileEdit() {
       let d = request.resource.data;
@@ -249,6 +253,20 @@ service cloud.firestore {
         allow read, create, update, delete: if isOwner(userId);
       }
 
+      // Personal index of channels this person owns or follows (so private channels can be listed without a directory query).
+      match /channelRefs/{channelId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && channelId.matches('^CH[0-9A-Z]{9}$')
+          && request.resource.data.keys().hasOnly(['channelId', 'role', 'addedAt'])
+          && request.resource.data.channelId == channelId
+          && request.resource.data.role in ['owner', 'follower']
+          && request.resource.data.addedAt == request.time
+          && (request.resource.data.role == 'follower'
+              ? existsAfter(/databases/$(database)/documents/channels/$(channelId)/followers/$(userId))
+              : getAfter(/databases/$(database)/documents/channels/$(channelId)).data.ownerId == userId);
+        allow update: if false;
+      }
+
       match /stickers/{stickerId} {
         allow read, create, update, delete: if isOwner(userId);
       }
@@ -274,8 +292,14 @@ service cloud.firestore {
             'text', 'media', 'type', 'createdAt', 'expiresAt',
             'caption', 'background', 'mediaUrl', 'mime', 'textOverlay',
             'batchIndex', 'batchSize', 'textOverlayBg', 'textOverlayBgEnabled',
-            'textOverlayX', 'textOverlayY'
-          ]);
+            'textOverlayX', 'textOverlayY', 'duration'
+          ])
+          // Voice status: audio uploaded through the existing Cloudinary flow, at most 2 minutes.
+          && (request.resource.data.get('type', '') != 'voice'
+            || (request.resource.data.get('mediaUrl', '') is string
+                && request.resource.data.mediaUrl.matches('^https://.*')
+                && request.resource.data.get('duration', 0) is number
+                && request.resource.data.duration > 0 && request.resource.data.duration <= 125));
         allow update, delete: if isOwner(userId);
 
         match /reactions/{reactorUid} {
@@ -394,22 +418,27 @@ service cloud.firestore {
         'privacy': {'m':'privacyConfigured','t':{'bronze':1}}
           }[achievementId];
         }
-        function tierOk(f, level) {
-          let a = request.resource.data;
-          let b = resource == null ? {} : resource.data;
-          let st = getAfter(/databases/$(database)/documents/user/$(userId)/appStats/summary).data;
+        // One tier field: unchanged if already set, otherwise it must be THIS request's server time
+        // and the saved stat (already committed) must have reached that tier's goal.
+        function tierOk(a, b, st, m, f, level) {
           return !(f in a) || (b.get(f, null) != null
             ? a[f] == b[f]
-            : (a[f] == request.time && meta().t.get(level, null) != null
-               && st.get(meta().m, 0) >= meta().t.get(level, 1000000000)));
+            : (a[f] == request.time && m.t.get(level, null) != null
+               && st.get(m.m, 0) >= m.t.get(level, 1000000000)));
+        }
+        function unlockOk() {
+          let a = request.resource.data;
+          let b = resource == null ? {} : resource.data;
+          let st = get(/databases/$(database)/documents/user/$(userId)/appStats/summary).data;
+          let m = meta();
+          return a.keys().hasOnly(['bronzeAt','silverAt','goldAt','diamondAt','updatedAt'])
+            && a.updatedAt == request.time
+            && (resource == null || a.keys().hasAll(resource.data.keys()))
+            && tierOk(a, b, st, m, 'bronzeAt', 'bronze') && tierOk(a, b, st, m, 'silverAt', 'silver')
+            && tierOk(a, b, st, m, 'goldAt', 'gold') && tierOk(a, b, st, m, 'diamondAt', 'diamond');
         }
         allow read: if isOwner(userId) || adminStaff();
-        allow create, update: if isOwner(userId)
-          && request.resource.data.keys().hasOnly(['bronzeAt','silverAt','goldAt','diamondAt','updatedAt'])
-          && request.resource.data.updatedAt == request.time
-          && (resource == null || request.resource.data.keys().hasAll(resource.data.keys()))
-          && tierOk('bronzeAt', 'bronze') && tierOk('silverAt', 'silver')
-          && tierOk('goldAt', 'gold') && tierOk('diamondAt', 'diamond');
+        allow create, update: if isOwner(userId) && unlockOk();
         allow delete: if false;
       }
 
@@ -424,6 +453,47 @@ service cloud.firestore {
       match /reports/{reportId} {
         allow create: if isOwner(userId);
         allow read, update, delete: if isOwner(userId);
+      }
+
+      // Scheduled messages (Spark plan: delivered by the sender's own app while it is open — see README).
+      // The server enforces: owner only, not marked 'sent' before its time, and 'sent' only together with the real message.
+      match /scheduledMessages/{schedId} {
+        function schedOk() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['chatId', 'text', 'sendAt', 'status', 'createdAt', 'updatedAt', 'isGroup', 'sentAt', 'targetName'])
+            && d.chatId is string && d.chatId.size() > 0 && d.chatId.size() <= 200
+            && d.text is string && d.text.size() >= 1 && d.text.size() <= 4000
+            && d.sendAt is timestamp
+            && d.status in ['scheduled', 'sent', 'cancelled']
+            && d.updatedAt == request.time
+            && d.get('targetName', '') is string && d.get('targetName', '').size() <= 80;
+        }
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && schedOk()
+          && request.resource.data.status == 'scheduled'
+          && request.resource.data.sendAt > request.time - duration.value(1, 'm')
+          && request.resource.data.sendAt <= request.time + duration.value(366, 'd')
+          && request.resource.data.createdAt == request.time
+          && isChatParticipant(request.resource.data.chatId);
+        allow update: if isOwner(userId) && schedOk()
+          && resource.data.status == 'scheduled'
+          && request.resource.data.chatId == resource.data.chatId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.sendAt <= request.time + duration.value(366, 'd')
+          && (request.resource.data.status != 'sent'
+              || (resource.data.sendAt <= request.time + duration.value(60, 's')
+                  && existsAfter(/databases/$(database)/documents/chats/$(resource.data.chatId)/messages/$('sch_' + schedId))));
+        allow delete: if isOwner(userId);
+      }
+
+      // Who I have already sent an invitation to (stops accidental duplicates). Create-only.
+      match /sentInvites/{recipientUid} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && recipientUid != userId
+          && request.resource.data.keys().hasOnly(['to', 'createdAt'])
+          && request.resource.data.to == recipientUid
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
       }
 
       match /archivedChats/{chatId} {
@@ -463,7 +533,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /members/{memberUid} {
-        allow get, list: if isCommunityOwner(communityId) || isCommunityMember(communityId);
+        allow get, list: if isCommunityOwner(communityId) || isCommunityMember(communityId) || adminStaff();
         allow create: if signedIn() && memberUid == request.resource.data.uid
           && memberUid == request.auth.uid
           && (
@@ -489,6 +559,19 @@ service cloud.firestore {
           && inviteeUid != request.auth.uid
           && request.resource.data.invitedBy == request.auth.uid;
         allow delete: if signedIn() && (request.auth.uid == inviteeUid || isCommunityOwner(communityId));
+      }
+
+      // COMMUNITY JOIN EVENTS (growth records): create-only, written in the same batch as the member document,
+      // never deleted (leave + re-join cannot create a second qualifying event).
+      match /joinEvents/{memberUid} {
+        allow read: if adminStaff() || isCommunityOwner(communityId) || (signedIn() && request.auth.uid == memberUid);
+        allow create: if signedIn() && !isRestricted() && request.auth.uid == memberUid
+          && request.resource.data.keys().hasOnly(['uid', 'joinedAt'])
+          && request.resource.data.uid == memberUid
+          && request.resource.data.joinedAt == request.time
+          && !exists(/databases/$(database)/documents/communities/$(communityId)/members/$(memberUid))
+          && existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(memberUid));
+        allow update, delete: if false;
       }
 
       match /groups/{chatId} {
@@ -546,7 +629,8 @@ service cloud.firestore {
     function validOfficialItem(itemId) {
       let d = request.resource.data;
       return d.keys().hasOnly(['type', 'title', 'body', 'createdAt', 'read', 'resolved',
-                               'requestId', 'reportId', 'actionId', 'broadcastId', 'severity'])
+                               'requestId', 'reportId', 'actionId', 'broadcastId', 'severity',
+                               'challengeId', 'entityType', 'entityId'])
         && d.keys().hasAll(['type', 'title', 'body', 'createdAt', 'read'])
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 140
         && d.body is string && d.body.size() >= 1 && d.body.size() <= 4000
@@ -560,7 +644,27 @@ service cloud.firestore {
           (d.type in ['warning', 'restriction', 'restoration', 'report_update'] && modStaff())
           ||
           (d.type == 'support_reply' && supportStaff())
+          ||
+          // Verification notices and admin-to-owner messages (existing SystemInbox, administrators only).
+          (d.type in ['verification', 'admin_message'] && adminStaff())
         );
+    }
+    // INVITATION delivered to a contact's inbox. One per sender->recipient pair (id = invite_<senderUid>, create-only),
+    // only to an ACCEPTED contact of the sender, never self, never across a block. The link inside the text
+    // carries the SENDER's NetChat ID; forwarding it never changes who the referral belongs to.
+    function validInviteItem(itemId, recipientUid) {
+      let d = request.resource.data;
+      let contactPath = /databases/$(database)/documents/user/$(request.auth.uid)/contacts/$(recipientUid);
+      return signedIn() && !isRestricted()
+        && recipientUid != request.auth.uid
+        && itemId == 'invite_' + request.auth.uid
+        && d.keys().hasOnly(['type', 'title', 'body', 'createdAt', 'read', 'fromUid'])
+        && d.type == 'invitation' && d.fromUid == request.auth.uid
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 140
+        && d.body is string && d.body.size() >= 1 && d.body.size() <= 1500
+        && d.read == false && d.createdAt == request.time
+        && exists(contactPath) && get(contactPath).data.get('status', '') == 'accepted'
+        && noBlockBetween(request.auth.uid, recipientUid);
     }
     match /systemInbox/{userId}/items/{itemId} {
       allow read: if isOwner(userId);
@@ -570,7 +674,8 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/contactRequests/$(itemId))
           && get(/databases/$(database)/documents/contactRequests/$(itemId)).data.fromUid == request.auth.uid
           && get(/databases/$(database)/documents/contactRequests/$(itemId)).data.toUid == userId)
-        || validOfficialItem(itemId);
+        || validOfficialItem(itemId)
+        || validInviteItem(itemId, userId);
       allow update: if isOwner(userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'read', 'resolved', 'resolution', 'resolvedAt'
@@ -590,6 +695,9 @@ service cloud.firestore {
           && resource.data.participants.hasAny([request.auth.uid])
         )
       );
+      // NetChat administrators may open a GROUP chat document (name, owner, member list) to run verification.
+      // Message contents stay private: the messages subcollection is still participants-only.
+      allow get: if adminStaff() && resource != null && isGroupChat(resource.data);
       // Use the same membership expression as the array-contains query.
       // Firestore must be able to prove every possible query result is readable.
       allow list: if (signedIn()
@@ -771,8 +879,19 @@ service cloud.firestore {
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.keys().hasOnly([
             'senderId', 'text', 'media', 'timestamp', 'status', 'replyTo',
-            'expiresAt', 'type', 'poll', 'pollVotes', 'clientId', 'broadcast'
+            'expiresAt', 'type', 'poll', 'pollVotes', 'clientId', 'broadcast', 'expiryKind', 'viewTimer'
           ])
+          // Individual message expiration (separate from conversation-wide disappearing messages).
+          && (!request.resource.data.keys().hasAny(['expiryKind', 'viewTimer'])
+            || (request.resource.data.get('expiryKind', '') in ['timed', 'viewed']
+              && (request.resource.data.get('expiryKind', '') != 'viewed'
+                || (request.resource.data.get('viewTimer', 0) is int
+                    && request.resource.data.viewTimer >= 5 && request.resource.data.viewTimer <= 2592000))
+              && (request.resource.data.get('expiryKind', '') != 'timed'
+                || (!request.resource.data.keys().hasAny(['viewTimer'])
+                    && request.resource.data.get('expiresAt', null) is timestamp
+                    && request.resource.data.expiresAt > request.time - duration.value(5, 'm')
+                    && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')))))
           && (!request.resource.data.keys().hasAny(['expiresAt'])
             || request.resource.data.expiresAt is timestamp)
           && (request.resource.data.get('type', '') != 'poll'
@@ -812,6 +931,17 @@ service cloud.firestore {
             )
             ||
             (
+              // "After being viewed": the RECIPIENT starts the countdown once (it can only ever be shortened).
+              resource.data.get('expiryKind', '') == 'viewed'
+              && resource.data.senderId != request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt'])
+              && request.resource.data.expiresAt is timestamp
+              && request.resource.data.expiresAt > request.time - duration.value(2, 'm')
+              && request.resource.data.expiresAt <= request.time + duration.value(resource.data.get('viewTimer', 60) + 120, 's')
+              && (resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt < resource.data.expiresAt)
+            )
+            ||
+            (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
               && onlyHideForSelf()
             )
@@ -838,7 +968,53 @@ service cloud.firestore {
 
         // Client-side delete is intentionally disabled for messages. "Delete
         // for me" uses hiddenFor; "Delete for everyone" is a sender-only update.
-        allow delete: if false;
+        // Only messages with an individual expiry that has really passed may be removed (cleanup by any participant).
+        allow delete: if isChatParticipant(conversationId)
+          && resource.data.get('expiryKind', '') in ['timed', 'viewed']
+          && resource.data.get('expiresAt', null) is timestamp
+          && resource.data.expiresAt <= request.time;
+      }
+
+      // PINNED MESSAGES. One document per pinned message (id == message id). Private chats: either participant.
+      // Groups: administrators only (stored admins/creator, never a browser claim). Only a pointer is stored,
+      // so a deleted message can never leave its text behind in a pin.
+      match /pins/{messageId} {
+        allow read: if isChatParticipant(conversationId);
+        allow create: if isChatParticipant(conversationId) && !isRestricted()
+          && (isGroupChat(chatData(conversationId))
+              ? isGroupAdminData(chatData(conversationId))
+              : directChatAllowsMessage(conversationId))
+          && request.resource.data.keys().hasOnly(['messageId', 'pinnedBy', 'pinnedAt', 'senderId', 'kind'])
+          && request.resource.data.messageId == messageId
+          && request.resource.data.pinnedBy == request.auth.uid
+          && request.resource.data.pinnedAt == request.time
+          && request.resource.data.kind in ['text', 'image', 'video', 'audio', 'file', 'poll']
+          && exists(/databases/$(database)/documents/chats/$(conversationId)/messages/$(messageId))
+          && get(/databases/$(database)/documents/chats/$(conversationId)/messages/$(messageId)).data.senderId == request.resource.data.senderId;
+        allow update: if false;
+        allow delete: if isChatParticipant(conversationId)
+          && (!isGroupChat(chatData(conversationId))
+              || isGroupAdminData(chatData(conversationId))
+              || resource.data.pinnedBy == request.auth.uid);
+      }
+
+      // GROUP JOIN EVENTS (growth records). Create-only, id == the person who joined, and ONLY in the same
+      // batch that really adds that person to participants (before: absent, after: present). Never deleted,
+      // so leaving and re-joining can never create a second qualifying event.
+      match /joins/{memberUid} {
+        allow read: if adminStaff()
+          || (isChatParticipant(conversationId) && isGroupAdminData(chatData(conversationId)))
+          || (signedIn() && request.auth.uid == memberUid);
+        allow create: if signedIn() && !isRestricted() && isChatParticipant(conversationId)
+          && isGroupChat(chatData(conversationId))
+          && request.resource.data.keys().hasOnly(['uid', 'joinedAt', 'addedBy'])
+          && request.resource.data.uid == memberUid
+          && request.resource.data.addedBy == request.auth.uid
+          && request.resource.data.joinedAt == request.time
+          && !chatData(conversationId).participants.hasAny([memberUid])
+          && existsAfter(/databases/$(database)/documents/chats/$(conversationId))
+          && getAfter(/databases/$(database)/documents/chats/$(conversationId)).data.participants.hasAny([memberUid]);
+        allow update, delete: if false;
       }
     }
 
@@ -1130,6 +1306,240 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/user/$(request.resource.data.inviter))
         && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
+    }
+
+
+    // ================= NETCHAT CHANNELS =================
+    // Broadcast spaces, separate from Groups/Communities/chats. The document id IS the unique channel identifier.
+    // PRIVATE = not listed or searchable; only people holding the invite link (join code) can follow, and posts
+    // are readable by followers only. Public follower lists are readable by signed-in users (needed for real counts).
+    function channelDoc(channelId) {
+      return get(/databases/$(database)/documents/channels/$(channelId)).data;
+    }
+    function channelLive(channelId) {
+      return exists(/databases/$(database)/documents/channels/$(channelId))
+        && channelDoc(channelId).get('deleted', false) != true;
+    }
+    function isChannelOwner(channelId) {
+      return signedIn() && channelLive(channelId) && channelDoc(channelId).ownerId == request.auth.uid;
+    }
+    function isChannelAdmin(channelId) {
+      return isChannelOwner(channelId)
+        || (signedIn() && channelLive(channelId)
+            && channelDoc(channelId).get('admins', []) is list
+            && channelDoc(channelId).admins.hasAny([request.auth.uid]));
+    }
+    function isChannelFollower(channelId) {
+      return signedIn() && exists(/databases/$(database)/documents/channels/$(channelId)/followers/$(request.auth.uid));
+    }
+    function channelIsPublic(channelId) {
+      return channelLive(channelId) && channelDoc(channelId).visibility == 'public';
+    }
+    function validChannelInfo(d) {
+      return d.name is string && d.name.size() >= 2 && d.name.size() <= 60
+        && d.nameLower is string && d.nameLower == d.name.lower()
+        && d.description is string && d.description.size() <= 300
+        && d.visibility in ['public', 'private']
+        && d.admins is list && d.admins.size() <= 20
+        && d.imageUrl is string && d.imageUrl.size() <= 2048
+        && (d.imageUrl == '' || d.imageUrl.matches('^https://.*'));
+    }
+
+    match /channels/{channelId} {
+      allow get: if signedIn() && (resource.data.get('deleted', false) != true || adminStaff());
+      // Directory queries must include visibility == 'public' and deleted == false.
+      allow list: if (signedIn() && resource.data.visibility == 'public' && resource.data.get('deleted', false) != true)
+        || adminStaff();
+      allow create: if signedIn() && !isRestricted()
+        && channelId.matches('^CH[0-9A-Z]{9}$')
+        && request.resource.data.keys().hasOnly(['name', 'nameLower', 'description', 'visibility', 'ownerId', 'admins', 'imageUrl', 'createdAt', 'deleted'])
+        && request.resource.data.ownerId == request.auth.uid
+        && validChannelInfo(request.resource.data)
+        && request.resource.data.admins.size() == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.deleted == false;
+      allow update: if isChannelOwner(channelId) && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameLower', 'description', 'visibility', 'imageUrl', 'admins'])
+            && validChannelInfo(request.resource.data))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt'])
+            && request.resource.data.deleted == true));
+      allow delete: if false;
+
+      // Invite (join) code for private channels. Admins only.
+      match /private/{docId} {
+        allow get: if isChannelAdmin(channelId);
+        allow create: if docId == 'meta'
+          && signedIn()
+          && existsAfter(/databases/$(database)/documents/channels/$(channelId))
+          && getAfter(/databases/$(database)/documents/channels/$(channelId)).data.ownerId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['joinCode'])
+          && request.resource.data.joinCode is string && request.resource.data.joinCode.size() >= 8 && request.resource.data.joinCode.size() <= 32;
+        allow update: if docId == 'meta' && isChannelOwner(channelId)
+          && request.resource.data.keys().hasOnly(['joinCode'])
+          && request.resource.data.joinCode is string && request.resource.data.joinCode.size() >= 8 && request.resource.data.joinCode.size() <= 32;
+        allow delete: if false;
+      }
+
+      match /followers/{followerUid} {
+        allow get: if signedIn() && (request.auth.uid == followerUid || isChannelAdmin(channelId) || channelIsPublic(channelId) || adminStaff());
+        allow list: if signedIn() && (isChannelAdmin(channelId) || channelIsPublic(channelId) || adminStaff());
+        allow create: if signedIn() && !isRestricted() && request.auth.uid == followerUid
+          && channelLive(channelId)
+          && !exists(/databases/$(database)/documents/channels/$(channelId)/banned/$(followerUid))
+          && request.resource.data.keys().hasOnly(['uid', 'followedAt', 'lastSeenAt', 'code'])
+          && request.resource.data.uid == followerUid
+          && request.resource.data.followedAt == request.time
+          && request.resource.data.lastSeenAt == request.time
+          && (channelDoc(channelId).visibility == 'public'
+              || channelDoc(channelId).ownerId == request.auth.uid
+              || request.resource.data.get('code', '') == get(/databases/$(database)/documents/channels/$(channelId)/private/meta).data.joinCode)
+          && existsAfter(/databases/$(database)/documents/channels/$(channelId)/followEvents/$(followerUid));
+        // "Active follower" signal: the follower's own last time they opened THIS channel.
+        allow update: if signedIn() && request.auth.uid == followerUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt'])
+          && request.resource.data.lastSeenAt == request.time;
+        allow delete: if signedIn() && (request.auth.uid == followerUid || isChannelAdmin(channelId));
+      }
+
+      // FOLLOW EVENTS (growth records): create-only, same batch as the follower document, never deleted.
+      match /followEvents/{followerUid} {
+        allow read: if adminStaff() || isChannelAdmin(channelId) || (signedIn() && request.auth.uid == followerUid);
+        allow create: if signedIn() && !isRestricted() && request.auth.uid == followerUid && channelLive(channelId)
+          && request.resource.data.keys().hasOnly(['uid', 'followedAt'])
+          && request.resource.data.uid == followerUid
+          && request.resource.data.followedAt == request.time
+          && !exists(/databases/$(database)/documents/channels/$(channelId)/followers/$(followerUid))
+          && existsAfter(/databases/$(database)/documents/channels/$(channelId)/followers/$(followerUid));
+        allow update, delete: if false;
+      }
+
+      match /banned/{bannedUid} {
+        allow read: if isChannelAdmin(channelId) || (signedIn() && request.auth.uid == bannedUid);
+        allow create, delete: if isChannelAdmin(channelId);
+        allow update: if false;
+      }
+
+      match /posts/{postId} {
+        allow get, list: if signedIn() && (channelIsPublic(channelId) || isChannelAdmin(channelId) || isChannelFollower(channelId) || adminStaff());
+        allow create: if isChannelAdmin(channelId) && !isRestricted()
+          && request.resource.data.keys().hasOnly(['type', 'text', 'media', 'link', 'poll', 'pollVotes', 'authorId', 'createdAt', 'editedAt'])
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.type in ['text', 'photo', 'video', 'link', 'poll']
+          && request.resource.data.get('text', '') is string && request.resource.data.get('text', '').size() <= 4000
+          && request.resource.data.get('media', []) is list && request.resource.data.get('media', []).size() <= 10
+          && (request.resource.data.type != 'poll'
+              || (request.resource.data.get('poll', {}) is map
+                  && request.resource.data.poll.get('question', '') is string
+                  && request.resource.data.poll.get('question', '').size() > 0
+                  && request.resource.data.poll.get('question', '').size() <= 300
+                  && request.resource.data.poll.get('options', []) is list
+                  && request.resource.data.poll.get('options', []).size() >= 2
+                  && request.resource.data.poll.get('options', []).size() <= 8))
+          && request.resource.data.get('pollVotes', {}) == {};
+        allow update: if (isChannelAdmin(channelId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'link', 'editedAt'])
+              && request.resource.data.editedAt == request.time
+              && request.resource.data.get('text', '') is string && request.resource.data.get('text', '').size() <= 4000)
+          || (isChannelFollower(channelId) && !isRestricted()
+              && resource.data.get('type', '') == 'poll'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pollVotes'])
+              && request.resource.data.get('pollVotes', {}) is map
+              && ownMapKeyChanged('pollVotes')
+              && pollStillOpen(resource.data.get('poll', {}))
+              && validPollVote(resource.data.get('poll', {}), request.resource.data.get('pollVotes', {})))
+          // Reactions: any follower or admin may set / change / remove ONLY their own emoji entry, nothing else.
+          || ((isChannelFollower(channelId) || isChannelAdmin(channelId)) && !isRestricted()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+              && ownMapKeyChanged('reactions')
+              && (!request.resource.data.get('reactions', {}).keys().hasAny([request.auth.uid])
+                  || (request.resource.data.reactions[request.auth.uid] is string
+                      && request.resource.data.reactions[request.auth.uid].size() > 0
+                      && request.resource.data.reactions[request.auth.uid].size() <= 16)));
+        allow delete: if isChannelAdmin(channelId);
+      }
+    }
+
+    // ================= VERIFIED PROFILES (admin-controlled) =================
+    // The verified badge is read ONLY from this collection. Nothing here is ever written automatically and no user
+    // can write it: only NetChat administrators (adminRoles, validated server-side). Doc id = <type>_<id>.
+    match /verifications/{entityKey} {
+      allow get, list: if signedIn();
+      allow create, update: if adminStaff()
+        && request.resource.data.keys().hasOnly(['entityType', 'entityId', 'entityName', 'status', 'manual', 'reason', 'requestId', 'verifiedAt', 'updatedBy', 'updatedAt'])
+        && request.resource.data.entityType in ['user', 'channel', 'group', 'community']
+        && request.resource.data.entityId is string && request.resource.data.entityId.size() > 0
+        && entityKey == request.resource.data.entityType + '_' + request.resource.data.entityId
+        && request.resource.data.status in ['verified', 'revoked']
+        && request.resource.data.get('reason', '') is string && request.resource.data.get('reason', '').size() <= 500
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Verification challenges: issued, changed, cancelled and replaced ONLY by administrators. The entity owner can
+    // only answer a retry offer (accept -> the clock starts now; decline). Progress is never stored from a client:
+    // it is derived from the create-only join/follow/registration records, so no client can write a progress number.
+    match /verificationChallenges/{challengeId} {
+      allow get, list: if signedIn() && (adminStaff() || resource.data.ownerUid == request.auth.uid);
+      allow create: if adminStaff()
+        && request.resource.data.keys().hasOnly(['entityType', 'entityId', 'entityKey', 'entityName', 'ownerUid', 'kind', 'attempt',
+            'previousId', 'target', 'baseProgress', 'startsAt', 'deadline', 'durationHours', 'status', 'activity', 'message',
+            'retryAllowed', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'activatedAt', 'respondedAt', 'result'])
+        && request.resource.data.entityType in ['user', 'channel', 'group', 'community']
+        && request.resource.data.entityKey == request.resource.data.entityType + '_' + request.resource.data.entityId
+        && request.resource.data.ownerUid is string
+        && request.resource.data.kind in ['new', 'continuation']
+        && request.resource.data.target is int && request.resource.data.target >= 1 && request.resource.data.target <= 10000000
+        && request.resource.data.baseProgress is int && request.resource.data.baseProgress >= 0
+        && request.resource.data.status in ['active', 'retry_offered']
+        && request.resource.data.durationHours is int && request.resource.data.durationHours >= 1 && request.resource.data.durationHours <= 2160
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update: if (adminStaff()
+          && request.resource.data.entityKey == resource.data.entityKey
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.status in ['active', 'retry_offered', 'retry_declined', 'completed', 'expired', 'cancelled', 'replaced']
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt == request.time)
+        || (signedIn() && !isRestricted() && resource.data.ownerUid == request.auth.uid
+          && resource.data.status == 'retry_offered'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'activatedAt', 'respondedAt'])
+          && request.resource.data.respondedAt == request.time
+          && ((request.resource.data.status == 'retry_declined'
+                && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['startsAt', 'activatedAt']))
+              // Accepting starts the clock at the SERVER time. The deadline is never written by the client: it is always
+              // startsAt + durationHours (computed when read), so a client cannot choose a longer window.
+              || (request.resource.data.status == 'active'
+                && request.resource.data.startsAt == request.time
+                && request.resource.data.activatedAt == request.time)));
+      allow delete: if false;
+    }
+
+    // Verification requests. A request can only be created by the entity owner for THEIR OWN challenge; it is not an
+    // approval. Rules cannot count followers/members, so the admin panel re-computes eligibility from the records.
+    match /verificationRequests/{requestId} {
+      allow get, list: if signedIn() && (adminStaff() || resource.data.requesterUid == request.auth.uid);
+      allow create: if signedIn() && !isRestricted()
+        && request.resource.data.keys().hasOnly(['entityType', 'entityId', 'entityKey', 'entityName', 'requesterUid', 'challengeId', 'status', 'activityReport', 'note', 'createdAt'])
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.get('note', '') is string && request.resource.data.get('note', '').size() <= 500
+        && request.resource.data.entityKey == request.resource.data.entityType + '_' + request.resource.data.entityId
+        && requestId == request.resource.data.entityKey + '__' + request.resource.data.challengeId
+        && exists(/databases/$(database)/documents/verificationChallenges/$(request.resource.data.challengeId))
+        && get(/databases/$(database)/documents/verificationChallenges/$(request.resource.data.challengeId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/verificationChallenges/$(request.resource.data.challengeId)).data.entityKey == request.resource.data.entityKey
+        && get(/databases/$(database)/documents/verificationChallenges/$(request.resource.data.challengeId)).data.status in ['active', 'completed'];
+      allow update: if adminStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedAt', 'decisionReason'])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.decidedBy == request.auth.uid
+        && request.resource.data.decidedAt == request.time;
+      allow delete: if false;
     }
 
   }
