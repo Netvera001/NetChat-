@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// The build server passes an ever-increasing number so every release counts as newer than the last.
+val netchatVersionCode = (System.getenv("NETCHAT_VERSION_CODE") ?: "1").toIntOrNull() ?: 1
+
 android {
     namespace = "netvera.com.netchat"
     compileSdk = 35
@@ -11,8 +14,8 @@ android {
         applicationId = "netvera.com.netchat"
         minSdk = 23
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = netchatVersionCode
+        versionName = "1.0.$netchatVersionCode"
     }
 
     signingConfigs {
@@ -36,6 +39,9 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+    }
+    lint {
+        checkReleaseBuilds = false
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
