@@ -22,7 +22,32 @@ export const firebaseConfig = {
   measurementId: "G-K4BJ5VLEFS"
 };
 
-export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+/* ---------- multi-account / linked-device selection (Feature 6) ----------
+ * The device keeps ONE pointer, localStorage["nc:activeAccount"]:
+ *   "primary"        -> the normal e-mail login in the default Firebase app (unchanged behaviour)
+ *   "d_<requestId>"  -> an account this device was authorised to use as a LINKED DEVICE. Each such account
+ *                       lives in its own named Firebase app, so its Auth session, Firestore instance and
+ *                       cache are completely separate from every other account on this device.
+ * Login / password-reset pages always use the default app so a normal sign-in is never captured by a
+ * linked account. Switching accounts reloads the page (see netchat-devices-core.js), so nothing from one
+ * account can stay in memory while another one is active.
+ */
+const ON_AUTH_PAGE = /\/(auth|reset-password)\.html$/i.test(location.pathname);
+function readActive() {
+  try {
+    const v = localStorage.getItem("nc:activeAccount") || "primary";
+    return /^d_[A-Za-z0-9_-]{16,64}$/.test(v) ? v : "primary";
+  } catch (_) { return "primary"; }
+}
+export const activeAccountKey = ON_AUTH_PAGE ? "primary" : readActive();
+export const isLinkedMode = activeAccountKey !== "primary";
+export const linkedAppName = isLinkedMode ? "nc-" + activeAccountKey : null;
+
+function pickApp() {
+  if (!isLinkedMode) return getApps().find((a) => a.name === "[DEFAULT]") || initializeApp(firebaseConfig);
+  return getApps().find((a) => a.name === linkedAppName) || initializeApp(firebaseConfig, linkedAppName);
+}
+export const app = pickApp();
 export const auth = getAuth(app);
 
 /* ---------- password policy (used by sign-up AND the reset page) ---------- */

@@ -2,10 +2,12 @@ package netvera.com.netchat
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -27,6 +29,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
@@ -162,6 +167,8 @@ class MainActivity : ComponentActivity() {
                 if (webView.canGoBack()) webView.goBack() else finish()
             }
         })
+
+        if (savedInstanceState == null) checkForUpdate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -175,6 +182,52 @@ class MainActivity : ComponentActivity() {
         mediaDialog?.dismiss()
         webView.destroy()
         super.onDestroy()
+    }
+
+    // ---- Update check -------------------------------------------------------------------
+    // Reads version.json from the newest GitHub Release. If it is newer than this installed app,
+    // students see an "Update available" message with the notes you typed when you published it.
+    @Suppress("DEPRECATION")
+    private fun installedVersionCode(): Long {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    }
+
+    private fun checkForUpdate() {
+        // Test builds installed from GitHub Actions artifacts are debuggable: never nag them.
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) return
+        Thread {
+            try {
+                val conn = URL(UPDATE_INFO_URL).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.useCaches = false
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val json = JSONObject(text)
+                val latest = json.optLong("versionCode", 0L)
+                if (latest > installedVersionCode()) {
+                    val name = json.optString("versionName", "")
+                    val notes = json.optString("notes", "")
+                    runOnUiThread { showUpdateDialog(name, notes) }
+                }
+            } catch (_: Exception) {
+                // No internet or no release yet: stay silent.
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(name: String, notes: String) {
+        if (isFinishing || isDestroyed) return
+        val message = if (notes.isBlank()) "A new version of NetChat is ready." else "A new version of NetChat is ready.\n\n" + notes
+        AlertDialog.Builder(this)
+            .setTitle(if (name.isBlank()) "Update available" else "Update available ($name)")
+            .setMessage(message)
+            .setPositiveButton("Update") { _, _ ->
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UPDATE_APK_URL))) } catch (_: ActivityNotFoundException) { }
+            }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     // Native share sheet (WhatsApp, Messenger, etc). WebView has no Web Share API, so NetChat's
@@ -259,6 +312,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         // The live NetChat site. Keep this aligned with the production GitHub Pages URL.
         private const val APP_URL = "https://netvera001.github.io/NetChat-/index.html"
+
+        // Where the newest published APK and its version.json live (GitHub Releases, free).
+        private const val RELEASE_BASE = "https://github.com/Netvera001/NetChat-/releases/latest/download/"
+        private const val UPDATE_INFO_URL = RELEASE_BASE + "version.json"
+        private const val UPDATE_APK_URL = RELEASE_BASE + "NetChat.apk"
 
         // Adds navigator.share / navigator.canShare (text and links) using the native share sheet.
         private val SHARE_POLYFILL = """

@@ -188,21 +188,7 @@ renderers.changePassword = async (body) => {
 };
 
 /* ================= Cache clearing ================= */
-renderers.clearCache = async (body) => {
-  body.innerHTML = `<div class="nc-hero"><div class="nc-hero-icon">${icon("delete")}</div><div><h3>Clear web cache</h3><p>Removes cached app files and media stored by this browser. You stay signed in and your messages are not touched.</p></div></div><button class="nc-btn" id="nxcClear">Clear cache</button><p id="nxcClearResult" class="nxc-note"></p>`;
-  body.querySelector("#nxcClear").onclick = async (e) => {
-    const btn = e.currentTarget; btn.disabled = true;
-    const out = body.querySelector("#nxcClearResult");
-    try {
-      const before = (await navigator.storage?.estimate?.())?.usage ?? null;
-      let removed = 0;
-      if ("caches" in window) for (const k of await caches.keys()) { if (await caches.delete(k)) removed++; }
-      const after = (await navigator.storage?.estimate?.())?.usage ?? null;
-      out.textContent = !("caches" in window) ? "This browser has no Cache Storage to clear." : `Cleared ${removed} cache${removed === 1 ? "" : "s"}.${before != null && after != null && before > after ? ` About ${fmtBytes(before - after)} freed.` : ""} Reload the app to fetch fresh files.`;
-    } catch (error) { out.textContent = "The cache could not be cleared in this browser."; }
-    btn.disabled = false;
-  };
-};
+renderers.clearCache = (body, h) => import("./netchat-storage.js?v=20261211a").then((m) => m.renderClearCache(body, h));
 
 /* ================= Chat data export ================= */
 window.netChatExportChatData = async function exportChatData() {
@@ -238,68 +224,8 @@ async function collectAttachments() {
   }
   return items;
 }
-renderers.storage = async (body, h) => {
-  await ready();
-  body.innerHTML = `<div class="nc-loading">${icon("progress_activity")} Calculating from your attachment records…</div>`;
-  let items = await collectAttachments(), view = null;
-  const selected = new Set();
-  const draw = () => view ? drawCategory() : drawOverview();
-  function drawOverview() {
-    const total = items.reduce((s, i) => s + i.bytes, 0), unknown = items.filter((i) => !i.bytes).length;
-    const by = Object.fromEntries(Object.keys(KINDS).map((k) => [k, items.filter((i) => i.kind === k)]));
-    const colours = { image: "#00f0ff", video: "#9d4edd", audio: "#34d399", other: "#fbbf24" };
-    body.innerHTML = `<div class="nc-hero"><div class="nc-hero-icon">${icon("pie_chart")}</div><div><h3>${items.length} attachment${items.length === 1 ? "" : "s"}</h3><p>${fmtBytes(total)} known${unknown ? ` · ${unknown} without size information` : ""}. This counts attachments in your chats, not your device's free space.</p></div></div>
-    <div class="nxc-meter" role="img" aria-label="Attachment usage by type">${Object.keys(KINDS).map((k) => { const b = by[k].reduce((s, i) => s + i.bytes, 0); return total && b ? `<i style="width:${(b / total * 100).toFixed(2)}%;background:${colours[k]}"></i>` : ""; }).join("")}</div>
-    <div class="nc-list">${Object.entries(KINDS).map(([k, [label, ic]]) => { const list = by[k], b = list.reduce((s, i) => s + i.bytes, 0); return `<button class="nc-list-card nxc-cat" data-cat="${k}"><div class="nc-avatar" style="color:${colours[k]}">${icon(ic)}</div><div class="nc-list-copy"><b>${label}</b><p>${list.length} item${list.length === 1 ? "" : "s"} · ${fmtBytes(b)}</p></div>${icon("chevron_right")}</button>`; }).join("")}</div>
-    <p class="nxc-note">You can remove attachments you sent. Files received from others can only be removed by their sender. Removing an attachment takes it out of the message but does not delete the conversation.</p>`;
-  }
-  function drawCategory() {
-    const [label] = KINDS[view];
-    const list = items.filter((i) => i.kind === view).sort((a, b) => b.at - a.at);
-    body.innerHTML = `<div class="nxc-toolbar"><button class="nc-btn secondary" data-back>${icon("arrow_back")} Back</button><span>${selected.size} selected</span></div>
-    <h4 class="nxc-h">${label} (${list.length})</h4>
-    ${list.length ? `<div class="${view === "image" || view === "video" ? "nxc-grid" : "nc-list"}">${list.map((i) => thumb(i)).join("")}</div>` : `<div class="nc-empty">${icon("inbox")}<h3>Nothing here</h3><p>No ${label.toLowerCase()} in your chats.</p></div>`}
-    <div class="nxc-row"><button class="nc-btn secondary" data-selmine ${list.some((i) => i.mine) ? "" : "disabled"}>Select all mine</button><button class="nc-btn danger" data-del ${selected.size ? "" : "disabled"}>Delete selected</button></div>`;
-  }
-  function thumb(i) {
-    const url = i.media.url || i.media.secure_url, name = i.media.fileName || `${KINDS[i.kind][0].slice(0, -1)}`;
-    const check = `<input type="checkbox" data-key="${esc(i.key)}" ${selected.has(i.key) ? "checked" : ""} ${i.mine ? "" : "disabled"} aria-label="Select ${esc(name)}">`;
-    if (i.kind === "image") return `<label class="nxc-tile"><img src="${esc(url)}" alt="" loading="lazy">${check}<small>${fmtBytes(i.bytes)}</small></label>`;
-    if (i.kind === "video") return `<label class="nxc-tile nxc-tile-video"><video src="${esc(url)}#t=0.1" preload="metadata" muted playsinline></video>${check}<small>${fmtBytes(i.bytes)}</small></label>`;
-    return `<label class="nc-list-card"><div class="nc-avatar">${icon(KINDS[i.kind][1])}</div><div class="nc-list-copy"><b>${esc(name)}</b><p>${fmtBytes(i.bytes)} · ${fmtDate(i.at)}${i.mine ? "" : " · received"}</p></div>${check}</label>`;
-  }
-  async function deleteSelected() {
-    const chosen = items.filter((i) => selected.has(i.key) && i.mine);
-    if (!chosen.length) return;
-    if (!(await confirmBox(body, "Delete attachments?", `Remove ${chosen.length} attachment${chosen.length === 1 ? "" : "s"} from your messages. This cannot be undone. Conversations are not deleted.`, "Delete"))) return;
-    const byMessage = new Map();
-    chosen.forEach((i) => { const k = `${i.chatId}/${i.messageId}`; (byMessage.get(k) || byMessage.set(k, []).get(k)).push(i); });
-    let ok = 0, failed = 0;
-    for (const [k, group] of byMessage) {
-      const [chatId, messageId] = k.split("/");
-      try {
-        const ref = doc(db(), "chats", chatId, "messages", messageId);
-        const snap = await getDoc(ref); if (!snap.exists()) continue;
-        const data = snap.data(); const drop = new Set(group.map((g) => g.index));
-        const remaining = (data.media || []).filter((_, idx) => !drop.has(idx));
-        const patch = { media: remaining };
-        if (!remaining.length && !String(data.text || "").trim()) { patch.deleted = true; }
-        await updateDoc(ref, patch); ok += group.length;
-      } catch (error) { console.error("Attachment removal failed", error); failed += group.length; }
-    }
-    selected.clear();
-    if (failed) toast(`${ok} removed, ${failed} could not be removed`); else toast(`${ok} attachment${ok === 1 ? "" : "s"} removed`);
-    items = await collectAttachments(); draw();
-  }
-  body.addEventListener("click", (e) => {
-    const cat = e.target.closest("[data-cat]"); if (cat) { view = cat.dataset.cat; selected.clear(); draw(); return; }
-    if (e.target.closest("[data-back]")) { view = null; selected.clear(); draw(); return; }
-    if (e.target.closest("[data-selmine]")) { items.filter((i) => i.kind === view && i.mine).forEach((i) => selected.add(i.key)); draw(); return; }
-    if (e.target.closest("[data-del]")) deleteSelected();
-  });
-  body.addEventListener("change", (e) => { const c = e.target.closest("input[data-key]"); if (!c) return; c.checked ? selected.add(c.dataset.key) : selected.delete(c.dataset.key); const n = body.querySelector(".nxc-toolbar span"); if (n) n.textContent = `${selected.size} selected`; const d = body.querySelector("[data-del]"); if (d) d.disabled = !selected.size; });
-  draw();
-};
+/* Advanced Storage Manager (Feature 7) — the same Settings row and feature screen, upgraded in netchat-storage.js. */
+renderers.storage = (body, h) => import("./netchat-storage.js?v=20261211a").then((m) => m.renderStorage(body, h));
 
 /* ================= Archived chats (real, list-based, fully usable) ================= */
 const live = { archived: new Map(), chats: new Map(), profiles: new Map(), subscribed: false };

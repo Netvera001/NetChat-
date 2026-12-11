@@ -1,9 +1,16 @@
 {
   "rules": {
+    "linkedSessions": {
+      "$deviceUid": {
+        ".read": "auth != null && auth.uid === $deviceUid",
+        ".write": "auth != null && auth.token.email_verified === true && ((!data.exists() && newData.child('owner').val() === auth.uid) || (data.exists() && data.child('owner').val() === auth.uid))",
+        ".validate": "newData.val() === null || (newData.hasChildren(['owner', 'at']) && newData.child('owner').isString() && newData.child('at').isNumber())"
+      }
+    },
     "presence": {
-      ".read": "auth != null && auth.token.email_verified == true",
+      ".read": "auth != null && (auth.token.email_verified === true || root.child('linkedSessions').child(auth.uid).child('owner').exists())",
       "$uid": {
-        ".write": "auth != null && auth.token.email_verified == true && auth.uid === $uid",
+        ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid",
         ".validate": "newData.hasChildren(['online', 'lastSeen'])",
         "online": {
           ".validate": "newData.isBoolean()"
@@ -18,9 +25,9 @@
     },
     "typing": {
       "$conversationId": {
-        ".read": "auth != null && auth.token.email_verified == true",
+        ".read": "auth != null && (auth.token.email_verified === true || root.child('linkedSessions').child(auth.uid).child('owner').exists())",
         "$uid": {
-          ".write": "auth != null && auth.token.email_verified == true && auth.uid === $uid",
+          ".write": "auth != null && ((auth.token.email_verified === true && auth.uid === $uid) || root.child('linkedSessions').child(auth.uid).child('owner').val() === $uid)",
           ".validate": "newData.val() == null || (newData.hasChildren(['active', 'updatedAt']) && newData.child('active').isBoolean() && newData.child('updatedAt').isNumber())"
         }
       }

@@ -2,7 +2,8 @@ let messagesUnsubscribe = null;
 const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
-import { app, auth } from "./firebase-core.js";   // single shared Firebase app + Auth instance
+import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
+import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
   getFirestore,
@@ -360,11 +361,18 @@ function netChatReleaseAuthGate() {
   document.documentElement.classList.remove("nc-auth-pending");
 }
 
+function rememberLastPrimaryUid(user) { try { localStorage.setItem("nc:lastPrimaryUid", user.uid); } catch (_) {} }
+
 function netChatGoToAuth(query) {
   location.replace("auth.html" + (query || ""));
 }
 
 onAuthStateChanged(auth, async (user) => {
+  if (!user && isLinkedMode) {
+    // The linked session on this device is gone (cleared storage, revoked and signed out…): forget it safely.
+    abandonLinkedAccount({ keepMessage: "session=expired" });
+    return;
+  }
   if (!user) {
     // Distinguish an expired/revoked session from a first visit or an explicit logout.
     let wasSignedIn = false;
@@ -377,8 +385,17 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
+  if (isLinkedMode) {
+    // LINKED DEVICE: this device signed in anonymously and was authorised by the account owner. The database
+    // (firestore.rules actor()) maps it to the owner's uid. Verify the session, then run as the owner.
+    const boot = await bootLinkedSession(user);
+    if (!boot.ok) return;
+    user = boot.user;
+    window.netChatLinkedDevice = boot.info;
+  }
+
   // 1) Always ask Firebase for the real emailVerified value (a cached user object may be stale).
-  try {
+  if (!isLinkedMode) try {
     await reload(user);
   } catch (error) {
     if (["auth/user-token-expired", "auth/user-disabled", "auth/user-not-found", "auth/invalid-user-token"].includes(error.code)) {
@@ -393,6 +410,7 @@ onAuthStateChanged(auth, async (user) => {
     location.replace("auth.html?pending=1");   // pending registration: verification screen lives on auth.html
     return;
   }
+  if (!isLinkedMode) rememberLastPrimaryUid(user);
 
   if (!navigator.onLine) {
     alert("NetChat requires an internet connection.");
@@ -400,7 +418,7 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   // 2) Security Rules read email_verified from the ID token; refresh it if it is stale.
-  try {
+  if (!isLinkedMode) try {
     const tokenResult = await user.getIdTokenResult();
     if (tokenResult.claims.email_verified !== true) await user.getIdToken(true);
   } catch (error) {
@@ -465,6 +483,11 @@ onAuthStateChanged(auth, async (user) => {
 
   window.netChatUserData = userData;
   window.resolveNetChatUserReady(userData);
+  try {
+    // Keep this device's account list (name / ID / photo shown in the account switcher) up to date.
+    if (isLinkedMode) upsertAccount({ key: activeAccountKey, name: userData.userFullname || "", netChatID: userData.netChatID || "", photo: /^https?:/.test(userData.profileImage || "") ? userData.profileImage : "", lastUsed: Date.now() });
+    else rememberPrimary(user.uid, userData);
+  } catch (_) {}
 
   const profileImage = document.getElementById("profileImage");
 
@@ -604,33 +627,53 @@ function renderDocumentMessage(media) {
 }
 
 function renderPollMessage(messageData, messageId) {
+  // Advanced polls (Feature 8). Same message document and the same legacy fields as before:
+  //   poll{question, options[{id,text}], multiple, closed, closesAt, createdBy}  +  pollVotes{uid: id | [ids]}   (public polls)
+  // New optional fields: poll.anonymous / poll.lockVotes, and for anonymous polls the public tally
+  // pollCounts{option_n: n} + pollVoters (private ballots live in messages/{id}/ballots/{uid}).
   const poll = messageData.poll;
   if (!poll?.question || !Array.isArray(poll.options)) return "";
   const myUid = window.netChatAuthUser?.uid;
-  const votes = Object.entries(messageData.pollVotes || {});
+  const anonymous = poll.anonymous === true;
   const optionIds = new Set(poll.options.map((option) => option.id));
-  const validVotes = votes.filter(([, value]) => (Array.isArray(value) ? value : [value]).some((id) => optionIds.has(id)));
-  const mySelection = myUid ? (votes.find(([uid]) => uid === myUid)?.[1] || []) : [];
-  const mine = Array.isArray(mySelection) ? mySelection : [mySelection];
+  const counts = Object.fromEntries(poll.options.map((option) => [option.id, 0]));
+  let mine = [], voters = 0;
+  if (anonymous) {
+    const tally = messageData.pollCounts || {};
+    poll.options.forEach((option) => { counts[option.id] = Math.max(0, Number(tally[option.id]) || 0); });
+    voters = Math.max(0, Number(messageData.pollVoters) || 0);
+    mine = (window.__ncBallots && window.__ncBallots[messageId]) || [];
+  } else {
+    const votes = Object.entries(messageData.pollVotes || {});
+    const validVotes = votes.filter(([, value]) => (Array.isArray(value) ? value : [value]).some((id) => optionIds.has(id)));
+    const mySelection = myUid ? (votes.find(([uid]) => uid === myUid)?.[1] || []) : [];
+    mine = Array.isArray(mySelection) ? mySelection : [mySelection];
+    validVotes.forEach(([, value]) => (Array.isArray(value) ? value : [value]).forEach((id) => { if (id in counts) counts[id] += 1; }));
+    voters = validVotes.length;
+  }
   const closeMs = poll.closesAt?.toMillis ? poll.closesAt.toMillis() : (poll.closesAt ? new Date(poll.closesAt).getTime() : 0);
   const closeDate = closeMs && !Number.isNaN(closeMs) ? new Date(closeMs) : null;
-  const closed = poll.closed === true || !!(closeDate && closeDate.getTime() <= Date.now());
-  const counts = Object.fromEntries(poll.options.map((option) => [option.id, 0]));
-  validVotes.forEach(([, value]) => (Array.isArray(value) ? value : [value]).forEach((id) => { if (id in counts) counts[id] += 1; }));
+  const expired = !!(closeDate && closeDate.getTime() <= Date.now());
+  const closed = poll.closed === true || expired;
   const totalSelections = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const denominator = poll.multiple ? Math.max(voters, 1) : Math.max(totalSelections, 1);
+  const top = Math.max(0, ...Object.values(counts));
   const options = poll.options.map((option) => {
     const count = counts[option.id] || 0;
-    const percent = totalSelections ? Math.round(count / totalSelections * 100) : 0;
+    const percent = (poll.multiple ? voters : totalSelections) ? Math.min(100, Math.round(count / denominator * 100)) : 0;
     const selected = mine.includes(option.id);
-    return `<button type="button" class="nx-poll-option ${selected ? "selected" : ""}" data-poll-vote="${escapeHTML(option.id)}" data-poll-message-id="${escapeHTML(messageId)}" aria-pressed="${selected}" ${closed || !myUid ? "disabled" : ""}>
-      <i style="width:${percent}%"></i><span>${escapeHTML(option.text)}</span><b>${count}</b>
+    return `<button type="button" class="nx-poll-option ${selected ? "selected" : ""} ${closed && count && count === top ? "leading" : ""}" data-poll-vote="${escapeHTML(option.id)}" data-poll-message-id="${escapeHTML(messageId)}" aria-pressed="${selected}" ${closed || !myUid ? "disabled" : ""}>
+      <i style="width:${percent}%"></i><span class="nx-poll-text">${escapeHTML(option.text)}</span><em class="nx-poll-pct">${percent}%</em><b>${count}</b>
     </button>`;
   }).join("");
-  const closing = closed ? "Poll closed" : closeDate && !Number.isNaN(closeDate.getTime()) ? `Closes ${closeDate.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : (poll.multiple ? "Choose one or more options" : "Choose one option");
-  return `<div class="nx-poll" data-poll-id="${escapeHTML(messageId)}">
-    <div class="nx-poll-question"><span class="material-symbols-outlined">poll</span><b>${escapeHTML(poll.question)}</b></div>
-    <small>${escapeHTML(closing)}</small><div class="nx-poll-options">${options}</div>
-    <small>${validVotes.length} vote${validVotes.length === 1 ? "" : "s"}${poll.multiple ? " · Multiple answers allowed" : ""}</small>
+  const closing = poll.closed === true ? "Poll closed by its creator" : expired ? "Poll ended" : closeDate ? `Closes ${closeDate.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : (poll.multiple ? "Choose one or more options" : "Choose one option");
+  const isCreator = myUid && messageData.senderId === myUid;
+  const badges = `<span class="nx-poll-badge ${anonymous ? "anon" : ""}"><span class="material-symbols-outlined">${anonymous ? "visibility_off" : "groups"}</span>${anonymous ? "Anonymous" : "Public votes"}</span>${poll.multiple ? `<span class="nx-poll-badge"><span class="material-symbols-outlined">checklist</span>Multiple</span>` : ""}<span class="nx-poll-badge ${closed ? "closed" : "open"}">${closed ? "Closed" : "Open"}</span>`;
+  return `<div class="nx-poll ${closed ? "is-closed" : ""}" data-poll-id="${escapeHTML(messageId)}" data-anon="${anonymous ? 1 : 0}" ${closeDate && !closed ? `data-closes="${closeDate.getTime()}"` : ""}>
+    <div class="nx-poll-question"><span class="material-symbols-outlined">poll</span><b>${escapeHTML(poll.question)}</b>${isCreator ? `<button type="button" class="nx-poll-admin" data-poll-admin="${escapeHTML(messageId)}" aria-label="Manage poll"><span class="material-symbols-outlined">more_vert</span></button>` : ""}</div>
+    <div class="nx-poll-badges">${badges}</div>
+    <small class="nx-poll-status">${escapeHTML(closing)}</small><div class="nx-poll-options">${options}</div>
+    <div class="nx-poll-foot"><small>${voters} voter${voters === 1 ? "" : "s"} · ${totalSelections} vote${totalSelections === 1 ? "" : "s"}</small><button type="button" class="nx-poll-results" data-poll-results="${escapeHTML(messageId)}">Results</button></div>
   </div>`;
 }
 
@@ -1295,6 +1338,8 @@ window.netChatUserReady.then(() => {
 
   onValue(connectedRef, async (snapshot) => {
     if (snapshot.val() !== true) return;
+    // A linked device must not overwrite the owner's presence (the owner's own device is authoritative).
+    if (window.netChatLinkedDevice) return;
 
     await onDisconnect(presenceRef).set({
       online: false,
@@ -4955,7 +5000,7 @@ document.addEventListener("keydown", (e) => {
   }
   async function renderFeature(id) {
     ensureRoot(); activeFeature = id;
-    const titles = { communities:"Communities", calls:"Calls", achievements:"Achievements", newGroup:"Create a group", broadcast:"Broadcast", starred:"Starred messages", linkedDevices:"Linked devices", archived:"Archived chats", blocked:"Blocked users", help:"Help Center", support:"Contact support", report:"Report a problem", storage:"Storage & data", changePassword:"Change password", accountInfo:"Account information", clearCache:"Clear web cache" };
+    const titles = { communities:"Communities", calls:"Calls", achievements:"Achievements", newGroup:"Create a group", broadcast:"Broadcast", starred:"Starred messages", linkedDevices:"Linked devices & accounts", chatBackup:"Chat backup & restore", archived:"Archived chats", blocked:"Blocked users", help:"Help Center", support:"Contact support", report:"Report a problem", storage:"Storage & data", changePassword:"Change password", accountInfo:"Account information", clearCache:"Clear web cache" };
     featureTitle.textContent = titles[id] || "NetChat";
     featureRoot.querySelector("#ncFeatureSubtitle").textContent = id === "achievements" ? "Calculated from your real activity" : "Connected to your NetChat account";
     featureBody.innerHTML = `<div class="nc-loading">${icon("progress_activity")} Loading…</div>`;

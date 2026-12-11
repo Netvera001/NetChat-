@@ -291,7 +291,7 @@
         { t:"info", tint:"violet", icon:"mail",     label:"Email", value:"—" },
         { t:"nav",  tint:"violet", icon:"badge", label:"Account Information", desc:"Your sign-in and profile details", action:"accountInfo" },
         { t:"nav",  tint:"violet", icon:"password", label:"Change Password", desc:"Confirm your current password, then set a new one", action:"resetPassword" },
-        { t:"nav",  tint:"violet", icon:"devices",  label:"Active Sessions", desc:"Review device pairing availability", action:"activeSessions" },
+        { t:"nav",  tint:"violet", icon:"devices",  label:"Linked Devices & Accounts", desc:"Link devices with a QR code, switch accounts, remove devices", action:"activeSessions" },
         { t:"nav",  tint:"violet", icon:"download", label:"Request Account Data", action:"exportAccount" },
       ]
     },
@@ -316,6 +316,7 @@
           colors:["#0b0f17","#101828","#1a1030","#0b2b26","#231603","#3b0d1e","#0d2137","#1f2937","#052e16","#111827"] },
         { t:"nav", tint:"emerald", icon:"archive", label:"Archived Chats", action:"openArchived" },
         { t:"nav", tint:"emerald", icon:"star", label:"Starred Messages", action:"openStarred" },
+        { t:"nav", tint:"emerald", icon:"cloud_sync", label:"Chat Backup & Restore", desc:"Encrypted backups of your conversations", action:"chatBackup" },
         { t:"nav", tint:"emerald", icon:"download", label:"Export Chat Data", desc:"Download your profile and chat metadata", action:"exportAccount" },
       ]
     },
@@ -354,7 +355,7 @@
       title: "Storage & Data", tint: "blue", icon: "storage",
       desc: "What's on your device, and what moves over the network.",
       rows: [
-        { t:"nav", tint:"blue", icon:"pie_chart", label:"Calculate Media Usage", desc:"Browse and manage your attachments", action:"calculateStorage" },
+        { t:"nav", tint:"blue", icon:"pie_chart", label:"Storage Manager", desc:"Usage by type and chat, large files, cache", action:"calculateStorage" },
         { t:"chips", tint:"blue", key:"autoDl", icon:"download", label:"Media Auto-Download", desc:"On mobile data", options:["All","Photos Only","Wi-Fi Only","Never"] },
         { t:"chips", tint:"blue", key:"dataMode", icon:"query_stats", label:"Data Usage Mode", options:["Normal","Data Saver"] },
         { t:"nav", tint:"blue", icon:"delete", label:"Clear Web Cache", desc:"Remove Cache Storage entries on this device", action:"clearCacheNow" },
@@ -619,6 +620,7 @@
       if (action === "openBlocked") return window.netChatOpenFeature?.("blocked");
       if (action === "openCommunities") return window.netChatOpenFeature?.("communities");
       if (action === "activeSessions") return window.netChatOpenFeature?.("linkedDevices");
+      if (action === "chatBackup") return window.netChatOpenFeature?.("chatBackup");
       if (action === "soundSettings") return window.netChatOpenSoundSettings?.();
       if (action === "groupSettings") { toast("Open a group chat and tap Members to manage its settings"); return; }
       if (["helpCenter","contactSupport","reportProblem","accountInfo","calculateStorage","clearCacheNow"].includes(action)) {

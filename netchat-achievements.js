@@ -132,7 +132,7 @@ export async function recordArchiveRestore(db, uid) {
 
 /* ---- invitations: code = the inviter's NetChat ID; claim doc id = the invitee's uid (one claim each) ---- */
 export async function claimInvite(db, auth, code) {
-  const me = auth.currentUser; if (!me?.emailVerified) throw Object.assign(new Error("Verify your email first."), { code: "unverified" });
+  const me = window.netChatLinkedDevice ? window.netChatAuthUser : auth.currentUser; if (!me?.emailVerified) throw Object.assign(new Error("Verify your email first."), { code: "unverified" });
   const q = await F.getDocs(F.query(F.collection(db, "user"), F.where("netChatID", "==", String(code).toUpperCase()), F.limit(1)));
   if (q.empty) throw Object.assign(new Error("Invite code not found."), { code: "not-found" });
   const inviter = q.docs[0].id; if (inviter === me.uid) throw Object.assign(new Error("You can't invite yourself."), { code: "self" });

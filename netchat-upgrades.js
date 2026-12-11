@@ -1,7 +1,7 @@
 /* NetChat integrated repairs. Loaded after script.js; uses the existing composer. */
 import {
   doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, query, where,
-  onSnapshot, arrayUnion, arrayRemove, deleteDoc, deleteField, serverTimestamp, Timestamp
+  onSnapshot, arrayUnion, arrayRemove, deleteDoc, deleteField, serverTimestamp, Timestamp, writeBatch, increment
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { ref, onValue } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 
@@ -648,71 +648,173 @@ window.visualViewport?.addEventListener("resize", () => {
 
 
 function openPollCreator() {
-  const modal = actionSheet("Create a poll", "Votes update from the shared message document", `<form id="nxPollForm" class="nx-form"><label>Question<input name="question" required maxlength="180" placeholder="What would you like to ask?"></label><div id="nxPollOptions"><label>Option 1<input name="option" required maxlength="80"></label><label>Option 2<input name="option" required maxlength="80"></label></div><button type="button" class="nxup-btn ghost" id="nxAddPollOption">${icon("add")}Add option</button><label class="nx-check"><input type="checkbox" name="multiple"> Allow multiple selections</label><label>Closing time (optional)<input type="datetime-local" name="closesAt"></label><button class="nxup-btn primary" type="submit">Create poll</button></form>`);
+  const sw = (name, title, text, on) => `<label class="ncp-switch"><span><b>${title}</b><small>${text}</small></span><input type="checkbox" name="${name}" ${on ? "checked" : ""}><i></i></label>`;
+  const modal = actionSheet("Create a poll", "Everyone in this chat can vote", `<form id="nxPollForm" class="nx-form ncp-form"><label>Question<input name="question" required maxlength="180" placeholder="What would you like to ask?"></label>
+    <div class="ncp-options-head"><span>Answer options</span><small id="ncpCount">2 of 8</small></div>
+    <div id="nxPollOptions" class="ncp-options"><label>Option 1<input name="option" required maxlength="80"></label><label>Option 2<input name="option" required maxlength="80"></label></div>
+    <button type="button" class="nxup-btn ghost" id="nxAddPollOption">${icon("add")}Add option</button>
+    <div class="ncp-switches">${sw("multiple", "Allow multiple answers", "Voters can pick more than one option", false)}${sw("anonymous", "Anonymous voting", "Nobody — including you — can see who voted for what", false)}${sw("changeable", "Allow changing votes", "Turn off to make every vote final", true)}</div>
+    <label>Closing date and time (optional)<input type="datetime-local" name="closesAt"></label><p class="ncp-hint" id="ncpHint">Public votes: members can see who chose each option.</p>
+    <button class="nxup-btn primary" type="submit">Create poll</button></form>`);
+  const form = $("#nxPollForm", modal.root);
+  const refresh = () => { const n = $$('input[name="option"]', modal.root).length; $("#ncpCount", modal.root).textContent = `${n} of 8`; $("#ncpHint", modal.root).textContent = form.elements.anonymous.checked ? "Anonymous: only totals are shown. Votes are stored in private ballots that other members cannot read." : "Public votes: members can see who chose each option."; };
+  form.elements.anonymous.addEventListener("change", refresh);
   $("#nxAddPollOption", modal.root).onclick = () => {
     const count = $$('input[name="option"]', modal.root).length;
     if (count >= 8) { notify("A poll can have at most 8 options"); return; }
     const label = document.createElement("label"); label.textContent = `Option ${count + 1}`;
-    const input = document.createElement("input"); input.name = "option"; input.required = true; input.maxLength = 80; label.appendChild(input); $("#nxPollOptions", modal.root).appendChild(label);
+    const input = document.createElement("input"); input.name = "option"; input.required = true; input.maxLength = 80; label.appendChild(input); $("#nxPollOptions", modal.root).appendChild(label); input.focus(); refresh();
   };
-  $("#nxPollForm", modal.root).onsubmit = async (event) => {
-    event.preventDefault(); const form = event.currentTarget; const submit = $("button[type=submit]", form); submit.disabled = true;
+  form.onsubmit = async (event) => {
+    event.preventDefault(); const submit = $("button[type=submit]", form); submit.disabled = true;
     const values = new FormData(form); const options = values.getAll("option").map((text) => String(text).trim()).filter(Boolean);
-    const closeValue = String(values.get("closesAt") || "");
+    const closeValue = String(values.get("closesAt") || ""), anonymous = values.get("anonymous") === "on";
     if (options.length < 2 || new Set(options.map((x) => x.toLowerCase())).size !== options.length) { notify("Enter at least two different options"); submit.disabled = false; return; }
     if (closeValue && new Date(closeValue).getTime() <= Date.now()) { notify("Choose a future closing time"); submit.disabled = false; return; }
-    const poll = { question: String(values.get("question")).trim(), options: options.map((text, index) => ({ id: `option_${index + 1}`, text })), multiple: values.get("multiple") === "on", closesAt: closeValue ? Timestamp.fromDate(new Date(closeValue)) : null, closed: false, createdBy: me() };
-    const sent = await window.netChatSendMessage?.({ text: "", files: [], extra: { type: "poll", poll, pollVotes: {} } });
+    const poll = { question: String(values.get("question")).trim(), options: options.map((text, index) => ({ id: `option_${index + 1}`, text })), multiple: values.get("multiple") === "on", anonymous, lockVotes: values.get("changeable") !== "on", closesAt: closeValue ? Timestamp.fromDate(new Date(closeValue)) : null, closed: false, createdBy: me() };
+    const extra = { type: "poll", poll, pollVotes: {} }; if (anonymous) { extra.pollCounts = {}; extra.pollVoters = 0; }
+    const sent = await window.netChatSendMessage?.({ text: "", files: [], extra });
     if (sent) modal.close(); else submit.disabled = false;
   };
 }
 
-
-
-
-
-
-
-
-
-/* Live poll voting uses the same message document as the composer.
-   One canonical handler. Votes are written as a plain string (single choice) or a plain list
-   (multiple choice) at pollVotes.<uid>; a retraction DELETES the key. These are the only shapes
-   the Firestore rules accept (arrayUnion/arrayRemove transforms and `null` were rejected). */
+/* ---------- ADVANCED POLLS: one canonical vote handler (Feature 8) ----------
+   PUBLIC polls keep the original shapes (string / list at pollVotes.<uid>; a retraction DELETES the key).
+   ANONYMOUS polls never write an identity into the message: the vote is a PRIVATE ballot
+   chats/{chat}/messages/{message}/ballots/{uid} {choices, prev, updatedAt} and the public tally
+   (pollCounts / pollVoters) is changed in the SAME batch. firestore.rules verify that the tally change equals
+   exactly what the ballot says (getAfter), so counts cannot be edited by hand and ballots are unreadable to others. */
 const pollTimeMs = (value) => value?.toMillis ? value.toMillis() : value ? new Date(value).getTime() || 0 : 0;
 const pollVotes = new Set();
+window.__ncBallots = window.__ncBallots || {};
+const pollMsg = (messageId) => window.currentChatSnapshotDocs?.find((item) => item.id === messageId);
+const pollIsClosed = (poll) => poll.closed === true || (pollTimeMs(poll.closesAt) && pollTimeMs(poll.closesAt) <= Date.now());
+async function loadBallot(messageDoc) {
+  const id = messageDoc.id;
+  if (Array.isArray(window.__ncBallots[id])) return window.__ncBallots[id];
+  try {
+    const snap = await getDoc(doc(messageDoc.ref, "ballots", me()));
+    window.__ncBallots[id] = snap.exists() && Array.isArray(snap.data().choices) ? snap.data().choices : [];
+  } catch (error) { console.warn("Ballot could not be read:", error?.code); window.__ncBallots[id] = []; }
+  return window.__ncBallots[id];
+}
 async function castPollVote(messageId, optionId) {
   const uid = me();
-  const key = `${messageId}:${optionId}`;
+  const key = `${messageId}`;
   if (!uid || pollVotes.has(key)) return false;
-  const messageDoc = window.currentChatSnapshotDocs?.find((item) => item.id === messageId);
+  const messageDoc = pollMsg(messageId);
   if (!messageDoc) return false;
   const data = messageDoc.data();
   const poll = data.poll;
-  if (!poll || !(poll.options || []).some((option) => option.id === optionId)) return false;
-  const closeTime = pollTimeMs(poll.closesAt);
-  if (poll.closed || (closeTime && closeTime <= Date.now())) { notify("This poll is closed"); return false; }
-  const current = data.pollVotes?.[uid];
-  let next;
-  if (poll.multiple) {
-    const list = Array.isArray(current) ? current : current ? [current] : [];
-    const updated = list.includes(optionId) ? list.filter((id) => id !== optionId) : [...list, optionId];
-    next = updated.length ? updated : deleteField();
-  } else {
-    next = current === optionId ? deleteField() : optionId;
-  }
+  if (!poll || !(poll.options || []).some((option) => option.id === optionId)) { notify("That option is not part of this poll"); return false; }
+  if (data.deleted) { notify("This poll was deleted"); return false; }
+  if (pollIsClosed(poll)) { notify(pollTimeMs(poll.closesAt) && poll.closed !== true ? "This poll has ended" : "This poll is closed"); return false; }
+  if (!navigator.onLine) { notify("You are offline. Reconnect to vote."); return false; }
   pollVotes.add(key);
   try {
+    if (poll.anonymous === true) {
+      const prev = await loadBallot(messageDoc);
+      let next;
+      if (poll.multiple) next = prev.includes(optionId) ? prev.filter((id) => id !== optionId) : [...prev, optionId];
+      else next = prev.includes(optionId) ? [] : [optionId];
+      if (poll.lockVotes === true && prev.length) { notify("Votes on this poll are final and can't be changed"); return false; }
+      const batch = writeBatch(window.netChatDB), patch = {};
+      new Set([...prev, ...next]).forEach((id) => { const d = (next.includes(id) ? 1 : 0) - (prev.includes(id) ? 1 : 0); if (d) patch[`pollCounts.${id}`] = increment(d); });
+      const voterDelta = (next.length ? 1 : 0) - (prev.length ? 1 : 0); if (voterDelta) patch.pollVoters = increment(voterDelta);
+      if (!Object.keys(patch).length) return true;
+      batch.set(doc(messageDoc.ref, "ballots", uid), { choices: next, prev, updatedAt: serverTimestamp() });
+      batch.update(messageDoc.ref, patch);
+      await batch.commit();
+      window.__ncBallots[messageId] = next;
+      markMine(messageId, next);
+      return true;
+    }
+    const current = data.pollVotes?.[uid];
+    if (poll.lockVotes === true && current && (!Array.isArray(current) || current.length)) { notify("Votes on this poll are final and can't be changed"); return false; }
+    let next;
+    if (poll.multiple) {
+      const list = Array.isArray(current) ? current : current ? [current] : [];
+      const updated = list.includes(optionId) ? list.filter((id) => id !== optionId) : [...list, optionId];
+      next = updated.length ? updated : deleteField();
+    } else next = current === optionId ? deleteField() : optionId;
     await updateDoc(messageDoc.ref, { [`pollVotes.${uid}`]: next });
     return true;
   } catch (error) {
     console.error("Poll vote failed:", error);
-    notify(error?.code === "permission-denied" ? "Voting is not allowed on this poll." : "Vote could not be saved. Check your connection.");
+    delete window.__ncBallots[messageId];
+    notify(error?.code === "permission-denied" ? "Your vote was rejected — the poll may have just closed or ended." : "Vote could not be saved. Check your connection.");
     return false;
   } finally { pollVotes.delete(key); }
 }
 window.netChatVotePoll = castPollVote;
+function markMine(messageId, choices) {
+  $$(`.nx-poll[data-poll-id="${CSS.escape(messageId)}"] .nx-poll-option`).forEach((b) => { const on = choices.includes(b.dataset.pollVote); b.classList.toggle("selected", on); b.setAttribute("aria-pressed", String(on)); });
+}
+/* anonymous polls: load MY ballot once per poll so my selection shows, without re-reading on every render */
+const ballotWatcher = new MutationObserver(() => {
+  $$('.nx-poll[data-anon="1"]:not([data-ballot])').forEach((el) => {
+    el.dataset.ballot = "1"; const md = pollMsg(el.dataset.pollId); if (!md) { delete el.dataset.ballot; return; }
+    loadBallot(md).then((choices) => markMine(md.id, choices));
+  });
+});
+$("#chatMessagesBody") && ballotWatcher.observe($("#chatMessagesBody"), { childList: true, subtree: true });
+/* polls with a closing time lock themselves on screen when the time arrives (the rules enforce it server-side too) */
+setInterval(() => {
+  const now = Date.now();
+  $$(".nx-poll[data-closes]").forEach((el) => {
+    if (Number(el.dataset.closes) > now) return;
+    el.classList.add("is-closed"); el.removeAttribute("data-closes");
+    $$(".nx-poll-option", el).forEach((b) => { b.disabled = true; });
+    const st = $(".nx-poll-status", el); if (st) st.textContent = "Poll ended"; const bd = $(".nx-poll-badge.open", el); if (bd) { bd.textContent = "Closed"; bd.className = "nx-poll-badge closed"; }
+  });
+}, 15000);
+
+/* creator tools + results sheet */
+async function profileName(uid) {
+  if (uid === me()) return "You";
+  try { const s = await getDoc(doc(window.netChatDB, "user", uid)); return s.exists() ? (s.data().userFullname || "NetChat user") : "NetChat user"; } catch { return "NetChat user"; }
+}
+async function openPollResults(messageId) {
+  const md = pollMsg(messageId); if (!md) return;
+  const data = md.data(), poll = data.poll; if (!poll) return;
+  const anonymous = poll.anonymous === true, closed = pollIsClosed(poll);
+  const counts = Object.fromEntries(poll.options.map((o) => [o.id, 0])), who = Object.fromEntries(poll.options.map((o) => [o.id, []]));
+  let voters = 0;
+  if (anonymous) { poll.options.forEach((o) => { counts[o.id] = Math.max(0, Number(data.pollCounts?.[o.id]) || 0); }); voters = Math.max(0, Number(data.pollVoters) || 0); }
+  else Object.entries(data.pollVotes || {}).forEach(([uid, v]) => { const l = (Array.isArray(v) ? v : [v]).filter((id) => id in counts); if (!l.length) return; voters++; l.forEach((id) => { counts[id]++; who[id].push(uid); }); });
+  const total = Object.values(counts).reduce((a, b) => a + b, 0), top = Math.max(0, ...Object.values(counts));
+  const modal = actionSheet("Poll results", closed ? "Final results" : "Live results", `<div class="ncp-results"><h4>${esc(poll.question)}</h4>
+    <div class="ncp-stats"><div><b>${voters}</b><small>voter${voters === 1 ? "" : "s"}</small></div><div><b>${total}</b><small>vote${total === 1 ? "" : "s"}</small></div><div><b>${closed ? "Closed" : "Open"}</b><small>${pollTimeMs(poll.closesAt) ? (closed ? "ended " : "closes ") + new Date(pollTimeMs(poll.closesAt)).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "no closing time"}</small></div></div>
+    ${poll.options.map((o) => { const c = counts[o.id], pct = (poll.multiple ? voters : total) ? Math.round(c / (poll.multiple ? voters : total) * 100) : 0; return `<div class="ncp-result ${c && c === top ? "lead" : ""}"><div class="ncp-result-top"><span>${esc(o.text)}</span><b>${c} · ${pct}%</b></div><div class="ncp-bar"><i style="width:${pct}%"></i></div>${!anonymous && who[o.id].length ? `<div class="ncp-voters" data-voters="${esc(o.id)}">${who[o.id].map(() => `<span class="ncp-chip">…</span>`).join("")}</div>` : ""}</div>`; }).join("")}
+    <p class="ncp-hint">${anonymous ? "Anonymous poll — voter identities are not stored in the chat and are not shown to anyone." : "Public poll — members can see who voted for each option."}</p></div>`);
+  if (!anonymous) for (const o of poll.options) { const box = $(`[data-voters="${CSS.escape(o.id)}"]`, modal.root); if (!box) continue; const names = await Promise.all(who[o.id].map(profileName)); if (box.isConnected) box.innerHTML = names.map((n) => `<span class="ncp-chip">${esc(n)}</span>`).join(""); }
+}
+function openPollAdmin(messageId) {
+  const md = pollMsg(messageId); if (!md) return;
+  const data = md.data(), poll = data.poll; if (!poll || data.senderId !== me()) { notify("Only the poll creator can manage this poll"); return; }
+  const closed = poll.closed === true, ended = pollTimeMs(poll.closesAt) && pollTimeMs(poll.closesAt) <= Date.now();
+  const modal = actionSheet("Manage poll", poll.question, `<div class="ncp-admin">
+    <button class="ncp-act" data-a="results">${icon("bar_chart")}<span><b>View results</b><small>Totals and percentages</small></span></button>
+    <button class="ncp-act" data-a="toggle">${icon(closed ? "lock_open" : "lock")}<span><b>${closed ? "Reopen poll" : "Close poll"}</b><small>${closed ? "Let people vote again" : "Stop accepting votes now"}</small></span></button>
+    <button class="ncp-act" data-a="edit">${icon("edit")}<span><b>Edit question</b><small>Options can't change once people may have voted</small></span></button>
+    <button class="ncp-act" data-a="time">${icon("schedule")}<span><b>Closing time</b><small>${pollTimeMs(poll.closesAt) ? "Currently " + new Date(pollTimeMs(poll.closesAt)).toLocaleString() : "No closing time"}${ended && !closed ? " (ended)" : ""}</small></span></button>
+    <button class="ncp-act danger" data-a="delete">${icon("delete")}<span><b>Delete poll</b><small>Removes it for everyone</small></span></button>
+    <div class="ncp-panel" id="ncpPanel" hidden></div></div>`);
+  const panel = $("#ncpPanel", modal.root);
+  const save = async (patch, ok) => { try { await updateDoc(md.ref, patch); notify(ok); modal.close(); } catch (e) { console.warn(e); notify(e?.code === "permission-denied" ? "You can't change this poll." : "Couldn't save. Check your connection."); } };
+  modal.root.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-a]"); if (!b) return;
+    const a = b.dataset.a;
+    if (a === "results") { modal.close(); openPollResults(messageId); }
+    else if (a === "toggle") save({ "poll.closed": !closed, "poll.closedAt": closed ? deleteField() : serverTimestamp() }, closed ? "Poll reopened" : "Poll closed");
+    else if (a === "edit") { panel.hidden = false; panel.innerHTML = `<label>Question<input id="ncpQ" maxlength="180" value="${esc(poll.question)}"></label><button class="nxup-btn primary" id="ncpSaveQ">Save question</button>`; $("#ncpSaveQ", panel).onclick = () => { const q = $("#ncpQ", panel).value.trim(); if (!q) return notify("The question can't be empty"); if (q === poll.question) return modal.close(); save({ "poll.question": q, "poll.editedAt": serverTimestamp() }, "Question updated"); }; }
+    else if (a === "time") { panel.hidden = false; panel.innerHTML = `<label>New closing time<input type="datetime-local" id="ncpT"></label><div class="ncp-row"><button class="nxup-btn primary" id="ncpSaveT">Save</button><button class="nxup-btn ghost" id="ncpClearT">Remove closing time</button></div>`; $("#ncpSaveT", panel).onclick = () => { const v = $("#ncpT", panel).value; if (!v || new Date(v).getTime() <= Date.now()) return notify("Choose a future time"); save({ "poll.closesAt": Timestamp.fromDate(new Date(v)) }, "Closing time updated"); }; $("#ncpClearT", panel).onclick = () => save({ "poll.closesAt": null }, "Closing time removed"); }
+    else if (a === "delete") { panel.hidden = false; panel.innerHTML = `<p class="ncp-hint">Delete this poll for everyone? Votes are lost. This can't be undone.</p><div class="ncp-row"><button class="nxup-btn danger" id="ncpDel">Delete poll</button><button class="nxup-btn ghost" id="ncpNo">Keep</button></div>`; $("#ncpNo", panel).onclick = () => { panel.hidden = true; }; $("#ncpDel", panel).onclick = () => save({ deleted: true, text: "", media: [], reactions: {} }, "Poll deleted"); }
+  });
+}
 $("#chatMessagesBody")?.addEventListener("click", (event) => {
+  const admin = event.target.closest("[data-poll-admin]"); if (admin) { event.stopPropagation(); openPollAdmin(admin.dataset.pollAdmin); return; }
+  const res = event.target.closest("[data-poll-results]"); if (res) { event.stopPropagation(); openPollResults(res.dataset.pollResults); return; }
   const button = event.target.closest("[data-poll-vote]");
   if (!button) return;
   castPollVote(button.dataset.pollMessageId, button.dataset.pollVote);
