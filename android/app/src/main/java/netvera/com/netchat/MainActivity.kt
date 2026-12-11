@@ -2,22 +2,30 @@ package netvera.com.netchat
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.Build
+import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: PermissionRequest? = null
+    private var mediaDialog: Dialog? = null
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = if (result.resultCode == Activity.RESULT_OK) result.data else null
@@ -70,19 +79,33 @@ class MainActivity : ComponentActivity() {
         webView.settings.allowContentAccess = true
         webView.settings.javaScriptCanOpenWindowsAutomatically = false
         webView.settings.setSupportMultipleWindows(false)
-        webView.settings.mediaPlaybackRequiresUserGesture = true
+        webView.settings.mediaPlaybackRequiresUserGesture = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) webView.settings.safeBrowsingEnabled = true
         webView.settings.userAgentString = webView.settings.userAgentString + " NetChatAndroid/1.0.0"
+
+        webView.addJavascriptInterface(ShareBridge(), "NetChatNative")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val host = uri.host.orEmpty()
                 if (uri.scheme == "https" && host == "netvera001.github.io" && uri.path.orEmpty().startsWith("/NetChat-/")) return false
+                val kind = mediaKind(uri)
+                if (kind != null) { showMediaViewer(uri.toString(), kind); return true }
                 if (uri.scheme == "http" || uri.scheme == "https" || uri.scheme == "mailto" || uri.scheme == "tel") {
                     return try { startActivity(Intent(Intent.ACTION_VIEW, uri)); true } catch (_: ActivityNotFoundException) { true }
                 }
                 return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                injectShare(view, url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectShare(view, url)
             }
         }
 
@@ -149,12 +172,113 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         fileChooserCallback?.onReceiveValue(null)
         pendingWebPermission?.deny()
+        mediaDialog?.dismiss()
         webView.destroy()
         super.onDestroy()
+    }
+
+    // Native share sheet (WhatsApp, Messenger, etc). WebView has no Web Share API, so NetChat's
+    // navigator.share() calls are routed here through the polyfill below.
+    inner class ShareBridge {
+        @JavascriptInterface
+        fun share(title: String?, text: String?, url: String?) {
+            runOnUiThread {
+                val body = listOf(text, url).filter { !it.isNullOrBlank() }.joinToString("\n")
+                if (body.isBlank()) return@runOnUiThread
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, body)
+                }
+                try { startActivity(Intent.createChooser(send, "Share via")) } catch (_: ActivityNotFoundException) { }
+            }
+        }
+    }
+
+    private fun injectShare(view: WebView?, url: String?) {
+        if (view == null || url == null) return
+        val u = Uri.parse(url)
+        if (u.scheme == "https" && u.host == "netvera001.github.io") view.evaluateJavascript(SHARE_POLYFILL, null)
+    }
+
+    // NetChat media lives on Cloudinary. Images and videos open inside the app instead of the browser.
+    private fun mediaKind(uri: Uri): String? {
+        if (uri.scheme != "https" || uri.host != "res.cloudinary.com") return null
+        val path = uri.path.orEmpty().lowercase()
+        if (path.endsWith(".pdf")) return null
+        return when {
+            path.contains("/image/upload/") -> "image"
+            path.contains("/video/upload/") -> "video"
+            else -> null
+        }
+    }
+
+    private fun showMediaViewer(url: String, kind: String) {
+        mediaDialog?.dismiss()
+        val safe = url.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+        val tag = if (kind == "video") {
+            "<video src=\"$safe\" controls playsinline style=\"max-width:100%;max-height:100%\"></video>"
+        } else {
+            "<img src=\"$safe\" style=\"max-width:100%;max-height:100%\">"
+        }
+        val html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"></head>" +
+            "<body style=\"margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh\">" + tag + "</body></html>"
+
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val viewer = WebView(this)
+        viewer.setBackgroundColor(Color.BLACK)
+        viewer.settings.useWideViewPort = true
+        viewer.settings.setSupportZoom(true)
+        viewer.settings.builtInZoomControls = true
+        viewer.settings.displayZoomControls = false
+        viewer.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+
+        val density = resources.displayMetrics.density
+        val root = FrameLayout(this)
+        root.addView(viewer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val close = TextView(this).apply {
+            text = "\u2715"
+            setTextColor(Color.WHITE)
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setBackgroundColor(0x66000000)
+            setOnClickListener { dialog.dismiss() }
+        }
+        val size = (52 * density).toInt()
+        val lp = FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END)
+        lp.topMargin = (32 * density).toInt()
+        lp.rightMargin = (12 * density).toInt()
+        root.addView(close, lp)
+
+        dialog.setContentView(root)
+        dialog.setOnDismissListener { viewer.destroy(); if (mediaDialog === dialog) mediaDialog = null }
+        mediaDialog = dialog
+        dialog.show()
     }
 
     companion object {
         // The live NetChat site. Keep this aligned with the production GitHub Pages URL.
         private const val APP_URL = "https://netvera001.github.io/NetChat-/index.html"
+
+        // Adds navigator.share / navigator.canShare (text and links) using the native share sheet.
+        private val SHARE_POLYFILL = """
+            (function () {
+              try {
+                if (!window.NetChatNative || navigator.__ncShare) return;
+                var hasFiles = function (d) { return !!(d && d.files && d.files.length); };
+                var share = function (d) {
+                  d = d || {};
+                  if (hasFiles(d)) return Promise.reject(new TypeError("Sharing files is not supported"));
+                  try {
+                    window.NetChatNative.share(String(d.title || ""), String(d.text || ""), String(d.url || ""));
+                    return Promise.resolve();
+                  } catch (e) { return Promise.reject(e); }
+                };
+                Object.defineProperty(navigator, "share", { value: share, configurable: true, writable: true });
+                Object.defineProperty(navigator, "canShare", { value: function (d) { return !!d && !hasFiles(d); }, configurable: true, writable: true });
+                navigator.__ncShare = true;
+              } catch (e) {}
+            })();
+        """.trimIndent()
     }
 }
