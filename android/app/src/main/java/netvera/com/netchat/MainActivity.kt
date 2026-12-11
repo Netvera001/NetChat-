@@ -30,9 +30,11 @@ class MainActivity : ComponentActivity() {
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = if (result.resultCode == Activity.RESULT_OK) result.data else null
-        val uris = when {
-            data?.clipData != null -> Array(data.clipData!!.itemCount) { i -> data.clipData!!.getItemAt(i).uri }
-            data?.data != null -> arrayOf(data.data!!)
+        val clip = data?.clipData
+        val single = data?.data
+        val uris: Array<Uri>? = when {
+            clip != null -> (0 until clip.itemCount).mapNotNull { i -> clip.getItemAt(i).uri }.toTypedArray()
+            single != null -> arrayOf(single)
             else -> null
         }
         fileChooserCallback?.onReceiveValue(uris)
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val host = uri.host.orEmpty()
-                if (uri.scheme == "https" && host == "netvera001.github.io" && uri.path.startsWith("/NetChat-/")) return false
+                if (uri.scheme == "https" && host == "netvera001.github.io" && uri.path.orEmpty().startsWith("/NetChat-/")) return false
                 if (uri.scheme == "http" || uri.scheme == "https" || uri.scheme == "mailto" || uri.scheme == "tel") {
                     return try { startActivity(Intent(Intent.ACTION_VIEW, uri)); true } catch (_: ActivityNotFoundException) { true }
                 }
