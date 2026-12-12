@@ -291,7 +291,7 @@
       #nxDisBanner .row{display:flex;gap:8px;margin-top:10px}
       #nxDisBanner button{flex:1;border:0;border-radius:11px;padding:10px 12px;font-weight:800;font:inherit;font-weight:800}
       #nxDisBanner .ok{background:#04d9ee;color:#03232b}#nxDisBanner .no{background:#2a3d55;color:#eaf3ff}
-      #nxDisChip{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:2px 9px;border-radius:99px;background:#12324a;border:1px solid #2f7fa0;color:#bfefff;font-size:11.5px;font-weight:700;vertical-align:middle}
+      #nxDisChip{display:inline-flex;align-items:center;flex:0 0 auto;gap:3px;margin:3px 0 0;align-self:flex-start;padding:1px 8px;height:18px;line-height:1;border-radius:99px;background:rgba(0,240,255,.1);border:1px solid rgba(0,240,255,.35);color:#9eeaf5;font-size:10.5px;font-weight:700;white-space:nowrap;vertical-align:middle}#nxDisChip.mutual{background:rgba(46,230,160,.1);border-color:rgba(46,230,160,.4);color:#7ff0c4}
       .nx-menu-state{display:block;font-size:11.5px;opacity:.65;margin-top:1px}
       @keyframes nxFadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
       @keyframes nxThemeIn{from{filter:brightness(.55) saturate(.7)}to{filter:none}}
@@ -376,8 +376,8 @@
     const mutual=Number(d.disappearingSeconds||0),mine=Number(d.disappearingBy?.[uid]?.seconds||0),req=d.disappearingRequest;
     // header chip
     const status=$("#chatUserStatus");let chip=$("#nxDisChip");
-    const label=mutual?`⏱ ${shortDur(mutual)} · both`:(mine?`⏱ ${shortDur(mine)} · only you${req&&req.status==="pending"&&req.from===uid?" · waiting":""}`:"");
-    if(label&&status){if(!chip){chip=document.createElement("span");chip.id="nxDisChip";status.parentElement.append(chip);}chip.textContent=label;chip.title=mutual?"Disappearing messages are on for both of you":"Disappearing messages are on only for you";}
+    const waiting=!!(req&&req.status==="pending"&&req.from===uid);const label=mutual?`⏱ ${shortDur(mutual)}`:(mine?`⏱ ${shortDur(mine)}`:"");
+    if(label&&status){if(!chip){chip=document.createElement("span");chip.id="nxDisChip";status.parentElement.append(chip);}chip.textContent=label;chip.title=mutual?"Disappearing messages are on for both of you":(waiting?"Disappearing messages are on only for you — waiting for the other person to agree":"Disappearing messages are on only for you");chip.classList.toggle("mutual",!!mutual);}
     else chip?.remove();
     // request banner for the other person
     let banner=$("#nxDisBanner");

@@ -254,7 +254,10 @@ const Expiry = (() => {
     const uid = me(); if (!uid || !conv) return;
     const now = Date.now();
     docs.forEach((d) => {
-      const m = d.data(), kind = m.expiryKind; if (kind !== "timed" && kind !== "viewed") return;
+      const m = d.data(), kind = m.expiryKind;
+      // Chat-wide disappearing messages only set expiresAt (no expiryKind): once the time has passed, remove the message for real.
+      { const e0 = ms(m.expiresAt); if (e0 && e0 <= now && kind !== "timed" && kind !== "viewed") { F.deleteDoc(d.ref).catch(() => {}); return; } }
+      if (kind !== "timed" && kind !== "viewed") return;
       const id = d.id, exp = ms(m.expiresAt), mine = m.senderId === uid;
       if (kind === "viewed" && !mine && !exp && !started.has(id) && m.viewTimer) {
         started.add(id);

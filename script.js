@@ -743,14 +743,22 @@ function listenToConversationMessages(conversationId) {
     const personalTimer = chatState?.disappearingBy?.[myUid] || {};
     const personalMs = Number(personalTimer.seconds || 0) * 1000;
     const personalSince = Number(personalTimer.since || 0);
+    const personalExpired = [];
     const visibleDocs = snapshot.docs.filter((messageDoc) => {
       const messageData = messageDoc.data();
       const expiryMs = messageData.expiresAt?.toMillis ? messageData.expiresAt.toMillis() : (messageData.expiresAt ? new Date(messageData.expiresAt).getTime() : 0);
       const sentAt = messageData.timestamp?.toMillis ? messageData.timestamp.toMillis() : (messageData.timestamp ? new Date(messageData.timestamp).getTime() : 0);
+      const personalDue = !!(personalMs && sentAt && sentAt >= personalSince && sentAt + personalMs <= Date.now());
+      if (personalDue && !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))) personalExpired.push(messageDoc.ref);
       return !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))
         && !(expiryMs && expiryMs <= Date.now())
         && !(clearedBeforeMs && sentAt && sentAt <= clearedBeforeMs)
-        && !(personalMs && sentAt && sentAt >= personalSince && sentAt + personalMs <= Date.now());
+        && !personalDue;
+    });
+    // "Only me" disappearing messages: make the hiding permanent (survives reloads / other devices) instead of only visual.
+    personalExpired.filter((ref) => !window.__ncPersonalHidden?.has(ref.path)).slice(0, 25).forEach((ref) => {
+      (window.__ncPersonalHidden = window.__ncPersonalHidden || new Set()).add(ref.path);
+      updateDoc(ref, { hiddenFor: arrayUnion(myUid) }).catch((e) => { window.__ncPersonalHidden.delete(ref.path); console.warn("Could not persist disappearing-message hiding:", e?.code); });
     });
     const messageProfiles = new Map();
     if (isGroup) {
@@ -805,7 +813,11 @@ function listenToConversationMessages(conversationId) {
       const statusIcon = isOutgoing ? `<span class="material-symbols-outlined msg-status ${status}">${status === "delivered" || status === "read" ? "done_all" : "done"}</span>` : "";
       const hasMore = visibleLength < fullText.length;
       const replySender = replyTo?.senderId === myUid ? (window.netChatUserData?.userFullname || "You") : (messageProfiles.get(replyTo?.senderId)?.userFullname || replyTo?.senderName || "NetChat User");
-      const replyHTML = !isDeleted && replyTo ? `<div class="message-reply" data-reply-to="${escapeHTML(replyTo.messageId || "")}"><span class="material-symbols-outlined">reply</span><div class="message-reply-content"><small>${escapeHTML(replySender)}</small><p>${escapeHTML(replyTo.text || "Media message")}</p></div></div>` : "";
+      const plainReplyHTML = !isDeleted && replyTo ? `<div class="message-reply" data-reply-to="${escapeHTML(replyTo.messageId || "")}"><span class="material-symbols-outlined">reply</span><div class="message-reply-content"><small>${escapeHTML(replySender)}</small><p>${escapeHTML(replyTo.text || "Media message")}</p></div></div>` : "";
+      const sref = replyTo?.statusRef;
+      const replyHTML = (!isDeleted && sref?.statusId)
+        ? `<div class="message-reply status-reply" role="button" tabindex="0" data-status-id="${escapeHTML(sref.statusId)}" data-status-owner="${escapeHTML(sref.ownerUid || "")}"><span class="material-symbols-outlined">auto_stories</span><div class="message-reply-content"><small>Status${replyTo.senderId === myUid ? " · yours" : ""} · tap to view</small><p>${escapeHTML(replyTo.text || "Status")}</p></div>${sref.thumb && /^https?:/.test(sref.thumb) ? `<img class="status-reply-thumb" src="${escapeHTML(sref.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`
+        : plainReplyHTML;
 
       const mediaArray = isDeleted ? [] : (Array.isArray(messageData.media) ? messageData.media : []);
       const visualMedia = mediaArray.filter((media) => media.resourceType === "image" || media.resourceType === "video" || (!media.resourceType && media.url));
@@ -954,7 +966,7 @@ function listenToConversationMessages(conversationId) {
     if (mine || Number(chatDocState?.disappearingSeconds) > 0 || lastSnapshot.docs.some((d) => d.data().expiresAt)) {
       renderSnapshot(lastSnapshot, { preserveScroll: true }).catch(() => {});
     }
-  }, 30000);
+  }, 15000);
   messagesUnsubscribe = () => { stopMessages(); stopChatDoc(); clearInterval(expiryTimer); if (window.netChatActiveChatDocId === conversationId) { window.netChatActiveChatDoc = null; window.netChatActiveChatDocId = null; } };
 }
 
@@ -1914,10 +1926,17 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
   const row = document.createElement("div");
   row.className = "msg-row outgoing optimistic-message";
   row.dataset.clientMessageId = clientId;
-  const previews = files.map((file) => {
+  const visual = files.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/"));
+  const gridTiles = visual.map((file, i) => {
     const url = URL.createObjectURL(file);
-    if (file.type.startsWith("image/")) return `<img class="chat-message-image" src="${url}" alt="Uploading image">`;
-    if (file.type.startsWith("video/")) return `<video class="chat-message-video" src="${url}" muted playsinline></video>`;
+    const more = i === 5 && visual.length > 6 ? `<span class="nx-pg-more">+${visual.length - 5}</span>` : "";
+    if (i > 5) return "";
+    const media = file.type.startsWith("video/")
+      ? `<video src="${url}#t=0.1" muted playsinline preload="metadata"></video><span class="material-symbols-outlined nx-pg-play">play_circle</span>`
+      : `<img src="${url}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'nx-pg-fallback',textContent:'Photo'}))">`;
+    return `<div class="nx-pg-tile">${media}${more}</div>`;
+  }).join("");
+  const previews = (visual.length ? `<div class="nx-pending-grid n${Math.min(visual.length, 4)}">${gridTiles}</div><div class="nx-pg-count">${visual.length} file${visual.length === 1 ? "" : "s"}</div>` : "") + files.filter((file) => !visual.includes(file)).map((file) => {
     if (file.type.startsWith("audio/") || file.name.endsWith(".webm")) return `<span class="material-symbols-outlined">graphic_eq</span><span>${escapeHTML(file.name)}</span>`;
     return `<span class="material-symbols-outlined">description</span><span>${escapeHTML(file.name)}</span>`;
   }).join("");
@@ -1930,6 +1949,7 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
 async function sendMessagePayload(payload = {}) {
   const messageText = String(payload.text ?? messageInput.value).trim();
   const filesToUpload = [...(payload.files || selectedChatMedia)];
+  if (filesToUpload.filter((f) => f.type?.startsWith("image/")).length > MAX_PHOTOS_PER_SEND || filesToUpload.filter((f) => f.type?.startsWith("video/")).length > MAX_VIDEOS_PER_SEND) { toast(`You can send up to ${MAX_PHOTOS_PER_SEND} photos and ${MAX_VIDEOS_PER_SEND} videos at once.`); return false; }
   const extra = payload.extra || {};
   const user = window.netChatAuthUser;
   // Channels reuse this exact composer: while a channel is open, the send is handed to the channel module (posts, not chat messages).
@@ -1991,9 +2011,14 @@ async function sendMessagePayload(payload = {}) {
     let conversationSnapshot = await getDoc(conversationRef);
     const uploadedMedia = [];
     for (let index = 0; index < filesToUpload.length; index++) {
-      const uploaded = await uploadChatMediaToCloudinary(filesToUpload[index], (percent) => {
+      const onPct = (percent) => {
         if (progress) { progress.querySelector("i").style.width = `${percent}%`; progress.querySelector("small").textContent = `Uploading ${index + 1}/${filesToUpload.length} · ${percent}%`; }
-      });
+      };
+      let uploaded;
+      for (let attempt = 1; ; attempt++) {   // one automatic retry per file for a flaky connection
+        try { uploaded = await uploadChatMediaToCloudinary(filesToUpload[index], onPct); break; }
+        catch (uploadError) { if (attempt >= 2 || navigator.onLine === false) throw uploadError; await new Promise((r) => setTimeout(r, 1200)); }
+      }
       uploadedMedia.push(uploaded);
     }
     if (!conversationSnapshot.exists()) {
@@ -2256,6 +2281,12 @@ function listenForIncomingCalls() {
 
   incomingCallUnsubscribe = onSnapshot(incomingQuery, (snapshot) => {
     snapshot.docChanges().forEach(async (change) => {
+      if (change.type === "removed") {
+        // The caller hung up (or someone answered) before this device did: stop ringing and mark it missed.
+        const modalEl = document.getElementById("incomingCallModal");
+        if (modalEl?.getAttribute("data-call-id") === change.doc.id) modalEl.style.display = "none";
+        return;
+      }
       if (change.type === "added") {
         const callDocId = change.doc.id;
         const callData = change.doc.data();
@@ -2269,6 +2300,12 @@ function listenForIncomingCalls() {
         const avatarEl = document.getElementById("callerAvatar");
         const nameEl = document.getElementById("callerName");
         const modalEl = document.getElementById("incomingCallModal");
+        const isVoiceCall = callData.offer.callType === "voice";
+        const labelEl = modalEl?.querySelector("p");
+        if (labelEl) labelEl.textContent = isVoiceCall ? "Incoming voice call…" : "Incoming video call…";
+        modalEl?.setAttribute("data-call-id", callDocId);
+        const acceptIcon = document.getElementById("acceptCallBtn")?.querySelector(".material-symbols-outlined");
+        if (acceptIcon) acceptIcon.textContent = isVoiceCall ? "call" : "videocam";
 
         if (avatarEl) avatarEl.src = callerData.profileImage || "default-avatar.png";
         if (nameEl) nameEl.textContent = callerData.userFullname || "NetChat User";
@@ -2378,6 +2415,7 @@ async function answerIncomingCall(callDocId, offer, callerData) {
 
   await updateDoc(callDocRef, {
     answer: { type: answerDescription.type, sdp: answerDescription.sdp },
+    answeredAt: serverTimestamp(),
     status: "connected"
   });
 
@@ -2397,7 +2435,7 @@ async function answerIncomingCall(callDocId, offer, callerData) {
 async function endCall(notifyPeer = true) {
   if (notifyPeer && currentCallDocId) {
     const callDocRef = doc(window.netChatDB, "calls", currentCallDocId);
-    await updateDoc(callDocRef, { status: "ended" }).catch(() => {});
+    await updateDoc(callDocRef, { status: "ended", endedAt: serverTimestamp() }).catch(() => {});
   }
 
   if (localStream) {
@@ -3253,7 +3291,7 @@ $('#postStatusBtn').onclick = async () => {
 /* ============================================================
    STATUS VIEWER ENGINE
    ============================================================ */
-const viewer = { open: false, mine: false, list: [], idx: 0, raf: null, start: 0, remaining: 0, paused: false, videoEl: null };
+const viewer = { open: false, mine: false, list: [], idx: 0, raf: null, start: 0, remaining: 0, paused: false, videoEl: null, typing: false, userPaused: false, muted: false };
 
 async function buildQueue(contact) {
   if (contact) {
@@ -3280,7 +3318,7 @@ async function openViewer(contact, startIdx = 0) {
 }
 
 function closeViewer() {
-  viewer.open = false; stopTimer(); killVideo();
+  viewer.open = false; viewer.typing = false; viewer.paused = false; $('#vMenu') && ($('#vMenu').hidden = true); stopTimer(); killVideo();
   $('#viewer').classList.remove('active', 'paused');
   renderMyCard();
   renderLists();
@@ -3322,7 +3360,7 @@ function showItem(idx) {
   $('#vCaption').textContent = it.caption || '';
 
   const stage = $('#vStage');
-  stage.querySelectorAll('.v-media, .v-text, .v-status-text-overlay, .nf-voice-stage').forEach(n => { try { n._nfCleanup?.(); } catch {} n.remove(); });
+  stage.querySelectorAll('.v-media, .v-text, .v-status-text-overlay, .nf-voice-stage, .v-vctl').forEach(n => { try { n._nfCleanup?.(); } catch {} n.remove(); });
 
   let dur = 5000;
 
@@ -3350,16 +3388,30 @@ function showItem(idx) {
     div.className = 'v-media';
     const v = document.createElement('video');
     v.src = mediaSrc;
-    v.autoplay = true; v.playsInline = true; v.muted = false;
+    v.autoplay = true; v.playsInline = true; v.muted = viewer.muted; v.preload = 'auto'; v.controls = false;
+    v.setAttribute('webkit-playsinline', '');
     if (it.mime) v.type = it.mime;
-    v.addEventListener('loadedmetadata', () => {
-      if (v.duration && isFinite(v.duration)) dur = Math.min(v.duration * 1000, 60000);
-      startTimer(dur);
-    }, { once: true });
+    viewer.userPaused = false;
+    const seg = () => $$('#vProgress .v-seg')[viewer.idx]?.firstElementChild;
+    v.addEventListener('timeupdate', () => { if (!v.duration || !isFinite(v.duration)) return; const f = seg(); if (f) f.style.width = (v.currentTime / v.duration * 100) + '%'; paintVideoCtl(v); });
+    v.addEventListener('ended', () => nextItem());
+    v.addEventListener('play', () => paintVideoCtl(v));
+    v.addEventListener('pause', () => paintVideoCtl(v));
+    v.addEventListener('loadedmetadata', () => paintVideoCtl(v), { once: true });
     v.addEventListener('error', () => startTimer(5000), { once: true });
+    v.addEventListener('waiting', () => div.classList.add('buffering'));
+    v.addEventListener('playing', () => div.classList.remove('buffering'));
     div.appendChild(v);
+    div.insertAdjacentHTML('beforeend', `<div class="v-buffer" aria-hidden="true"><i></i></div>`);
     stage.prepend(div);
     viewer.videoEl = v;
+    stage.insertAdjacentHTML('beforeend', `<div class="v-vctl" id="vVideoCtl">
+      <button type="button" class="v-vbtn" data-vc="play" aria-label="Pause"><span class="material-symbols-outlined">pause</span></button>
+      <span class="v-vtime" data-vc="cur">0:00</span>
+      <input type="range" class="v-vseek" data-vc="seek" min="0" max="1000" value="0" step="1" aria-label="Seek">
+      <span class="v-vtime" data-vc="dur">0:00</span>
+      <button type="button" class="v-vbtn" data-vc="mute" aria-label="Mute"><span class="material-symbols-outlined">${viewer.muted ? 'volume_off' : 'volume_up'}</span></button>
+    </div>`);
   }
 
       if (it.textOverlay) {
@@ -3417,10 +3469,32 @@ function pauseAll() {
 
 function resumeAll() {
   if (!viewer.paused) return;
+  if (viewer.typing) return;                       // never run on while the person is writing a reply
   viewer.paused = false; viewer.start = performance.now();
-  if (viewer.videoEl) viewer.videoEl.play().catch(() => {});
+  if (viewer.videoEl && !viewer.userPaused) viewer.videoEl.play().catch(() => {});
   $('#viewer').classList.remove('paused');
 }
+
+/* ---------- custom video controller ---------- */
+const fmtClock = (t) => { t = Math.max(0, Math.floor(t || 0)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+function paintVideoCtl(v) {
+  const c = $('#vVideoCtl'); if (!c) return;
+  const seek = c.querySelector('[data-vc="seek"]');
+  if (v.duration && isFinite(v.duration) && !seek.matches(':active')) seek.value = String(Math.round(v.currentTime / v.duration * 1000));
+  c.querySelector('[data-vc="cur"]').textContent = fmtClock(v.currentTime);
+  c.querySelector('[data-vc="dur"]').textContent = fmtClock(v.duration);
+  const pb = c.querySelector('[data-vc="play"]'); pb.querySelector('.material-symbols-outlined').textContent = v.paused ? 'play_arrow' : 'pause'; pb.setAttribute('aria-label', v.paused ? 'Play' : 'Pause');
+}
+$('#vStage').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-vc]'); const v = viewer.videoEl; if (!b || !v) return;
+  const a = b.dataset.vc;
+  if (a === 'play') { if (v.paused) { viewer.userPaused = false; v.play().catch(() => {}); } else { viewer.userPaused = true; v.pause(); } }
+  if (a === 'mute') { viewer.muted = !viewer.muted; v.muted = viewer.muted; b.querySelector('.material-symbols-outlined').textContent = viewer.muted ? 'volume_off' : 'volume_up'; }
+});
+$('#vStage').addEventListener('input', (e) => {
+  const r = e.target.closest('[data-vc="seek"]'); const v = viewer.videoEl; if (!r || !v || !v.duration) return;
+  v.currentTime = (Number(r.value) / 1000) * v.duration; paintVideoCtl(v);
+});
 
 function nextItem() {
   if (viewer.idx < viewer.list.length - 1) showItem(viewer.idx + 1);
@@ -3435,6 +3509,7 @@ function prevItem() { showItem(viewer.idx > 0 ? viewer.idx - 1 : 0); }
   let pd = 0, py = 0, swiping = false;
 
   stage.addEventListener('pointerdown', e => {
+    if (e.target.closest('.v-vctl')) { pd = 0; return; }     // the video controller handles its own touches
     pd = performance.now(); py = e.clientY; swiping = false;
     pauseAll();
   });
@@ -3540,27 +3615,115 @@ async function refreshViewerQueue() {
   showItem(viewer.idx);
 }
 
-/* Status reactions and replies are stored per status. */
+/* ---------- status reactions & replies ----------
+   They are stored on the status (counts / history) AND sent as a normal chat message to the status owner, shown as a
+   quoted "Status" card. The owner taps that card to open the status. */
+function statusPreviewText(it) {
+  if (it.type === 'text') return (it.text || 'Text status').slice(0, 80);
+  if (it.type === 'voice') return 'Voice status';
+  return it.caption || (it.type === 'video' ? 'Video status' : 'Photo status');
+}
+async function sendStatusFeedbackToChat(it, text) {
+  const me = window.netChatAuthUser, ownerUid = it.author?.id;
+  if (!me || !ownerUid || ownerUid === me.uid || !text) return;
+  const chatId = [me.uid, ownerUid].sort().join('_'), chatRef = doc(db, 'chats', chatId);
+  const myName = window.netChatUserData?.userFullname || 'NetChat user';
+  const thumb = it.type === 'image' ? (it.mediaUrl || it.content || '') : '';
+  const msg = {
+    clientId: `st_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, senderId: me.uid, text, media: [], timestamp: serverTimestamp(), status: 'sent',
+    replyTo: { messageId: '', senderId: ownerUid, senderName: it.author?.name || '', text: statusPreviewText(it), statusRef: { ownerUid, statusId: it.id, type: it.type || 'text', thumb: String(thumb).slice(0, 500) } }
+  };
+  const existing = await getDoc(chatRef).catch(() => null);
+  if (!existing?.exists()) await setDoc(chatRef, { unreadCount: { [ownerUid]: 0, [me.uid]: 0 }, participants: [me.uid, ownerUid], lastMessage: '', lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', createdAt: serverTimestamp() });
+  const ref = await addDoc(collection(chatRef, 'messages'), msg);
+  await updateDoc(chatRef, { lastMessage: `↩ ${text}`.slice(0, 120), lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', lastMessageId: ref.id, [`unreadCount.${ownerUid}`]: increment(1) }).catch(() => {});
+  void myName;
+}
+const flashNote = (t) => { const n = $('#vReactionNote'); if (!n) return; n.textContent = t; clearTimeout(flashNote._t); flashNote._t = setTimeout(() => { n.textContent = ''; }, 2200); };
 async function writeStatusReaction(reaction) {
   const it = viewer.list[viewer.idx], me = window.netChatAuthUser;
   if (!it || !me) return;
   const ownerUid = it.author?.id || me.uid;
   try {
     await setDoc(doc(db,'user',ownerUid,'statuses',it.id,'reactions',me.uid), { uid: me.uid, reaction, createdAt: serverTimestamp() }, { merge: true });
-    $('#vReactionNote').textContent = `You reacted ${reaction}`;
+    if (ownerUid !== me.uid) await sendStatusFeedbackToChat(it, reaction).catch((e) => console.warn('STATUS: reaction message not delivered to chat:', e?.code || e));
+    flashNote(`Reacted ${reaction}`);
+    const btn = $$('.v-reactions button').find((b) => b.dataset.reaction === reaction); btn?.classList.add('pop'); setTimeout(() => btn?.classList.remove('pop'), 500);
   } catch (error) { console.error('STATUS: reaction failed:',error); toast('Could not send reaction'); }
 }
-$$('.v-reactions button').forEach(btn => btn.addEventListener('click', () => writeStatusReaction(btn.dataset.reaction)));
+$$('.v-reactions button[data-reaction]').forEach(btn => btn.addEventListener('click', () => writeStatusReaction(btn.dataset.reaction)));
+
+/* The app's own emoji board: "+" sends the chosen emoji as a reaction, the smiley inserts it into the reply. */
+function holdForTyping(on) { viewer.typing = on; if (on) pauseAll(); else if (!$('#vReplyInput').value.trim()) resumeAll(); }
+$('#vReactMore')?.addEventListener('click', () => { holdForTyping(true); window.netChatPickEmoji?.((emoji) => { holdForTyping(false); writeStatusReaction(emoji); }); });
+$('#vEmojiBtn')?.addEventListener('click', () => { holdForTyping(true); window.netChatPickEmoji?.((emoji) => { const i = $('#vReplyInput'); i.value = (i.value + emoji).slice(0, 500); i.focus(); }); });
+// Tapping the reply box (or the emoji board) pauses the status; leaving it empty resumes.
+$('#vReplyInput')?.addEventListener('focus', () => holdForTyping(true));
+$('#vReplyInput')?.addEventListener('blur', () => setTimeout(() => { if (document.activeElement?.id !== 'vReplyInput' && !document.querySelector('.clippardy-keyboard-panel.open, .clippardy-keyboard-panel:not([hidden])')) holdForTyping(false); }, 250));
 $('#vReplyForm')?.addEventListener('submit', async e => {
   e.preventDefault();
   const it = viewer.list[viewer.idx], me = window.netChatAuthUser, input = $('#vReplyInput');
   const text = input.value.trim(); if (!it || !me || !text) return;
-  const ownerUid = it.author?.id || me.uid;
+  const ownerUid = it.author?.id || me.uid, btn = $('#vReplyForm .v-send'); btn.disabled = true;
   try {
     await addDoc(collection(db,'user',ownerUid,'statuses',it.id,'replies'), { uid: me.uid, text, createdAt: serverTimestamp() });
-    input.value = ''; $('#vReactionNote').textContent = 'Reply sent';
+    if (ownerUid !== me.uid) await sendStatusFeedbackToChat(it, text);
+    input.value = ''; input.blur(); holdForTyping(false); flashNote('Reply sent');
   } catch (error) { console.error('STATUS: reply failed:',error); toast('Could not send reply'); }
+  finally { btn.disabled = false; }
 });
+
+/* header ⋮ menu: share, repost to my status, save */
+const vMenu = $('#vMenu'), vMenuBtn = $('#vShareBtn');
+function closeVMenu() { vMenu.hidden = true; vMenuBtn.setAttribute('aria-expanded', 'false'); if (!viewer.typing) resumeAll(); }
+vMenuBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!vMenu.hidden) return closeVMenu();
+  const it = viewer.list[viewer.idx];
+  $('#vMenuRepost').hidden = viewer.mine || !it || it.type === 'voice';
+  $('[data-vmenu="save"]', vMenu).hidden = !it || it.type === 'text' || !(it.mediaUrl || it.content);
+  pauseAll(); vMenu.hidden = false; vMenuBtn.setAttribute('aria-expanded', 'true');
+});
+document.addEventListener('click', (e) => { if (!vMenu.hidden && !e.target.closest('#vMenu')) closeVMenu(); });
+vMenu?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-vmenu]'); if (!b) return; const it = viewer.list[viewer.idx]; closeVMenu(); if (!it) return;
+  const a = b.dataset.vmenu;
+  if (a === 'share') {
+    const shareText = [it.text || it.caption || 'Check out this status on NetChat', it.mediaUrl || ''].filter(Boolean).join('\n');
+    try { if (navigator.share) await navigator.share({ title: 'NetChat status', text: shareText, url: it.mediaUrl || location.href }); else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(shareText); toast('Status link copied'); } else window.prompt('Copy this status link/text:', shareText); }
+    catch (error) { if (error?.name !== 'AbortError') { console.error('STATUS: share failed:', error); toast('Could not share status'); } }
+  } else if (a === 'repost') {
+    const me = window.netChatAuthUser; if (!me) return;
+    try {
+      await addDoc(collection(db, 'user', me.uid, 'statuses'), { type: it.type, text: it.text || null, background: it.background ?? null, mediaUrl: it.mediaUrl || it.content || null, caption: it.caption || null, repostedFrom: it.author?.id || null, createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + DAY) });
+      window.netChatTrackAchievementEvent?.('status'); toast('Added to your status for 24 hours');
+    } catch (error) { console.error('STATUS: repost failed:', error); toast('Could not repost this status'); }
+  } else if (a === 'save') {
+    const url = it.mediaUrl || it.content; if (!url) return;
+    const l = document.createElement('a'); l.href = url.replace('/upload/', '/upload/fl_attachment/'); l.download = ''; l.target = '_blank'; l.rel = 'noopener'; document.body.appendChild(l); l.click(); l.remove();
+  }
+});
+
+/* open a specific status (from a reaction / reply card in a chat) */
+window.netChatOpenStatus = async function (ownerUid, statusId) {
+  const me = window.netChatAuthUser; if (!me || !ownerUid || !statusId) return;
+  try {
+    const snap = await getDoc(doc(db, 'user', ownerUid, 'statuses', statusId));
+    if (!snap.exists() || !isLive(snap.data())) return toast('This status is no longer available — statuses last 24 hours.');
+    const data = { id: snap.id, ...snap.data() };
+    window.netChatCloseFeature?.();
+    if (ownerUid === me.uid) { viewer.mine = true; viewer.list = [{ ...data, author: null }]; }
+    else {
+      const u = await getDoc(doc(db, 'user', ownerUid)).catch(() => null); const ud = u?.exists() ? u.data() : {};
+      viewer.mine = false; viewer.list = [{ ...data, author: { id: ownerUid, name: ud.userFullname || 'NetChat user', profileImage: ud.profileImage || '', color: '#00f0ff' } }];
+    }
+    $('#viewer').classList.add('active'); $('#viewer').classList.toggle('mine', viewer.mine); viewer.open = true; showItem(0);
+  } catch (error) { console.error('STATUS: could not open status:', error); toast(error?.code === 'permission-denied' ? 'You can’t view this status.' : 'Could not open this status.'); }
+};
+document.getElementById('chatMessagesBody')?.addEventListener('click', (e) => {
+  const card = e.target.closest('.message-reply[data-status-id]'); if (!card) return;
+  e.stopPropagation(); window.netChatOpenStatus(card.dataset.statusOwner, card.dataset.statusId);
+}, true);
 
 /* ============================================================
    OWN-STATUS TOOLS: viewers / add / repost / delete
@@ -3598,16 +3761,6 @@ $('#vViewersBtn').onclick = async () => {
 
 $('#viewersBk').onclick = () => closeSheet($('#viewersSheet'), $('#viewersBk'));
 $('#viewersList')?.addEventListener('click', async e => { const row=e.target.closest('[data-uid]'); if(!row) return; const snap=await getDoc(doc(db,'user',row.dataset.uid)); if(!snap.exists()) return; const u=snap.data(); $('#modalUserAvatar').src=u.profileImage||'default-avatar.png'; $('#modalNetchatId').textContent=u.netChatID||''; $('#modalUserName').textContent=u.userFullname||'NetChat User'; window.NFVerify?.mark($('#modalUserName'),'user_'+snap.id); $('#modalUserBio').textContent=u.about||'No bio available yet.'; $('#userProfileModal')?.classList.add('active'); $('#profileBackdrop')?.classList.add('active'); });
-
-$('#vShareBtn')?.addEventListener('click', async () => {
-  const it = viewer.list[viewer.idx]; if (!it) return;
-  const shareText = [it.text || it.caption || 'Check out this status on NetChat', it.mediaUrl || ''].filter(Boolean).join('\n');
-  try {
-    if (navigator.share) await navigator.share({ title: 'NetChat status', text: shareText, url: it.mediaUrl || location.href });
-    else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(shareText); toast('Status link copied'); }
-    else { window.prompt('Copy this status link/text:', shareText); }
-  } catch (error) { if (error?.name !== 'AbortError') { console.error('STATUS: share failed:', error); toast('Could not share status'); } }
-});
 
 $('#vAddMoreBtn').onclick = e => {
   e.stopPropagation();
@@ -3867,10 +4020,31 @@ chatImageInput?.addEventListener("change", () => {
 // GALLERY SELECTION
 // ===============================
 
+const MAX_PHOTOS_PER_SEND = 10, MAX_VIDEOS_PER_SEND = 3, MAX_VIDEO_MB = 100;
+function limitChatMedia(files) {
+  // Keeps one send small and reliable: at most 10 photos and 3 videos at once (videos up to 100 MB each).
+  let photos = 0, videos = 0, droppedP = 0, droppedV = 0, tooBig = 0;
+  const kept = files.filter((file) => {
+    if (file.type.startsWith("video/")) {
+      if (file.size > MAX_VIDEO_MB * 1048576) { tooBig++; return false; }
+      if (videos >= MAX_VIDEOS_PER_SEND) { droppedV++; return false; }
+      videos++; return true;
+    }
+    if (file.type.startsWith("image/")) { if (photos >= MAX_PHOTOS_PER_SEND) { droppedP++; return false; } photos++; return true; }
+    return true;
+  });
+  const notes = [];
+  if (droppedP) notes.push(`only ${MAX_PHOTOS_PER_SEND} photos can be sent at once`);
+  if (droppedV) notes.push(`only ${MAX_VIDEOS_PER_SEND} videos can be sent at once`);
+  if (tooBig) notes.push(`videos must be under ${MAX_VIDEO_MB} MB`);
+  if (notes.length) toast(`Selection trimmed: ${notes.join("; ")}.`);
+  return kept;
+}
+window.netChatLimitMedia = limitChatMedia;
 chatGalleryInput?.addEventListener("change", () => {
-  const files = Array.from(chatGalleryInput.files || []);
+  const files = limitChatMedia(Array.from(chatGalleryInput.files || []));
   
-  if (!files.length) return;
+  if (!files.length) { chatGalleryInput.value = ""; return; }
   
   selectedChatMedia = files;
   
@@ -5112,7 +5286,34 @@ document.addEventListener("keydown", (e) => {
       const [outgoing,incoming]=await Promise.all([getDocs(query(collection(db,"calls"),where("offer.callerId","==",user.uid))),getDocs(query(collection(db,"calls"),where("offer.receiverId","==",user.uid)))]);
       const map=new Map(); [...outgoing.docs,...incoming.docs].forEach(d=>map.set(d.id,{id:d.id,...d.data()})); records=[...map.values()].sort((a,b)=>((b.offer?.createdAt?.toMillis?.()||0)-(a.offer?.createdAt?.toMillis?.()||0)));
     } catch(e) { records=localRead("calls",[]); }
-    featureBody.innerHTML=`<div class="nc-hero"><div class="nc-hero-icon">${icon("call")}</div><div><h3>Your call history</h3><p>Calls placed and received on this account.</p></div></div><div class="nc-list">${records.length?records.map(c=>{const offer=c.offer||{}; const outgoing=offer.callerId===user.uid; const peer=outgoing?offer.receiverId:offer.callerId; const date=offer.createdAt?.toDate?offer.createdAt.toDate().toLocaleString():"Date unavailable"; const state=c.status||"unknown"; return `<article class="nc-list-card"><div class="nc-avatar">${icon(outgoing?"call_made":"call_received")}</div><div class="nc-list-copy"><b>${outgoing?"Outgoing call":"Incoming call"}</b><p>${safe(peer||"Unknown contact")}</p><small>${safe(date)} · ${safe(state)}</small></div><span class="nc-status ${state==="ended"?"good":""}">${safe(state)}</span></article>`}).join(""):empty("No calls yet","Your completed and missed calls will appear here.",`<button class="nc-btn" data-go-chats>Go to chats</button>`)}</div><p class="nc-note">Call history is read from the calls collection. If it stays empty despite calls, check Firestore read rules for that collection.</p>`;
+    // Resolve the other person for every call so the list shows a real name and profile picture (never a raw ID).
+    const peerIds = [...new Set(records.map((c) => { const o = c.offer || {}; return o.callerId === user.uid ? o.receiverId : o.callerId; }).filter(Boolean))].slice(0, 80);
+    const peers = new Map();
+    await Promise.all(peerIds.map(async (id) => { try { const ps = await getDoc(doc(db, "user", id)); peers.set(id, ps.exists() ? ps.data() : {}); } catch (_) { peers.set(id, {}); } }));
+    const fmtDur = (sec) => { const m = Math.floor(sec / 60), r = sec % 60; return m ? `${m}m ${String(r).padStart(2, "0")}s` : `${r}s`; };
+    const callRow = (c) => {
+      const offer = c.offer || {}, outgoing = offer.callerId === user.uid, peerId = outgoing ? offer.receiverId : offer.callerId, peer = peers.get(peerId) || {};
+      const isVoice = offer.callType === "voice", kind = isVoice ? "voice" : "video";
+      const created = offer.createdAt?.toMillis ? offer.createdAt.toMillis() : 0, ans = c.answeredAt?.toMillis ? c.answeredAt.toMillis() : 0, end = c.endedAt?.toMillis ? c.endedAt.toMillis() : 0;
+      const answered = !!ans || c.status === "connected";
+      let label, tone;
+      if (c.status === "rejected") { label = "Rejected"; tone = "bad"; }
+      else if (answered) { label = ans && end && end > ans ? `Answered · ${fmtDur(Math.round((end - ans) / 1000))}` : "Answered"; tone = "good"; }
+      else { label = outgoing ? "No answer" : "Missed"; tone = "bad"; }
+      const title = !answered && !outgoing && c.status !== "rejected" ? `Missed ${kind} call` : `${outgoing ? "Outgoing" : "Incoming"} ${kind} call`;
+      const when = created ? new Date(created).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Date unavailable";
+      const name = peer.userFullname || "NetChat user";
+      const dirIcon = tone === "bad" && !outgoing ? "call_missed" : outgoing ? "call_made" : "call_received";
+      return `<button type="button" class="ncl-row" data-peer="${safe(peerId || "")}"><span class="ncl-avatar">${peer.profileImage ? `<img src="${safe(peer.profileImage)}" alt="" loading="lazy" onerror="this.remove()">` : icon("person")}<span class="ncl-kind ${kind}">${icon(isVoice ? "call" : "videocam")}</span></span>
+        <span class="ncl-copy"><b>${safe(name)}</b><small class="${tone}">${icon(dirIcon)}<span>${safe(title)}</span></small><small class="ncl-when">${safe(when)}</small></span>
+        <span class="ncl-pill ${tone}">${safe(label)}</span></button>`;
+    };
+    featureBody.innerHTML = `<div class="nc-hero"><div class="nc-hero-icon">${icon("call")}</div><div><h3>Your call history</h3><p>Calls placed and received on this account.</p></div></div>
+      ${records.length ? `<div class="ncl-list">${records.map(callRow).join("")}</div>` : empty("No calls yet", "Your completed and missed calls will appear here.", `<button class="nc-btn" data-go-chats>Go to chats</button>`)}`;
+    featureBody.querySelectorAll(".ncl-row").forEach((row) => row.addEventListener("click", async () => {
+      const id = row.dataset.peer; if (!id) return;
+      try { const ps = await getDoc(doc(db, "user", id)); if (!ps.exists()) return; closeFeature(); await window.netChatOpenConversation({ ...ps.data(), uid: id, isGroup: false }, [user.uid, id].sort().join("_"), { focus: true }); } catch (_) {}
+    }));
     featureBody.querySelector("[data-go-chats]")?.addEventListener("click",()=>{closeFeature();document.getElementById("chatsNavBtn")?.click();});
   }
   async function renderAchievements() {

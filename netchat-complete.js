@@ -188,7 +188,7 @@ renderers.changePassword = async (body) => {
 };
 
 /* ================= Cache clearing ================= */
-renderers.clearCache = (body, h) => import("./netchat-storage.js?v=20261211a").then((m) => m.renderClearCache(body, h));
+renderers.clearCache = (body, h) => loadStorageModule().then((m) => m.renderClearCache(body, h));
 
 /* ================= Chat data export ================= */
 window.netChatExportChatData = async function exportChatData() {
@@ -225,7 +225,16 @@ async function collectAttachments() {
   return items;
 }
 /* Advanced Storage Manager (Feature 7) — the same Settings row and feature screen, upgraded in netchat-storage.js. */
-renderers.storage = (body, h) => import("./netchat-storage.js?v=20261211a").then((m) => m.renderStorage(body, h));
+async function loadStorageModule() {
+  // Loaded on demand. If the browser can't fetch it (file missing on the server, or a brief network drop) retry once
+  // with a fresh URL, then explain exactly what to check instead of showing a raw import error.
+  try { return await import("./netchat-storage.js?v=20261212a"); }
+  catch (first) {
+    try { return await import(`./netchat-storage.js?v=20261212a&r=${Date.now()}`); }
+    catch (second) { console.error("Storage Manager module failed to load:", second); throw new Error("The Storage Manager file (netchat-storage.js) could not be loaded. Make sure it is uploaded next to index.html on your server, check your connection, then refresh the page."); }
+  }
+}
+renderers.storage = (body, h) => loadStorageModule().then((m) => m.renderStorage(body, h));
 
 /* ================= Archived chats (real, list-based, fully usable) ================= */
 const live = { archived: new Map(), chats: new Map(), profiles: new Map(), subscribed: false };
@@ -248,8 +257,9 @@ renderers.archived = async (body, h) => {
   const draw = async () => {
     const ids = archivedIds().sort((a, b) => toMs(live.chats.get(b).lastMessageAt) - toMs(live.chats.get(a).lastMessageAt));
     const rows = await Promise.all(ids.map(async (id) => { const t = await targetFor(id); return { id, t, d: live.chats.get(id) }; }));
-    body.innerHTML = `<div class="nc-hero"><div class="nc-hero-icon">${icon("archive")}</div><div><h3>Archived chats</h3><p>These chats stay fully active. Open one to keep messaging; new messages won't move it back to your inbox.</p></div></div>
-    ${rows.length ? `<div class="nc-list">${rows.map(({ id, t, d }) => `<article class="nc-list-card nxc-arch" data-open="${esc(id)}" tabindex="0" role="button"><div class="nc-avatar">${t.profileImage ? `<img src="${esc(t.profileImage)}" alt="">` : icon(t.isGroup ? "groups" : "person")}</div><div class="nc-list-copy"><b>${esc(t.userFullname || "NetChat user")}</b><p>${esc(d.lastMessage || "No messages yet")}</p></div>${unreadOf(id) ? `<span class="nxc-badge">${unreadOf(id)}</span>` : ""}<button class="nc-btn secondary" data-restore="${esc(id)}">Restore</button></article>`).join("")}</div>` : h.empty("Nothing archived", "Swipe a chat left or press and hold it, then choose Archive.")}`;
+    const when = (ms) => { if (!ms) return ""; const d = new Date(ms), n = new Date(); return d.toDateString() === n.toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : (n - d < 6 * 864e5 ? d.toLocaleDateString([], { weekday: "short" }) : d.toLocaleDateString([], { day: "numeric", month: "short" })); };
+    body.innerHTML = `<p class="nxa-note">${icon("info")}<span>Archived chats stay active. New messages won’t move them back to your inbox.</span></p>
+    ${rows.length ? `<div class="nxa-list">${rows.map(({ id, t, d }) => { const un = unreadOf(id); return `<div class="nxa-row" data-open="${esc(id)}" tabindex="0" role="button" aria-label="Open ${esc(t.userFullname || "chat")}"><span class="nxa-avatar">${t.profileImage ? `<img src="${esc(t.profileImage)}" alt="" loading="lazy" onerror="this.remove()">` : icon(t.isGroup ? "groups" : "person")}</span><span class="nxa-copy"><span class="nxa-top"><b>${esc(t.userFullname || "NetChat user")}</b><time class="${un ? "unread" : ""}">${esc(when(toMs(d.lastMessageAt)))}</time></span><span class="nxa-bottom"><span class="nxa-last">${esc(d.lastMessage || "No messages yet")}</span>${un ? `<span class="nxc-badge">${un}</span>` : ""}</span></span><button type="button" class="nxa-restore" data-restore="${esc(id)}" aria-label="Unarchive" title="Unarchive">${icon("unarchive")}</button></div>`; }).join("")}</div>` : h.empty("Nothing archived", "Swipe a chat left or press and hold it, then choose Archive.")}`;
   };
   const onChange = () => { if (body.isConnected) draw(); else window.removeEventListener("nxc:archive", onChange); };
   window.addEventListener("nxc:archive", onChange);
@@ -268,7 +278,7 @@ function ensureArchiveRow() {
   const ids = archivedIds(); let row = list.querySelector(".nxc-archive-row");
   if (!ids.length) { row?.remove(); return; }
   const unread = ids.reduce((s, id) => s + unreadOf(id), 0);
-  const html = `${icon("archive")}<b>Archived</b><span>${ids.length}</span>${unread ? `<span class="nxc-badge">${unread}</span>` : ""}`;
+  const html = `<span class="nxc-ar-ic">${icon("archive")}</span><b>Archived</b>${unread ? `<span class="nxc-badge">${unread}</span>` : ""}<span class="nxc-ar-count">${ids.length}</span>`;
   if (!row) { row = document.createElement("button"); row.type = "button"; row.className = "nxc-archive-row"; row.onclick = () => window.netChatOpenFeature("archived"); list.prepend(row); }
   if (row.innerHTML !== html) row.innerHTML = html;
   if (list.firstElementChild !== row) list.prepend(row);

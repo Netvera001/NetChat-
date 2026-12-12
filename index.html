@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="netchat-features.css?v=20261208a">
 <link rel="stylesheet" href="netchat-suite.css?v=20261210e">
 <link rel="stylesheet" href="netchat-advanced.css?v=20261211a">
+<link rel="stylesheet" href="netchat-polish.css?v=20261212a">
   <link rel="stylesheet" href="voice-note-fix.css?v=20261111a">
   
   <link rel="stylesheet" href="vera.css?v=20261111a">
@@ -251,16 +252,20 @@
 
     <div class="v-header">
 
-      <button class="v-close" id="vClose">
-        <span class="material-symbols-outlined">
-          arrow_downward
-        </span>
+      <button class="v-close" id="vClose" aria-label="Close status">
+        <span class="material-symbols-outlined">arrow_back</span>
       </button>
 
       <div class="v-user" id="vUser"></div>
 
-      <span class="v-time" id="vTime"></span>
-      <button class="v-header-share" id="vShareBtn" aria-label="Share status"><span class="material-symbols-outlined">share</span></button>
+      <span class="v-time" id="vTime" hidden></span>
+      <button class="v-header-share" id="vShareBtn" aria-label="More options" aria-haspopup="menu" aria-expanded="false"><span class="material-symbols-outlined">more_vert</span></button>
+
+      <div class="v-menu" id="vMenu" role="menu" hidden>
+        <button type="button" role="menuitem" data-vmenu="share"><span class="material-symbols-outlined">share</span>Share</button>
+        <button type="button" role="menuitem" data-vmenu="repost" id="vMenuRepost"><span class="material-symbols-outlined">repeat</span>Repost to my status</button>
+        <button type="button" role="menuitem" data-vmenu="save"><span class="material-symbols-outlined">download</span>Save to device</button>
+      </div>
 
     </div>
 
@@ -272,11 +277,8 @@
       <div class="v-tap-zone right"></div>
 
       <div class="v-hold-hint" id="vHoldHint">
-        <span class="material-symbols-outlined">
-          pause
-        </span>
-
-        Hold to pause
+        <span class="material-symbols-outlined">pause</span>
+        Paused
       </div>
 
     </div>
@@ -291,10 +293,14 @@
         <button type="button" data-reaction="😮" aria-label="Wow">😮</button>
         <button type="button" data-reaction="👏" aria-label="Clap">👏</button>
         <button type="button" data-reaction="🔥" aria-label="Fire">🔥</button>
+        <button type="button" id="vReactMore" aria-label="More reactions"><span class="material-symbols-outlined">add_reaction</span></button>
       </div>
       <form id="vReplyForm" class="v-reply-form">
-        <input id="vReplyInput" maxlength="500" placeholder="Reply to status…" autocomplete="off">
-        <button type="submit" aria-label="Send reply"><span class="material-symbols-outlined">send</span></button>
+        <div class="v-reply-pill">
+          <button type="button" id="vEmojiBtn" class="v-reply-emoji" aria-label="Open emoji board"><span class="material-symbols-outlined">mood</span></button>
+          <input id="vReplyInput" maxlength="500" placeholder="Reply…" autocomplete="off" enterkeyhint="send">
+        </div>
+        <button type="submit" class="v-send" aria-label="Send reply"><span class="material-symbols-outlined">send</span></button>
       </form>
       <div class="v-reaction-note" id="vReactionNote" aria-live="polite"></div>
     </div>
@@ -302,30 +308,21 @@
     <!-- OWN STATUS TOOLS -->
     <div class="v-toolbar" id="vToolbar">
 
-      <button class="v-tool" id="vViewersBtn">
-        <span class="material-symbols-outlined">
-          visibility
-        </span>
-
+      <button class="v-tool" id="vViewersBtn" aria-label="Viewers">
+        <span class="material-symbols-outlined">visibility</span>
         <b id="vViewCount">0</b>
       </button>
 
-      <button class="v-tool" id="vAddMoreBtn">
-        <span class="material-symbols-outlined">
-          add_circle
-        </span>
+      <button class="v-tool" id="vAddMoreBtn" aria-label="Add another status">
+        <span class="material-symbols-outlined">add_circle</span>
       </button>
 
-      <button class="v-tool" id="vRepostBtn">
-        <span class="material-symbols-outlined">
-          replay
-        </span>
+      <button class="v-tool" id="vRepostBtn" aria-label="Repost for 24 more hours">
+        <span class="material-symbols-outlined">replay</span>
       </button>
 
-      <button class="v-tool danger" id="vDeleteBtn">
-        <span class="material-symbols-outlined">
-          delete
-        </span>
+      <button class="v-tool danger" id="vDeleteBtn" aria-label="Delete status">
+        <span class="material-symbols-outlined">delete</span>
       </button>
 
     </div>

@@ -1,0 +1,131 @@
+/* NetChat — polish pass: status viewer, call history, archived chats, media sending, status cards in chat.
+   Loaded after the existing stylesheets; keeps the dark neon / glass identity. */
+
+/* ================= STATUS VIEWER (WhatsApp-style layout, NetChat look) ================= */
+.status-viewer{background:#000;max-width:500px;display:flex;flex-direction:column}
+.status-viewer .v-progress{display:flex;gap:4px;padding:max(10px,env(safe-area-inset-top)) 10px 0;position:relative;z-index:12}
+.status-viewer .v-seg{height:3px;border-radius:3px;background:rgba(255,255,255,.28)}
+.status-viewer .v-seg i{border-radius:3px;background:#fff}
+.status-viewer .v-header{position:relative;z-index:12;display:flex;align-items:center;gap:6px;padding:8px 8px 10px;background:linear-gradient(180deg,rgba(0,0,0,.65),transparent)}
+.status-viewer .v-close,.status-viewer .v-header-share{flex:0 0 42px;width:42px;height:42px;border:0;border-radius:50%;background:transparent;color:#fff;display:grid;place-items:center;cursor:pointer;backdrop-filter:none}
+.status-viewer .v-close:active,.status-viewer .v-header-share:active{background:rgba(255,255,255,.14)}
+.status-viewer .v-user{display:flex;align-items:center;gap:12px;flex:1;min-width:0;cursor:pointer}
+.status-viewer .v-user img,.status-viewer .v-user .avatar-fallback{width:42px;height:42px;flex:0 0 42px;border-radius:50%;object-fit:cover;border:0;box-shadow:none}
+.status-viewer .v-user>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.status-viewer .v-user b{display:block;font-size:16px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.status-viewer .v-user small{font-size:12.5px;color:rgba(255,255,255,.78);line-height:1.2}
+.status-viewer .v-menu{position:absolute;top:calc(100% - 4px);right:10px;z-index:30;min-width:230px;padding:6px;border-radius:14px;background:#1a2231;border:1px solid rgba(255,255,255,.1);box-shadow:0 16px 40px rgba(0,0,0,.6)}
+.status-viewer .v-menu[hidden]{display:none}
+.status-viewer .v-menu button{display:flex;align-items:center;gap:14px;width:100%;min-height:48px;padding:0 14px;border:0;border-radius:10px;background:none;color:#eef2fb;font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.status-viewer .v-menu button[hidden]{display:none}
+.status-viewer .v-menu button:active{background:rgba(255,255,255,.1)}
+.status-viewer .v-menu .material-symbols-outlined{font-size:21px;color:#9fb0c8}
+
+.status-viewer .v-stage{flex:1 1 auto;min-height:0;background:#000;position:relative}
+.status-viewer .v-stage .v-media{position:absolute;inset:0}
+.status-viewer .v-stage .v-media img,.status-viewer .v-stage .v-media video{width:100%;height:100%;object-fit:contain}
+.status-viewer .v-buffer{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none}
+.status-viewer .v-media.buffering .v-buffer{display:flex}
+.status-viewer .v-buffer i{width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;animation:vspin .8s linear infinite}
+@keyframes vspin{to{transform:rotate(360deg)}}
+.status-viewer .v-hold-hint{top:auto;bottom:86px;background:rgba(0,0,0,.55);border:0}
+.status-viewer .v-caption{position:relative;z-index:8;padding:12px 20px 10px;font-size:15.5px;line-height:1.45;color:#fff;text-align:center;background:linear-gradient(0deg,rgba(0,0,0,.75),transparent);text-shadow:none;overflow-wrap:anywhere}
+
+/* custom video controller */
+.status-viewer .v-vctl{position:absolute;left:12px;right:12px;bottom:12px;z-index:9;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:16px;background:rgba(14,18,28,.78);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.1)}
+.status-viewer .v-vbtn{flex:0 0 38px;width:38px;height:38px;border:0;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;display:grid;place-items:center;cursor:pointer}
+.status-viewer .v-vbtn .material-symbols-outlined{font-size:22px}
+.status-viewer .v-vtime{flex:0 0 auto;min-width:34px;font-size:12px;font-variant-numeric:tabular-nums;color:#dbe4f3;text-align:center}
+.status-viewer .v-vseek{flex:1;min-width:0;height:28px;margin:0;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer;touch-action:none}
+.status-viewer .v-vseek::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#00e0f0 0,#8b5cf6 100%);opacity:.9}
+.status-viewer .v-vseek::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(0,224,240,.35)}
+.status-viewer .v-vseek::-moz-range-track{height:4px;border-radius:4px;background:rgba(255,255,255,.3)}
+.status-viewer .v-vseek::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}
+
+/* reply bar */
+.status-viewer .v-reply-bar{position:relative;z-index:12;display:flex;flex-direction:column;gap:10px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));background:#000}
+.status-viewer .v-reactions{display:flex;justify-content:center;gap:8px;margin:0 auto;max-width:none;width:100%}
+.status-viewer .v-reactions button{flex:0 0 44px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.1);font-size:22px;line-height:1;display:grid;place-items:center;color:#fff;cursor:pointer;transition:transform .15s}
+.status-viewer .v-reactions button:active,.status-viewer .v-reactions button.pop{transform:scale(1.25)}
+.status-viewer .v-reactions button .material-symbols-outlined{font-size:24px;color:#9fb0c8}
+.status-viewer .v-reply-form{display:flex;align-items:center;gap:10px;margin:0;max-width:none}
+.status-viewer .v-reply-pill{flex:1;min-width:0;display:flex;align-items:center;gap:4px;height:48px;padding:0 6px 0 4px;border-radius:26px;background:#1b222f;border:1px solid rgba(255,255,255,.12)}
+.status-viewer .v-reply-pill:focus-within{border-color:rgba(0,224,240,.6)}
+.status-viewer .v-reply-emoji{flex:0 0 40px;width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:#9fb0c8;display:grid;place-items:center;cursor:pointer}
+.status-viewer .v-reply-form input{flex:1;min-width:0;height:100%;padding:0 8px;border:0;background:transparent;color:#fff;font:inherit;font-size:16px;outline:none;border-radius:0}
+.status-viewer .v-reply-form input::placeholder{color:#8d9ab0}
+.status-viewer .v-send{flex:0 0 48px;width:48px;height:48px;border:0;border-radius:50%;background:linear-gradient(135deg,#00d9ed,#8b5cf6);color:#fff;display:grid;place-items:center;cursor:pointer}
+.status-viewer .v-send:disabled{opacity:.5}
+.status-viewer .v-reaction-note{min-height:0;text-align:center;font-size:12.5px;color:#9fe7f1}
+.status-viewer .v-reaction-note:empty{display:none}
+.status-viewer.mine .v-reply-bar{display:none}
+.status-viewer .v-toolbar{display:none;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px calc(14px + env(safe-area-inset-bottom));background:#000;border-top:1px solid rgba(255,255,255,.08)}
+.status-viewer.mine .v-toolbar{display:flex}
+.status-viewer .v-tool{flex:1 1 0;min-height:46px;justify-content:center;border-radius:14px;background:rgba(255,255,255,.08)}
+.status-viewer .v-tool:first-child{flex:1.4 1 0}
+
+/* ================= status card inside a chat message ================= */
+.message-reply.status-reply{position:relative;display:flex;align-items:center;gap:10px;cursor:pointer;border-left:3px solid #00e0f0;padding-right:8px}
+.message-reply.status-reply:active{opacity:.8}
+.message-reply.status-reply .message-reply-content{flex:1;min-width:0}
+.message-reply.status-reply .message-reply-content small{color:#7be8f5;font-weight:700}
+.status-reply-thumb{flex:0 0 46px;width:46px;height:46px;border-radius:8px;object-fit:cover}
+
+/* ================= CALL HISTORY ================= */
+.ncl-list{display:flex;flex-direction:column;gap:10px}
+.ncl-row{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:18px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);color:#eef2fb;font:inherit;text-align:left;cursor:pointer;transition:background .2s,border-color .2s}
+.ncl-row:active{background:rgba(0,224,240,.08)}
+.ncl-avatar{position:relative;flex:0 0 52px;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,rgba(0,240,255,.16),rgba(157,78,221,.2));color:#00e0f0;overflow:visible}
+.ncl-avatar img{width:52px;height:52px;border-radius:50%;object-fit:cover;display:block}
+.ncl-kind{position:absolute;right:-3px;bottom:-3px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:#0c1220;border:2px solid #0c1220;color:#00e0f0}
+.ncl-kind .material-symbols-outlined{font-size:13px}
+.ncl-kind.video{color:#c08bff}
+.ncl-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ncl-copy b{font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ncl-copy small{display:flex;align-items:center;gap:5px;font-size:13px;color:#9fb0c8;line-height:1.3}
+.ncl-copy small .material-symbols-outlined{font-size:16px}
+.ncl-copy small.good{color:#34d399}.ncl-copy small.bad{color:#ff6b81}
+.ncl-copy small.ncl-when{color:#7f8da6;font-size:12px}
+.ncl-pill{flex:0 0 auto;max-width:42%;padding:6px 12px;border-radius:99px;font-size:12px;font-weight:700;text-align:center;line-height:1.25;border:1px solid rgba(255,255,255,.12)}
+.ncl-pill.good{color:#34d399;background:rgba(52,211,153,.1);border-color:rgba(52,211,153,.35)}
+.ncl-pill.bad{color:#ff6b81;background:rgba(255,107,129,.1);border-color:rgba(255,107,129,.4)}
+
+/* ================= ARCHIVED CHATS ================= */
+.nxc-archive-row{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;min-height:52px;padding:6px 18px;border:0;border-bottom:1px solid rgba(255,255,255,.06);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.nxc-archive-row .nxc-ar-ic{flex:0 0 40px;width:40px;display:grid;place-items:center}
+.nxc-archive-row .nxc-ar-ic .material-symbols-outlined,.nxc-archive-row>.material-symbols-outlined{width:auto;font-size:21px;color:#34d399}
+.nxc-archive-row b{flex:1;font-size:15px;font-weight:600}
+.nxc-archive-row .nxc-ar-count{font-size:13px;color:#9fb0c8}
+.nxa-note{display:flex;align-items:flex-start;gap:10px;margin:0 0 14px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);font-size:13px;line-height:1.5;color:#aebbd0}
+.nxa-note .material-symbols-outlined{flex:0 0 auto;font-size:19px;color:#00e0f0}
+.nxa-list{display:flex;flex-direction:column}
+.nxa-row{display:flex;align-items:center;gap:14px;padding:12px 4px;border-bottom:1px solid rgba(255,255,255,.06);cursor:pointer}
+.nxa-row:active{background:rgba(255,255,255,.04)}
+.nxa-avatar{flex:0 0 54px;width:54px;height:54px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:linear-gradient(135deg,rgba(0,240,255,.14),rgba(157,78,221,.18));color:#00e0f0}
+.nxa-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.nxa-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.nxa-top,.nxa-bottom{display:flex;align-items:center;gap:10px;min-width:0}
+.nxa-top b{flex:1;min-width:0;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nxa-top time{flex:0 0 auto;font-size:12px;color:#8d9ab0}.nxa-top time.unread{color:#00e0f0}
+.nxa-last{flex:1;min-width:0;font-size:14px;color:#9fb0c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nxa-restore{flex:0 0 42px;width:42px;height:42px;border:1px solid rgba(255,255,255,.12);border-radius:50%;background:rgba(255,255,255,.05);color:#9fe7f1;display:grid;place-items:center;cursor:pointer}
+.nxa-restore:active{background:rgba(0,224,240,.14)}
+.nxa-restore[disabled]{opacity:.5}
+/* any avatar image inside feature lists must stay inside its circle (was blowing up to full size) */
+.nc-avatar{overflow:hidden}.nc-avatar img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+
+/* ================= SENDING MULTIPLE PHOTOS / VIDEOS ================= */
+.nx-pending-grid{display:grid;gap:3px;border-radius:12px;overflow:hidden;width:min(260px,64vw);margin-bottom:6px}
+.nx-pending-grid.n1{grid-template-columns:1fr}.nx-pending-grid.n2{grid-template-columns:1fr 1fr}.nx-pending-grid.n3,.nx-pending-grid.n4{grid-template-columns:1fr 1fr 1fr}
+.nx-pg-tile{position:relative;aspect-ratio:1;background:#0d1320;overflow:hidden}
+.nx-pending-grid.n1 .nx-pg-tile{aspect-ratio:4/3}
+.nx-pg-tile img,.nx-pg-tile video{width:100%;height:100%;object-fit:cover;display:block}
+.nx-pg-play{position:absolute;inset:0;display:grid;place-items:center;font-size:30px!important;color:#fff;background:rgba(0,0,0,.25)}
+.nx-pg-more{position:absolute;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.6);color:#fff;font-size:18px;font-weight:700}
+.nx-pg-fallback{display:grid;place-items:center;width:100%;height:100%;font-size:11px;color:#9fb0c8}
+.nx-pg-count{font-size:12px;color:#9fb0c8;margin:0 0 4px}
+.send-failure{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.send-failure p{flex:1 1 140px;min-width:0;margin:0!important;line-height:1.4}
+.send-failure button{flex:0 0 auto;white-space:nowrap;min-height:34px}
+
+@media (max-width:380px){.status-viewer .v-reactions button{flex-basis:40px;width:40px;height:40px;font-size:20px}.ncl-pill{font-size:11px;padding:5px 9px}}

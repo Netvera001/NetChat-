@@ -1219,9 +1219,8 @@ service cloud.firestore {
 
         // Client-side delete is intentionally disabled for messages. "Delete
         // for me" uses hiddenFor; "Delete for everyone" is a sender-only update.
-        // Only messages with an individual expiry that has really passed may be removed (cleanup by any participant).
+        // Only messages whose expiry time (individual OR chat-wide disappearing timer) has really passed may be removed (cleanup by any participant).
         allow delete: if isChatParticipant(conversationId)
-          && resource.data.get('expiryKind', '') in ['timed', 'viewed']
           && resource.data.get('expiresAt', null) is timestamp
           && resource.data.expiresAt <= request.time;
       }
