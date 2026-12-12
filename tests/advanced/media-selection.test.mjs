@@ -1,0 +1,16 @@
+import { validateMediaSelection, LIMITS, describeCounts } from "../../netchat-media.js";
+let pass=0,fail=0; const ok=(c,m)=>{c?pass++:fail++;console.log(c?"PASS":"FAIL",m)};
+const f=(n,type,size=1000)=>({name:n,type,size,lastModified:Math.random()});
+const imgs=(n,off=0)=>Array.from({length:n},(_,i)=>f(`i${off+i}.jpg`,"image/jpeg"));
+const vids=(n,off=0)=>Array.from({length:n},(_,i)=>f(`v${off+i}.mp4`,"video/mp4"));
+let r=validateMediaSelection([],imgs(21)); ok(r.accepted.length===21&&!r.message,"21 images: all 21 kept, no message");
+r=validateMediaSelection([],imgs(50)); ok(r.accepted.length===50&&!r.message,"exactly 50 images accepted");
+r=validateMediaSelection([],imgs(51)); ok(r.accepted.length===50&&r.skipped===1&&/up to 50 images/.test(r.message),"51 images: 50 kept, 1 rejected, clear message");
+r=validateMediaSelection(imgs(30),imgs(30,100)); ok(r.accepted.length===50&&r.skipped===10,"adding to an existing selection: merged up to 50, the 10 extra rejected");
+r=validateMediaSelection([],[...imgs(20),...vids(5)]); ok(r.accepted.length===25&&!r.message,"20 images + 5 videos together accepted (combined cap is 50)");
+r=validateMediaSelection([],[...imgs(45),...vids(10)]); ok(r.accepted.length===50&&/50 photos and videos/.test(r.message),"combined over 50: capped at 50 with message");
+r=validateMediaSelection([],vids(12)); ok(r.accepted.length===10&&/up to 10 videos/.test(r.message),"12 videos: 10 kept, video limit message");
+r=validateMediaSelection([],[f("big.mp4","video/mp4",150*1048576),...imgs(2)]); ok(r.accepted.length===2&&/smaller than 100 MB/.test(r.message),"oversize video rejected with reason, images kept");
+const a=imgs(3); r=validateMediaSelection(a,[...a]); ok(r.accepted.length===3,"re-picking the same files adds no duplicates");
+ok(describeCounts([...imgs(3),...vids(1)])==="3 photos · 1 video","counts text is exact");
+console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

@@ -429,13 +429,16 @@ function allowed(kind) {
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 function applyPolicy(root) {
   root.querySelectorAll("img.chat-message-image:not([data-nx-pol]), video.chat-message-video:not([data-nx-pol])").forEach((el) => {
-    el.dataset.nxPol = "1"; const video = el.tagName === "VIDEO"; const kind = video ? "video" : "image";
-    if (video) el.preload = "none"; else el.loading = "lazy";
-    if (allowed(kind) || !(el.getAttribute("src") || "").startsWith("http")) return;
-    const real = el.getAttribute("src"); el.dataset.nxSrc = real; if (video) { el.removeAttribute("src"); el.removeAttribute("controls"); } else el.src = BLANK;
+    el.dataset.nxPol = "1"; const video = el.tagName === "VIDEO" || el.closest("[data-kind=video]") !== null; const kind = video ? "video" : "image";
+    if (el.tagName === "VIDEO") el.preload = "none"; else el.loading = "lazy";
+    // Media you sent yourself is always shown. Auto-download rules only apply to media you RECEIVE.
+    if (el.closest(".msg-row.outgoing") || allowed(kind) || !(el.getAttribute("src") || "").startsWith("http")) return;
+    const real = el.getAttribute("src"); el.dataset.nxSrc = real;
+    const blurred = (() => { const m = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video)\/upload\/)(.+)$/.exec(el.dataset.full || real); return m && !video ? `${m[1]}w_32,q_20,e_blur:600/${m[2]}` : ""; })();
+    if (el.tagName === "VIDEO") { el.removeAttribute("src"); el.removeAttribute("controls"); } else el.src = blurred || BLANK;
     const holder = el.closest(".chat-media-container") || el.parentElement; holder.classList.add("nxc-held");
     const b = document.createElement("button"); b.type = "button"; b.className = "nxc-download"; b.innerHTML = `${icon("download")}<span>${video ? "Video" : "Photo"}</span>`;
-    b.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); el.src = real; if (video) { el.setAttribute("controls", ""); el.preload = "metadata"; } holder.classList.remove("nxc-held"); b.remove(); };
+    b.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); el.src = real; if (el.tagName === "VIDEO") { el.setAttribute("controls", ""); el.preload = "metadata"; } holder.classList.remove("nxc-held"); b.remove(); };
     holder.appendChild(b);
   });
 }

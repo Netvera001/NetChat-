@@ -3,6 +3,7 @@ const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
+import { LIMITS, validateMediaSelection, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile } from "./netchat-media.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
@@ -824,16 +825,18 @@ function listenToConversationMessages(conversationId) {
       const otherMedia = mediaArray.filter((media) => !visualMedia.includes(media));
       const maxVisible = 4;
       const overflowCount = Math.max(0, visualMedia.length - maxVisible);
+      // Real images in the bubble: small Cloudinary thumbnails (falling back to the original) — never "tap to download" boxes for your own media.
       const mediaItemsHTML = visualMedia.slice(0, maxVisible).map((media, index) => {
         const isVideo = media.resourceType === "video";
         const isUploading = media.uploadState === "uploading";
         const isFailed = media.uploadState === "failed";
         const url = safeMessageMediaUrl(media.url);
-        if (isFailed || !url) return `<div class="chat-message-media-failed"><span class="material-symbols-outlined">error</span><span>${isFailed ? "Upload failed" : "Media unavailable"}</span></div>`;
+        if (isFailed || !url) return `<div class="chat-media-container is-broken"><span class="material-symbols-outlined">${isFailed ? "error" : "broken_image"}</span><span>${isFailed ? "Upload failed" : "Media unavailable"}</span></div>`;
+        const shown = isVideo ? gridUrl(url, 520) : gridUrl(url, visualMedia.length === 1 ? 800 : 520);
         const showOverflowBadge = overflowCount > 0 && index === maxVisible - 1;
-        return `<div class="chat-media-container">${isVideo ? `<video class="chat-message-video" src="${escapeHTML(url)}" ${isUploading ? "muted playsinline" : "controls playsinline"}></video>` : `<img class="chat-message-image" src="${escapeHTML(url)}" alt="Shared media" loading="lazy">`}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">${isVideo ? "videocam" : "progress_activity"}</span><span class="upload-text">Uploading…</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
+        return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}"><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
       }).join("");
-      const mediaHTML = visualMedia.length ? `<div class="chat-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
+      const mediaHTML = visualMedia.length ? `<div class="chat-media-grid nx-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
       const attachmentsHTML = otherMedia.map((media, index) => media.resourceType === "audio" ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
       const pollHTML = !isDeleted && messageData.type === "poll" ? renderPollMessage(messageData, messageId) : "";
       const readButton = fullText.length > 500 ? `<button class="read-more-btn" data-message-id="${escapeHTML(messageId)}">${hasMore ? "Read more" : "Read less"}</button>` : "";
@@ -1926,24 +1929,29 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
   const row = document.createElement("div");
   row.className = "msg-row outgoing optimistic-message";
   row.dataset.clientMessageId = clientId;
-  const visual = files.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/"));
-  const gridTiles = visual.map((file, i) => {
-    const url = URL.createObjectURL(file);
-    const more = i === 5 && visual.length > 6 ? `<span class="nx-pg-more">+${visual.length - 5}</span>` : "";
-    if (i > 5) return "";
-    const media = file.type.startsWith("video/")
-      ? `<video src="${url}#t=0.1" muted playsinline preload="metadata"></video><span class="material-symbols-outlined nx-pg-play">play_circle</span>`
-      : `<img src="${url}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'nx-pg-fallback',textContent:'Photo'}))">`;
-    return `<div class="nx-pg-tile">${media}${more}</div>`;
-  }).join("");
-  const previews = (visual.length ? `<div class="nx-pending-grid n${Math.min(visual.length, 4)}">${gridTiles}</div><div class="nx-pg-count">${visual.length} file${visual.length === 1 ? "" : "s"}</div>` : "") + files.filter((file) => !visual.includes(file)).map((file) => {
+  const visual = files.filter((file) => kindOfFile(file) !== "other");
+  const shown = visual.slice(0, 4), hiddenCount = visual.length - shown.length;
+  const gridTiles = shown.map((file, i) => `<div class="nx-pg-tile" data-fi="${i}"><span class="nx-pg-skel"></span><img alt="" hidden>${kindOfFile(file) === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}<div class="nx-pg-state" aria-hidden="true"><span class="nx-pg-pct">Waiting</span></div>${i === 3 && hiddenCount > 0 ? `<span class="nx-pg-more">+${hiddenCount}</span>` : ""}</div>`).join("");
+  const previews = (visual.length ? `<div class="nx-pending-grid n${Math.min(visual.length, 4)}">${gridTiles}</div>` : "") + files.filter((file) => !visual.includes(file)).map((file) => {
     if (file.type.startsWith("audio/") || file.name.endsWith(".webm")) return `<span class="material-symbols-outlined">graphic_eq</span><span>${escapeHTML(file.name)}</span>`;
     return `<span class="material-symbols-outlined">description</span><span>${escapeHTML(file.name)}</span>`;
   }).join("");
   row.innerHTML = `<div class="msg-bubble">${previews}${text ? `<p class="msg-text">${escapeHTML(text)}</p>` : ""}${extra.poll ? `<p class="msg-text">${escapeHTML(extra.poll.question)}</p>` : ""}<div class="msg-meta"><span class="pending-label">Sending…</span><span class="material-symbols-outlined msg-status">schedule</span></div><div class="send-failure" hidden><p></p><button type="button">Retry</button></div><div class="send-progress" hidden><i></i><small></small></div></div>`;
   body.appendChild(row);
+  row._visualFiles = shown;
+  shown.forEach((file, i) => {
+    const tile = row.querySelector(`.nx-pg-tile[data-fi="${i}"]`);
+    thumbFor(file).then((u) => { const img = tile?.querySelector("img"); if (img && u) { img.src = u; img.hidden = false; tile.classList.add("ready"); } });
+  });
   body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
   return row;
+}
+/* per-tile upload state: waiting → uploading (percent) → done, or failed */
+function setTileState(row, file, state, pct = 0) {
+  const i = row?._visualFiles?.indexOf(file); if (i == null || i < 0) return;
+  const tile = row.querySelector(`.nx-pg-tile[data-fi="${i}"]`); if (!tile) return;
+  tile.classList.remove("is-uploading", "is-done", "is-failed"); tile.classList.add(`is-${state}`);
+  const t = tile.querySelector(".nx-pg-pct"); if (t) t.textContent = state === "uploading" ? `${pct}%` : state === "done" ? "✓" : state === "failed" ? "Failed" : "Waiting";
 }
 
 async function sendMessagePayload(payload = {}) {
@@ -2009,18 +2017,30 @@ async function sendMessagePayload(payload = {}) {
     if (conversationId !== activeConversationId) throw new Error("The active conversation changed. Please retry.");
     const conversationRef = doc(window.netChatDB, "chats", conversationId);
     let conversationSnapshot = await getDoc(conversationRef);
-    const uploadedMedia = [];
-    for (let index = 0; index < filesToUpload.length; index++) {
-      const onPct = (percent) => {
-        if (progress) { progress.querySelector("i").style.width = `${percent}%`; progress.querySelector("small").textContent = `Uploading ${index + 1}/${filesToUpload.length} · ${percent}%`; }
-      };
+    const total = filesToUpload.length, uploadedMedia = new Array(total), pcts = new Array(total).fill(0);
+    let finished = 0;
+    const paint = () => {
+      if (!progress || !total) return;
+      const overall = Math.round(pcts.reduce((a, b) => a + b, 0) / total);
+      progress.querySelector("i").style.width = `${overall}%`;
+      progress.querySelector("small").textContent = `Uploading ${Math.min(finished + 1, total)}/${total} · ${overall}%`;
+    };
+    // Three files at a time; files already uploaded on an earlier attempt are reused, so "Retry" only re-sends what failed.
+    await runPool(filesToUpload, async (file, index) => {
+      const cached = uploadCache.get(file);
+      if (cached) { uploadedMedia[index] = cached; pcts[index] = 100; finished++; setTileState(optimistic, file, "done"); paint(); return; }
+      setTileState(optimistic, file, "uploading", 0);
       let uploaded;
       for (let attempt = 1; ; attempt++) {   // one automatic retry per file for a flaky connection
-        try { uploaded = await uploadChatMediaToCloudinary(filesToUpload[index], onPct); break; }
-        catch (uploadError) { if (attempt >= 2 || navigator.onLine === false) throw uploadError; await new Promise((r) => setTimeout(r, 1200)); }
+        try { uploaded = await uploadChatMediaToCloudinary(file, (percent) => { pcts[index] = percent; setTileState(optimistic, file, "uploading", percent); paint(); }); break; }
+        catch (uploadError) {
+          if (attempt >= 2 || navigator.onLine === false) { setTileState(optimistic, file, "failed"); throw uploadError; }
+          pcts[index] = 0; await new Promise((r) => setTimeout(r, 1200));
+        }
       }
-      uploadedMedia.push(uploaded);
-    }
+      uploadCache.set(file, uploaded); uploadedMedia[index] = uploaded; pcts[index] = 100; finished++;
+      setTileState(optimistic, file, "done"); paint();
+    }, 3);
     if (!conversationSnapshot.exists()) {
       if (isGroup) throw new Error("This group no longer exists");
       await setDoc(conversationRef, {
@@ -2064,6 +2084,7 @@ async function sendMessagePayload(payload = {}) {
     window.netChatTrackAchievementEvent?.("message");
     window.netChatPlaySound?.("sent");
     failedDrafts.delete(clientId);
+    setTimeout(() => { releaseThumbs(filesToUpload); filesToUpload.forEach((f) => uploadCache.delete(f)); }, 4000);
     return true;
   } catch (error) {
     console.error("Message send failed:", error);
@@ -3695,7 +3716,11 @@ vMenu?.addEventListener('click', async (e) => {
   } else if (a === 'repost') {
     const me = window.netChatAuthUser; if (!me) return;
     try {
-      await addDoc(collection(db, 'user', me.uid, 'statuses'), { type: it.type, text: it.text || null, background: it.background ?? null, mediaUrl: it.mediaUrl || it.content || null, caption: it.caption || null, repostedFrom: it.author?.id || null, createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + DAY) });
+      // Only fields the Security Rules allow for a status (no extra keys, no nulls).
+      const copy = { type: it.type, createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + DAY) };
+      ['text', 'caption', 'background', 'mime', 'textOverlay', 'textOverlayBg', 'textOverlayBgEnabled', 'textOverlayX', 'textOverlayY'].forEach((k) => { if (it[k] !== undefined && it[k] !== null && it[k] !== '') copy[k] = it[k]; });
+      const mediaUrl = it.mediaUrl || it.content; if (mediaUrl) copy.mediaUrl = mediaUrl;
+      await addDoc(collection(db, 'user', me.uid, 'statuses'), copy);
       window.netChatTrackAchievementEvent?.('status'); toast('Added to your status for 24 hours');
     } catch (error) { console.error('STATUS: repost failed:', error); toast('Could not repost this status'); }
   } else if (a === 'save') {
@@ -4003,54 +4028,32 @@ if (chatGalleryBtn && chatGalleryInput) {
 // CAMERA SELECTION
 // ===============================
 
+const MAX_PHOTOS_PER_SEND = LIMITS.images, MAX_VIDEOS_PER_SEND = LIMITS.videos;
+/* Adds newly picked files to the current selection. Only files that would break a limit are rejected, and the toast says which limit. */
+function addChatMedia(incoming) {
+  const result = validateMediaSelection(selectedChatMedia, incoming);
+  if (result.message) toast(result.message);
+  selectedChatMedia = result.accepted;
+  return result;
+}
+window.netChatLimitMedia = (files) => validateMediaSelection([], files).accepted;
+chatImageInput?.addEventListener("click", () => { chatImageInput.value = ""; });
+chatGalleryInput?.addEventListener("click", () => { chatGalleryInput.value = ""; });   // reset lazily, right before the next pick
 chatImageInput?.addEventListener("change", () => {
-  const file = chatImageInput.files?.[0];
-  
-  if (!file) return;
-  
-  selectedChatMedia = [file];
-  
+  const picked = Array.from(chatImageInput.files || []);
+  if (!picked.length) return;
+  addChatMedia(picked);
   renderChatMediaPreview();
-  
-  chatImageInput.value = "";
 });
 
 
 // ===============================
 // GALLERY SELECTION
-// ===============================
-
-const MAX_PHOTOS_PER_SEND = 10, MAX_VIDEOS_PER_SEND = 3, MAX_VIDEO_MB = 100;
-function limitChatMedia(files) {
-  // Keeps one send small and reliable: at most 10 photos and 3 videos at once (videos up to 100 MB each).
-  let photos = 0, videos = 0, droppedP = 0, droppedV = 0, tooBig = 0;
-  const kept = files.filter((file) => {
-    if (file.type.startsWith("video/")) {
-      if (file.size > MAX_VIDEO_MB * 1048576) { tooBig++; return false; }
-      if (videos >= MAX_VIDEOS_PER_SEND) { droppedV++; return false; }
-      videos++; return true;
-    }
-    if (file.type.startsWith("image/")) { if (photos >= MAX_PHOTOS_PER_SEND) { droppedP++; return false; } photos++; return true; }
-    return true;
-  });
-  const notes = [];
-  if (droppedP) notes.push(`only ${MAX_PHOTOS_PER_SEND} photos can be sent at once`);
-  if (droppedV) notes.push(`only ${MAX_VIDEOS_PER_SEND} videos can be sent at once`);
-  if (tooBig) notes.push(`videos must be under ${MAX_VIDEO_MB} MB`);
-  if (notes.length) toast(`Selection trimmed: ${notes.join("; ")}.`);
-  return kept;
-}
-window.netChatLimitMedia = limitChatMedia;
 chatGalleryInput?.addEventListener("change", () => {
-  const files = limitChatMedia(Array.from(chatGalleryInput.files || []));
-  
-  if (!files.length) { chatGalleryInput.value = ""; return; }
-  
-  selectedChatMedia = files;
-  
+  const picked = Array.from(chatGalleryInput.files || []);
+  if (!picked.length) return;
+  addChatMedia(picked);
   renderChatMediaPreview();
-  
-  chatGalleryInput.value = "";
 });
 
 
@@ -4062,29 +4065,19 @@ function renderChatMediaPreview() {
   if (!chatMediaPreviewList) return;
   
   chatMediaPreviewList.innerHTML = "";
+  let counter = chatMediaPreview?.querySelector(".chat-media-count");
+  if (chatMediaPreview && !counter) { counter = document.createElement("div"); counter.className = "chat-media-count"; chatMediaPreview.prepend(counter); }
+  if (counter) counter.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · max ${LIMITS.images} photos, ${LIMITS.videos} videos` : "";
   
   selectedChatMedia.forEach((file) => {
     const item = document.createElement("div");
     
     item.className = "chat-media-preview-item";
     
-    const mediaUrl = URL.createObjectURL(file);
-    
-    if (file.type.startsWith("image/")) {
-      item.innerHTML = `
-        <img
-          src="${mediaUrl}"
-          alt="Selected image"
-        >
-      `;
-    } else if (file.type.startsWith("video/")) {
-      item.innerHTML = `
-        <video
-          src="${mediaUrl}"
-          muted
-          playsinline
-        ></video>
-      `;
+    const kind = kindOfFile(file);
+    if (kind === "image" || kind === "video") {
+      item.innerHTML = `<span class="nx-pg-skel"></span><img alt="" hidden>${kind === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}`;
+      thumbFor(file).then((u) => { const img = item.querySelector("img"); if (!img || !u) return; img.src = u; img.hidden = false; item.classList.add("ready"); });
     }
     
     const removeBtn = document.createElement("button");
@@ -4099,7 +4092,7 @@ function renderChatMediaPreview() {
     removeBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       
-      URL.revokeObjectURL(mediaUrl);
+      releaseThumbs([file]);
       
       const mediaIndex = selectedChatMedia.indexOf(file);
       
@@ -4112,6 +4105,7 @@ function renderChatMediaPreview() {
       if (!selectedChatMedia.length) {
         chatMediaPreview.hidden = true;
       }
+      const c = chatMediaPreview?.querySelector(".chat-media-count"); if (c) c.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · max ${LIMITS.images} photos, ${LIMITS.videos} videos` : "";
     });
     
     item.appendChild(removeBtn);
@@ -4483,7 +4477,10 @@ document.getElementById("chatMessagesBody")?.addEventListener("click", (e) => {
     : (senderProfileCache.get(messageData.senderId)?.userFullname || activeTargetUser?.userFullname || "NetChat User");
   const visualMedia = (messageData.media || []).filter((media) => media.resourceType === "image" || media.resourceType === "video" || (!media.resourceType && media.url));
   if (!visualMedia.length) return;
+  if (e.target.closest(".nxc-download")) return;                       // the "download this photo" button of held media handles itself
+  const tapped = Number(e.target.closest(".chat-media-container")?.dataset.mediaIndex || 0);
   openMediaFeed(visualMedia, senderName, messageId);
+  if (tapped > 0) setTimeout(() => mediaFeedBody.querySelector(`[data-index="${tapped}"]`)?.scrollIntoView({ block: "start" }), 60);
 });
 
 
@@ -4875,7 +4872,7 @@ document.querySelectorAll("#chatDropdown .menu-item").forEach((item) => {
         const chatRef = doc(window.netChatDB, "chats", activeConversationId);
         await updateDoc(chatRef, { disappearingSeconds: seconds });
         const duration = seconds === 86400 ? "24 hours" : seconds === 604800 ? "7 days" : seconds === 7776000 ? "90 days" : "";
-        const actor = window.netChatAuthUser?.displayName || user?.userFullname || "A participant";
+        const actor = window.netChatAuthUser?.displayName || window.netChatUserData?.userFullname || "A participant";
         await addDoc(collection(window.netChatDB, "chats", activeConversationId, "messages"), {
           senderId: window.netChatAuthUser.uid,
           text: seconds ? `${actor} turned on disappearing messages. New messages will disappear after ${duration}.` : `${actor} turned off disappearing messages.`,
