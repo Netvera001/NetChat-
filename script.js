@@ -841,6 +841,7 @@ function listenToConversationMessages(conversationId) {
       const mediaHTML = visualMedia.length ? `<div class="chat-media-grid nx-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
       const attachmentsHTML = otherMedia.map((media, index) => media.resourceType === "audio" ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
       const pollHTML = !isDeleted && messageData.type === "poll" ? renderPollMessage(messageData, messageId) : "";
+      const locationHTML = !isDeleted && messageData.type === "location" && messageData.location && window.NetChatLocation ? window.NetChatLocation.cardHTML(messageData, messageId, conversationId, myUid) : "";
       const readButton = fullText.length > 500 ? `<button class="read-more-btn" data-message-id="${escapeHTML(messageId)}">${hasMore ? "Read more" : "Read less"}</button>` : "";
       const messageReactions = messageData.reactions || {};
       const reactionChipsHTMLLegacy = Object.entries(messageReactions).filter(([reactionUid]) => reactionUid && reactionUid !== "undefined").map(([reactionUid, emoji]) => `<button class="msg-reaction-chip ${reactionUid === myUid ? "mine" : ""}" data-react-uid="${escapeHTML(reactionUid)}">${escapeHTML(emoji)}</button>`).join("");
@@ -850,7 +851,7 @@ function listenToConversationMessages(conversationId) {
       const sender = messageProfiles.get(messageData.senderId) || { uid: messageData.senderId, userFullname: "NetChat User", profileImage: "" };
       const groupAvatar = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-avatar sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}" aria-label="View ${escapeHTML(sender.userFullname)}"><img src="${escapeHTML(sender.profileImage || "default-avatar.png")}" alt=""></button>` : "";
       const senderName = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-name sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}">${escapeHTML(sender.userFullname)}</button>` : "";
-      const bubble = `<div class="msg-bubble">${senderName}${forwardedHTML}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta">${editedHTML}<span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
+      const bubble = `<div class="msg-bubble">${senderName}${forwardedHTML}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${locationHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta">${editedHTML}<span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
       messagesHTML += `<div class="msg-row ${isOutgoing ? "outgoing" : "incoming"} ${isGroup && !isOutgoing ? "group-incoming" : ""}" data-message-id="${escapeHTML(messageId)}" data-sender-uid="${escapeHTML(messageData.senderId || "")}">${groupAvatar}${isGroup && !isOutgoing ? `<div class="msg-group-content">${bubble}</div>` : bubble}</div>`;
     });
 
@@ -1932,7 +1933,7 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
     if (file.type.startsWith("audio/") || file.name.endsWith(".webm")) return `<span class="material-symbols-outlined">graphic_eq</span><span>${escapeHTML(file.name)}</span>`;
     return `<span class="material-symbols-outlined">description</span><span>${escapeHTML(file.name)}</span>`;
   }).join("");
-  row.innerHTML = `<div class="msg-bubble">${previews}${text ? `<p class="msg-text">${escapeHTML(text)}</p>` : ""}${extra.poll ? `<p class="msg-text">${escapeHTML(extra.poll.question)}</p>` : ""}<div class="msg-meta"><span class="pending-label">Sending…</span><span class="material-symbols-outlined msg-status">schedule</span></div><div class="send-failure" hidden><p></p><button type="button">Retry</button></div><div class="send-progress" hidden><i></i><small></small></div></div>`;
+  row.innerHTML = `<div class="msg-bubble">${previews}${text ? `<p class="msg-text">${escapeHTML(text)}</p>` : ""}${extra.poll ? `<p class="msg-text">${escapeHTML(extra.poll.question)}</p>` : ""}${extra.location ? `<p class="nl-pending">📍 ${extra.location.live ? "Live location" : "Location"}</p>` : ""}<div class="msg-meta"><span class="pending-label">Sending…</span><span class="material-symbols-outlined msg-status">schedule</span></div><div class="send-failure" hidden><p></p><button type="button">Retry</button></div><div class="send-progress" hidden><i></i><small></small></div></div>`;
   body.appendChild(row);
   row._visualFiles = shown;
   shown.forEach((file, i) => {
@@ -1959,7 +1960,7 @@ async function sendMessagePayload(payload = {}) {
   // Channels reuse this exact composer: while a channel is open, the send is handed to the channel module (posts, not chat messages).
   const channelHook = window.netChatSendHook;
   if (channelHook && channelHook.active()) {
-    if (!messageText && !filesToUpload.length && !extra.poll) return false;
+    if (!messageText && !filesToUpload.length && !extra.poll && !extra.location) return false;
     try { filesToUpload.forEach(validateChatFile); } catch (error) { toast(error.message || "This file cannot be sent"); return false; }
     sendMsgBtn.disabled = true; sendMsgBtn.setAttribute("aria-busy", "true");
     let posted = false;
@@ -1972,7 +1973,7 @@ async function sendMessagePayload(payload = {}) {
     return posted;
   }
   if (!user || !activeTargetUser || !activeConversationId) { toast("Open a conversation before sending"); return false; }
-  if (!messageText && !filesToUpload.length && !extra.poll) return false;
+  if (!messageText && !filesToUpload.length && !extra.poll && !extra.location) return false;
   if (!activeTargetUser.isGroup) {
     const peerUid = activeTargetUser.theNewCreatedUser || activeTargetUser.uid;
     if (!peerUid) { toast("This contact is unavailable"); return false; }
@@ -2066,7 +2067,7 @@ async function sendMessagePayload(payload = {}) {
       ...(earliestExpiryMs ? { expiresAt: new Date(earliestExpiryMs) } : {}),
       ...(ownExpiry ? { expiryKind: ownExpiry.kind, ...(ownExpiry.kind === "viewed" ? { viewTimer: ownExpiry.seconds } : {}) } : {})
     });
-    let preview = messageText || (extra.poll ? `📊 ${extra.poll.question}` : "");
+    let preview = messageText || (extra.poll ? `📊 ${extra.poll.question}` : extra.location ? (extra.location.live ? "📍 Live location" : "📍 Location") : "");
     if (!preview && uploadedMedia.length) {
       const kind = uploadedMedia[0].resourceType;
       preview = kind === "video" ? "🎥 Video" : kind === "audio" ? "🎙 Voice note" : kind === "document" ? `📄 ${uploadedMedia[0].fileName}` : uploadedMedia.length > 1 ? `📷 ${uploadedMedia.length} photos` : "📷 Photo";
@@ -2110,6 +2111,7 @@ async function sendMessagePayload(payload = {}) {
   }
 }
 window.netChatSendMessage = sendMessagePayload;
+window.netChatGetActiveChat = () => ({ id: activeConversationId, isGroup: !!(activeTargetUser && (activeTargetUser.isGroup === true || activeTargetUser.type === "group")), participants: (activeChatData || activeTargetUser || {}).participants || [], channelActive: !!(window.netChatSendHook && window.netChatSendHook.active()) });
 
 document.getElementById("chatMessagesBody")?.addEventListener("click", async (event) => {
   const retry = event.target.closest(".send-failure button");
@@ -2138,487 +2140,31 @@ window.addEventListener("online", async () => {
 
 if (sendMsgBtn) sendMsgBtn.addEventListener("click", () => sendMessagePayload());
 
-// STUN Server Configuration for NAT Traversal
-const rtcServers = {
-  iceServers: [
-    { urls: ["stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"] }
-  ]
-};
-
-// Global Connection & Stream References
-let peerConnection = null;
-let localStream = null;
-let remoteStream = null;
-
-// Global Listener Unsubscribe Hooks (Prevents Memory Leaks)
-let currentCallUnsubscribe = null;
-let candidatesUnsubscribe = null;
-let incomingCallUnsubscribe = null;
-let currentCallDocId = null;
-
-// Buffer for ICE Candidates arriving before Remote Description is set
-let pendingIceCandidates = [];
-
 // ==========================================
-// 1. START OUTGOING VIDEO CALL
+// CALLS — the calling engine now lives in netchat-calls.js (window.NetChatCalls).
+// These thin wrappers keep the existing buttons/entry points (header, profile card, call list) working,
+// and gather the chat context (direct peer or group members) that only this file can see.
 // ==========================================
 async function startVideoCall(withVideo = true) {
   if (!activeConversationId || !activeTargetUser) return;
-  if (activeTargetUser.isGroup) { toast("Calls from group chats are not supported yet."); return; }
-
-  const currentUserId = window.netChatAuthUser.uid;
+  const calls = window.NetChatCalls;
+  if (!calls) { toast("Calling is still loading. Try again in a moment."); return; }
+  const type = withVideo ? "video" : "voice";
+  if (activeTargetUser.isGroup) {
+    const chat = activeChatData || activeTargetUser;
+    if (!(chat.participants || []).includes(window.netChatAuthUser.uid)) { toast("You are no longer a member of this group"); return; }
+    await calls.startGroup({ conversationId: activeConversationId, members: chat.participants || [], type, title: chat.groupName || activeTargetUser.groupName || "Group call" });
+    return;
+  }
   const targetUserId = activeTargetUser.theNewCreatedUser || activeTargetUser.uid;
-  const ownBlock = await getDoc(doc(window.netChatDB, "user", currentUserId, "blockedUsers", targetUserId)).catch(() => null);
-  if (ownBlock?.exists()) { toast("Unblock this contact before calling them"); return; }
-  
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ video: withVideo, audio: true });
-  } catch (err) {
-    alert(withVideo ? "Camera and microphone permissions are required for a video call." : "Microphone permission is required for a voice call.");
-    return;
-  }
-
-  pendingIceCandidates = [];
-
-  const videoCallScreen = document.getElementById("videoCallScreen");
-  if (videoCallScreen) videoCallScreen.style.display = "flex";
-
-  const callUserName = document.getElementById("callUserName");
-  if (callUserName) callUserName.textContent = activeTargetUser.userFullname || "NetChat User";
-
-  const callUserAvatar = document.getElementById("callUserAvatar");
-  if (callUserAvatar) callUserAvatar.src = activeTargetUser.profileImage || "default-avatar.png";
-
-  const callStatusText = document.getElementById("callStatusText");
-  if (callStatusText) callStatusText.textContent = "Calling...";
-
-  remoteStream = new MediaStream();
-  const localVideo = document.getElementById("localVideo");
-  const remoteVideo = document.getElementById("remoteVideo");
-
-  if (localVideo) { localVideo.srcObject = localStream; localVideo.hidden = !withVideo; }
-  if (remoteVideo) { remoteVideo.srcObject = remoteStream; remoteVideo.hidden = !withVideo; }
-
-  peerConnection = new RTCPeerConnection(rtcServers);
-
-  localStream.getTracks().forEach((track) => {
-    peerConnection.addTrack(track, localStream);
-  });
-
-  peerConnection.ontrack = (event) => {
-    event.streams[0].getTracks().forEach((track) => {
-      remoteStream.addTrack(track);
-    });
-    if (remoteVideo) remoteVideo.srcObject = remoteStream;
-  };
-
-  const callDocRef = doc(collection(window.netChatDB, "calls"));
-  currentCallDocId = callDocRef.id;
-
-  const offerCandidates = collection(callDocRef, "offerCandidates");
-  const answerCandidates = collection(callDocRef, "answerCandidates");
-
-  peerConnection.onicecandidate = (event) => {
-    if (event.candidate) addDoc(offerCandidates, event.candidate.toJSON());
-  };
-
-  const offerDescription = await peerConnection.createOffer();
-
-  const offer = {
-    sdp: offerDescription.sdp,
-    type: offerDescription.type,
-    callerId: currentUserId,
-    receiverId: targetUserId,
-    conversationId: activeConversationId,
-    status: "calling",
-    callType: withVideo ? "video" : "voice",
-    createdAt: serverTimestamp()
-  };
-
-  // Create the parent call document before ICE candidates can be written.
-  await setDoc(callDocRef, { offer, status: "calling" });
-  await peerConnection.setLocalDescription(offerDescription);
-  window.netChatTrackAchievementEvent?.("call");
-
-  candidatesUnsubscribe = onSnapshot(answerCandidates, (candSnap) => {
-    candSnap.docChanges().forEach(async (change) => {
-      if (change.type === "added") {
-        const candidateData = change.doc.data();
-        if (peerConnection && peerConnection.remoteDescription) {
-          await peerConnection.addIceCandidate(new RTCIceCandidate(candidateData)).catch(() => {});
-        } else {
-          pendingIceCandidates.push(candidateData);
-        }
-      }
-    });
-  }, (error) => {
-    console.error("WebRTC answer-candidate listener failed:", error);
-  });
-
-  currentCallUnsubscribe = onSnapshot(callDocRef, async (snapshot) => {
-    const data = snapshot.data();
-    if (!data) return;
-
-    if (!peerConnection.remoteDescription && data.answer) {
-      const answerDescription = new RTCSessionDescription(data.answer);
-      await peerConnection.setRemoteDescription(answerDescription);
-
-      if (callStatusText) callStatusText.textContent = "Connected";
-
-      while (pendingIceCandidates.length > 0) {
-        const candidate = pendingIceCandidates.shift();
-        await peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
-      }
-    }
-
-    if (data.status === "ended" || data.status === "rejected") {
-      endCall(false);
-    }
-  }, (error) => {
-    console.error("Active call listener failed:", error);
-    toast(`Call connection failed (${error.code || "Firestore error"}). Check call participant rules.`);
-  });
+  await calls.startDirect({ conversationId: activeConversationId, peerUid: targetUserId, type });
 }
+function listenForIncomingCalls() { window.NetChatCalls?.listen?.(); }
+function endCall() { window.NetChatCalls?.leave?.(); }
 
-// ==========================================
-// 2. LISTEN FOR INCOMING CALLS
-// ==========================================
-function listenForIncomingCalls() {
-  if (!window.netChatAuthUser) return;
-
-  const currentUserId = window.netChatAuthUser.uid;
-  const callsRef = collection(window.netChatDB, "calls");
-
-  const incomingQuery = query(
-    callsRef,
-    where("offer.receiverId", "==", currentUserId),
-    where("status", "==", "calling")
-  );
-
-  incomingCallUnsubscribe = onSnapshot(incomingQuery, (snapshot) => {
-    snapshot.docChanges().forEach(async (change) => {
-      if (change.type === "removed") {
-        // The caller hung up (or someone answered) before this device did: stop ringing and mark it missed.
-        const modalEl = document.getElementById("incomingCallModal");
-        if (modalEl?.getAttribute("data-call-id") === change.doc.id) modalEl.style.display = "none";
-        return;
-      }
-      if (change.type === "added") {
-        const callDocId = change.doc.id;
-        const callData = change.doc.data();
-        const callerId = callData.offer.callerId;
-
-        const callerDoc = await getDoc(doc(window.netChatDB, "user", callerId));
-        if (!callerDoc.exists()) return;
-
-        const callerData = callerDoc.data();
-
-        const avatarEl = document.getElementById("callerAvatar");
-        const nameEl = document.getElementById("callerName");
-        const modalEl = document.getElementById("incomingCallModal");
-        const isVoiceCall = callData.offer.callType === "voice";
-        const labelEl = modalEl?.querySelector("p");
-        if (labelEl) labelEl.textContent = isVoiceCall ? "Incoming voice call…" : "Incoming video call…";
-        modalEl?.setAttribute("data-call-id", callDocId);
-        const acceptIcon = document.getElementById("acceptCallBtn")?.querySelector(".material-symbols-outlined");
-        if (acceptIcon) acceptIcon.textContent = isVoiceCall ? "call" : "videocam";
-
-        if (avatarEl) avatarEl.src = callerData.profileImage || "default-avatar.png";
-        if (nameEl) nameEl.textContent = callerData.userFullname || "NetChat User";
-        if (modalEl) modalEl.style.display = "flex";
-
-        const acceptBtn = document.getElementById("acceptCallBtn");
-        if (acceptBtn) {
-          acceptBtn.onclick = () => {
-            if (modalEl) modalEl.style.display = "none";
-            answerIncomingCall(callDocId, callData.offer, callerData);
-          };
-        }
-
-        const rejectBtn = document.getElementById("rejectCallBtn");
-        if (rejectBtn) {
-          rejectBtn.onclick = async () => {
-            if (modalEl) modalEl.style.display = "none";
-            await updateDoc(doc(window.netChatDB, "calls", callDocId), { status: "rejected" }).catch(() => {});
-          };
-        }
-      }
-    });
-  }, (error) => {
-    console.error("Incoming call listener failed:", error);
-  });
-}
-
-// ==========================================
-// 3. ANSWER INCOMING VIDEO CALL
-// ==========================================
-async function answerIncomingCall(callDocId, offer, callerData) {
-  currentCallDocId = callDocId;
-  pendingIceCandidates = [];
-
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ video: offer.callType !== "voice", audio: true });
-  } catch (err) {
-    alert(offer.callType === "voice" ? "Microphone access is required to answer this voice call." : "Camera and microphone access are required to answer this video call.");
-    await updateDoc(doc(window.netChatDB, "calls", callDocId), { status: "rejected" }).catch(() => {});
-    return;
-  }
-
-  const videoCallScreen = document.getElementById("videoCallScreen");
-  if (videoCallScreen) videoCallScreen.style.display = "flex";
-
-  const callUserName = document.getElementById("callUserName");
-  if (callUserName) callUserName.textContent = callerData.userFullname || "NetChat User";
-
-  const callUserAvatar = document.getElementById("callUserAvatar");
-  if (callUserAvatar) callUserAvatar.src = callerData.profileImage || "default-avatar.png";
-
-  const callStatusText = document.getElementById("callStatusText");
-  if (callStatusText) callStatusText.textContent = "Connecting...";
-
-  remoteStream = new MediaStream();
-  const localVideo = document.getElementById("localVideo");
-  const remoteVideo = document.getElementById("remoteVideo");
-
-  if (localVideo) { localVideo.srcObject = localStream; localVideo.hidden = offer.callType === "voice"; }
-  if (remoteVideo) { remoteVideo.srcObject = remoteStream; remoteVideo.hidden = offer.callType === "voice"; }
-
-  peerConnection = new RTCPeerConnection(rtcServers);
-
-  localStream.getTracks().forEach((track) => {
-    peerConnection.addTrack(track, localStream);
-  });
-
-  peerConnection.ontrack = (event) => {
-    event.streams[0].getTracks().forEach((track) => {
-      remoteStream.addTrack(track);
-    });
-    if (remoteVideo) remoteVideo.srcObject = remoteStream;
-  };
-
-  const callDocRef = doc(window.netChatDB, "calls", callDocId);
-  const answerCandidates = collection(callDocRef, "answerCandidates");
-  const offerCandidates = collection(callDocRef, "offerCandidates");
-
-  peerConnection.onicecandidate = (event) => {
-    if (event.candidate) addDoc(answerCandidates, event.candidate.toJSON());
-  };
-
-  await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
-
-  while (pendingIceCandidates.length > 0) {
-    const candidate = pendingIceCandidates.shift();
-    await peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
-  }
-
-  candidatesUnsubscribe = onSnapshot(offerCandidates, (snapshot) => {
-    snapshot.docChanges().forEach(async (change) => {
-      if (change.type === "added") {
-        const candidateData = change.doc.data();
-        if (peerConnection && peerConnection.remoteDescription) {
-          await peerConnection.addIceCandidate(new RTCIceCandidate(candidateData)).catch(() => {});
-        } else {
-          pendingIceCandidates.push(candidateData);
-        }
-      }
-    });
-  }, (error) => {
-    console.error("WebRTC offer-candidate listener failed:", error);
-  });
-
-  const answerDescription = await peerConnection.createAnswer();
-  await peerConnection.setLocalDescription(answerDescription);
-
-  await updateDoc(callDocRef, {
-    answer: { type: answerDescription.type, sdp: answerDescription.sdp },
-    answeredAt: serverTimestamp(),
-    status: "connected"
-  });
-
-  if (callStatusText) callStatusText.textContent = "Connected";
-
-  currentCallUnsubscribe = onSnapshot(callDocRef, (snapshot) => {
-    const data = snapshot.data();
-    if (data?.status === "ended") endCall(false);
-  }, (error) => {
-    console.error("Answered call listener failed:", error);
-  });
-}
-
-// ==========================================
-// 4. END CALL & COMPLETE TEARDOWN
-// ==========================================
-async function endCall(notifyPeer = true) {
-  if (notifyPeer && currentCallDocId) {
-    const callDocRef = doc(window.netChatDB, "calls", currentCallDocId);
-    await updateDoc(callDocRef, { status: "ended", endedAt: serverTimestamp() }).catch(() => {});
-  }
-
-  if (localStream) {
-    localStream.getTracks().forEach((track) => track.stop());
-    localStream = null;
-  }
-
-  if (remoteStream) {
-    remoteStream.getTracks().forEach((track) => track.stop());
-    remoteStream = null;
-  }
-
-  const localVid = document.getElementById("localVideo");
-  const remoteVid = document.getElementById("remoteVideo");
-  if (localVid) localVid.srcObject = null;
-  if (remoteVid) remoteVid.srcObject = null;
-
-  if (currentCallUnsubscribe) {
-    currentCallUnsubscribe();
-    currentCallUnsubscribe = null;
-  }
-  if (candidatesUnsubscribe) {
-    candidatesUnsubscribe();
-    candidatesUnsubscribe = null;
-  }
-
-  if (peerConnection) {
-    peerConnection.close();
-    peerConnection = null;
-  }
-
-  pendingIceCandidates = [];
-  currentCallDocId = null;
-
-  const videoCallScreen = document.getElementById("videoCallScreen");
-  const incomingCallModal = document.getElementById("incomingCallModal");
-  if (videoCallScreen) videoCallScreen.style.display = "none";
-  if (incomingCallModal) incomingCallModal.style.display = "none";
-}
-
-// ==========================================
-// 5. BUTTON LISTENERS & CONTROLS
-// ==========================================
 document.addEventListener("DOMContentLoaded", () => {
-  const toggleMicBtn = document.getElementById("toggleMicBtn");
-  if (toggleMicBtn) {
-    toggleMicBtn.addEventListener("click", () => {
-      if (!localStream) return;
-      const audioTrack = localStream.getAudioTracks()[0];
-      if (audioTrack) {
-        audioTrack.enabled = !audioTrack.enabled;
-        const icon = toggleMicBtn.querySelector(".material-symbols-outlined");
-        if (icon) icon.textContent = audioTrack.enabled ? "mic" : "mic_off";
-      }
-    });
-  }
-
-  const toggleCameraBtn = document.getElementById("toggleCameraBtn");
-  if (toggleCameraBtn) {
-    toggleCameraBtn.addEventListener("click", () => {
-      if (!localStream) return;
-      const videoTrack = localStream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.enabled = !videoTrack.enabled;
-        const icon = toggleCameraBtn.querySelector(".material-symbols-outlined");
-        if (icon) icon.textContent = videoTrack.enabled ? "videocam" : "videocam_off";
-      }
-    });
-  }
-
-  const endCallBtn = document.getElementById("endCallBtn");
-  if (endCallBtn) {
-    endCallBtn.addEventListener("click", () => endCall(true));
-  }
-
-  const minimizeCallBtn = document.getElementById("minimizeCallBtn");
-  if (minimizeCallBtn) {
-    minimizeCallBtn.addEventListener("click", () => {
-      const videoCallScreen = document.getElementById("videoCallScreen");
-      if (!videoCallScreen) return;
-      videoCallScreen.classList.add("minimized");
-    });
-  }
-
-  const videoCallScreen = document.getElementById("videoCallScreen");
-
-  if (videoCallScreen) {
-    let draggingCall = false;
-    let movedCall = false;
-    let startX = 0;
-    let startY = 0;
-    let startLeft = 0;
-    let startTop = 0;
-
-    videoCallScreen.addEventListener("pointerdown", (event) => {
-      if (!videoCallScreen.classList.contains("minimized")) return;
-
-      draggingCall = true;
-      movedCall = false;
-
-      const rect = videoCallScreen.getBoundingClientRect();
-      startX = event.clientX;
-      startY = event.clientY;
-      startLeft = rect.left;
-      startTop = rect.top;
-
-      videoCallScreen.setPointerCapture(event.pointerId);
-    });
-
-    videoCallScreen.addEventListener("pointermove", (event) => {
-      if (!draggingCall) return;
-
-      if (Math.abs(event.clientX - startX) > 5 || Math.abs(event.clientY - startY) > 5) {
-        movedCall = true;
-      }
-
-      const screenWidth = window.innerWidth;
-      const screenHeight = window.innerHeight;
-      const width = videoCallScreen.offsetWidth;
-      const height = videoCallScreen.offsetHeight;
-
-      let newLeft = startLeft + (event.clientX - startX);
-      let newTop = startTop + (event.clientY - startY);
-
-      const margin = 8;
-
-      newLeft = Math.max(margin, Math.min(newLeft, screenWidth - width - margin));
-      newTop = Math.max(margin, Math.min(newTop, screenHeight - height - margin));
-
-      videoCallScreen.style.left = `${newLeft}px`;
-      videoCallScreen.style.top = `${newTop}px`;
-      videoCallScreen.style.right = "auto";
-      videoCallScreen.style.bottom = "auto";
-    });
-
-    videoCallScreen.addEventListener("pointerup", () => {
-      if (!draggingCall) return;
-      draggingCall = false;
-
-      const rect = videoCallScreen.getBoundingClientRect();
-      const screenWidth = window.innerWidth;
-
-      const distanceToLeft = rect.left;
-      const distanceToRight = screenWidth - rect.right;
-
-      if (distanceToLeft <= distanceToRight) {
-        videoCallScreen.style.left = "8px";
-      } else {
-        videoCallScreen.style.left = `${screenWidth - rect.width - 8}px`;
-      }
-
-      videoCallScreen.style.right = "auto";
-
-      if (!movedCall) {
-        videoCallScreen.classList.remove("minimized");
-        videoCallScreen.style.left = "";
-        videoCallScreen.style.top = "";
-        videoCallScreen.style.right = "";
-        videoCallScreen.style.bottom = "";
-      }
-    });
-  }
-
   const startCallBtn = document.getElementById("startCallBtn");
-  if (startCallBtn) {
-    startCallBtn.addEventListener("click", () => startVideoCall());
-  }
+  if (startCallBtn) startCallBtn.addEventListener("click", () => startVideoCall());
 
   const btnVideoCall = document.getElementById("btnVideoCall");
   if (btnVideoCall) {
@@ -5374,26 +4920,27 @@ document.addEventListener("keydown", (e) => {
   async function renderCalls() {
     const {user,db}=await userAndDb(); let records=[];
     try {
-      const [outgoing,incoming]=await Promise.all([getDocs(query(collection(db,"calls"),where("offer.callerId","==",user.uid))),getDocs(query(collection(db,"calls"),where("offer.receiverId","==",user.uid)))]);
-      const map=new Map(); [...outgoing.docs,...incoming.docs].forEach(d=>map.set(d.id,{id:d.id,...d.data()})); records=[...map.values()].sort((a,b)=>((b.offer?.createdAt?.toMillis?.()||0)-(a.offer?.createdAt?.toMillis?.()||0)));
+      const [outgoing,incoming,grouped]=await Promise.all([getDocs(query(collection(db,"calls"),where("offer.callerId","==",user.uid))),getDocs(query(collection(db,"calls"),where("offer.receiverId","==",user.uid))),getDocs(query(collection(db,"calls"),where("participants","array-contains",user.uid))).catch(()=>({docs:[]}))]);
+      const map=new Map(); [...outgoing.docs,...incoming.docs,...grouped.docs].forEach(d=>map.set(d.id,{id:d.id,...d.data()})); records=[...map.values()].sort((a,b)=>((b.offer?.createdAt?.toMillis?.()||0)-(a.offer?.createdAt?.toMillis?.()||0)));
     } catch(e) { records=localRead("calls",[]); }
     // Resolve the other person for every call so the list shows a real name and profile picture (never a raw ID).
-    const peerIds = [...new Set(records.map((c) => { const o = c.offer || {}; return o.callerId === user.uid ? o.receiverId : o.callerId; }).filter(Boolean))].slice(0, 80);
+    const peerOf = (c) => { const o = c.offer || {}; if ((c.participants || []).length > 2) return o.callerId === user.uid ? (c.participants || []).find((u) => u !== user.uid) : o.callerId; return o.callerId === user.uid ? o.receiverId : o.callerId; };
+    const peerIds = [...new Set(records.map(peerOf).filter(Boolean))].slice(0, 80);
     const peers = new Map();
     await Promise.all(peerIds.map(async (id) => { try { const ps = await getDoc(doc(db, "user", id)); peers.set(id, ps.exists() ? ps.data() : {}); } catch (_) { peers.set(id, {}); } }));
     const fmtDur = (sec) => { const m = Math.floor(sec / 60), r = sec % 60; return m ? `${m}m ${String(r).padStart(2, "0")}s` : `${r}s`; };
     const callRow = (c) => {
-      const offer = c.offer || {}, outgoing = offer.callerId === user.uid, peerId = outgoing ? offer.receiverId : offer.callerId, peer = peers.get(peerId) || {};
-      const isVoice = offer.callType === "voice", kind = isVoice ? "voice" : "video";
+      const offer = c.offer || {}, outgoing = offer.callerId === user.uid, peerId = peerOf(c), peer = peers.get(peerId) || {}, isGroupCall = (c.participants || []).length > 2;
+      const isVoice = (c.callType || offer.callType) === "voice", kind = isVoice ? "voice" : "video";
       const created = offer.createdAt?.toMillis ? offer.createdAt.toMillis() : 0, ans = c.answeredAt?.toMillis ? c.answeredAt.toMillis() : 0, end = c.endedAt?.toMillis ? c.endedAt.toMillis() : 0;
-      const answered = !!ans || c.status === "connected";
+      const answered = !!ans || c.status === "connected" || (c.status === "ended" && !!c.answeredAt);
       let label, tone;
       if (c.status === "rejected") { label = "Rejected"; tone = "bad"; }
       else if (answered) { label = ans && end && end > ans ? `Answered · ${fmtDur(Math.round((end - ans) / 1000))}` : "Answered"; tone = "good"; }
       else { label = outgoing ? "No answer" : "Missed"; tone = "bad"; }
       const title = !answered && !outgoing && c.status !== "rejected" ? `Missed ${kind} call` : `${outgoing ? "Outgoing" : "Incoming"} ${kind} call`;
       const when = created ? new Date(created).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Date unavailable";
-      const name = peer.userFullname || "NetChat user";
+      const name = isGroupCall ? (c.title || "Group call") + ` (${(c.participants || []).length})` : (peer.userFullname || "NetChat user");
       const dirIcon = tone === "bad" && !outgoing ? "call_missed" : outgoing ? "call_made" : "call_received";
       return `<button type="button" class="ncl-row" data-peer="${safe(peerId || "")}"><span class="ncl-avatar">${peer.profileImage ? `<img src="${safe(peer.profileImage)}" alt="" loading="lazy" onerror="this.remove()">` : icon("person")}<span class="ncl-kind ${kind}">${icon(isVoice ? "call" : "videocam")}</span></span>
         <span class="ncl-copy"><b>${safe(name)}</b><small class="${tone}">${icon(dirIcon)}<span>${safe(title)}</span></small><small class="ncl-when">${safe(when)}</small></span>

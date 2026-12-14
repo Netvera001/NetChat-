@@ -27,6 +27,8 @@
 <link rel="stylesheet" href="netchat-polish.css?v=20261212b">
 <link rel="stylesheet" href="netchat-messaging.css?v=20261214a">
   <link rel="stylesheet" href="voice-note-fix.css?v=20261111a">
+  <link rel="stylesheet" href="netchat-calls.css?v=20261215a">
+  <link rel="stylesheet" href="netchat-comms.css?v=20261215a">
   
   <link rel="stylesheet" href="vera.css?v=20261111a">
 
@@ -1036,130 +1038,7 @@
 
 </section>
 
-<!-- ================================================== -->
-<!-- GLOBAL VIDEO CALL UI                               -->
-<!-- ================================================== -->
-
-<!-- Video Call Screen Overlay -->
-<div id="videoCallScreen" class="video-call-screen" style="display: none;">
-
-  <div class="video-container">
-
-    <!-- Remote Video -->
-    <video
-      id="remoteVideo"
-      autoplay
-      playsinline
-      class="remote-video"
-    ></video>
-
-    <!-- Local Video -->
-    <video
-      id="localVideo"
-      autoplay
-      playsinline
-      muted
-      class="local-video"
-    ></video>
-
-    <!-- Call Header Info -->
-    <div class="call-header">
-
-      <img
-        id="callUserAvatar"
-        src="default-avatar.png"
-        alt="Avatar"
-      >
-
-      <h3 id="callUserName">NetChat User</h3>
-
-      <span id="callStatusText">Calling...</span>
-
-    </div>
-
-
-    <!-- Call Controls -->
-    <div class="call-controls">
-
-      <button id="minimizeCallBtn" class="call-btn">
-        <span class="material-symbols-outlined">
-          keyboard_arrow_down
-        </span>
-      </button>
-
-      <button id="toggleMicBtn" class="call-btn">
-        <span class="material-symbols-outlined">
-          mic
-        </span>
-      </button>
-
-      <button id="endCallBtn" class="call-btn end-call">
-        <span class="material-symbols-outlined">
-          call_end
-        </span>
-      </button>
-
-      <button id="toggleCameraBtn" class="call-btn">
-        <span class="material-symbols-outlined">
-          videocam
-        </span>
-      </button>
-
-    </div>
-
-  </div>
-
-</div>
-
-
-<!-- Incoming Call Notification Modal -->
-<div
-  id="incomingCallModal"
-  class="incoming-call-modal"
-  style="display: none;"
->
-
-  <div class="incoming-call-content">
-
-    <img
-      id="callerAvatar"
-      src="default-avatar.png"
-      alt="Caller Avatar"
-    >
-
-    <h3 id="callerName">User Name</h3>
-
-    <p>Incoming Video Call...</p>
-
-    <div class="incoming-actions">
-
-      <button
-        id="acceptCallBtn"
-        class="call-action-btn accept"
-      >
-        <span class="material-symbols-outlined">call</span>
-        Accept
-      </button>
-
-      <button
-        id="rejectCallBtn"
-        class="call-action-btn reject"
-      >
-        <span class="material-symbols-outlined">call_end</span>
-        Decline
-      </button>
-
-    </div>
-
-  </div>
-
-</div>
-
-
-
-
-
-
+<!-- Calls: the interface (full-screen call, incoming call, people picker) is built by netchat-calls.js -->
 
 <!-- ============================================================
      1. WHATSAPP-STYLE VERTICAL MEDIA FEED MODAL
@@ -1296,6 +1175,10 @@
 <script type="module" src="netchat-channels.js?v=20261210e"></script>
 <script type="module" src="netchat-verify.js?v=20261210a"></script>
 <script type="module" src="netchat-account-guard.js?v=1"></script>
+<script src="netchat-ice-config.js?v=20261215a"></script>
+<script type="module" src="netchat-calls.js?v=20261215a"></script>
+<script type="module" src="netchat-location.js?v=20261215a"></script>
+<script type="module" src="netchat-transcribe.js?v=20261215a"></script>
 <script src="emoji-picker-bridge.js?v=20261210d" defer></script>
 <script src="vera-config.js?v=20261111a"></script>
 <script type="module" src="vera.js?v=20261111a"></script>

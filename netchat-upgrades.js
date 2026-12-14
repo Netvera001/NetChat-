@@ -474,7 +474,7 @@ async function reportGroup() {
 const attachmentTiles = [
   ["gallery", "photo_library", "Gallery"], ["camera", "photo_camera", "Camera"],
   ["document", "description", "Document"], ["audio", "library_music", "Audio"],
-  ["voice", "graphic_eq", "Voice note"], ["poll", "poll", "Create poll"]
+  ["voice", "graphic_eq", "Voice note"], ["location", "location_on", "Location"], ["poll", "poll", "Create poll"]
 ];
 function openAttachments() {
   if (groupBlockReason()) { notify(groupBlockReason()); return; }
@@ -485,6 +485,7 @@ function openAttachments() {
     if (type === "gallery") $("#chatGalleryBtn")?.click();
     if (type === "camera") $("#chatImageBtn")?.click();
     if (type === "voice") startVoiceRecording();
+    if (type === "location") window.NetChatLocation?.open();
     if (type === "poll") openPollCreator();
     if (type === "document" || type === "audio") pickAndSend(type);
   });

@@ -461,7 +461,6 @@ const Translate = (() => {
   const LANGS = [["en", "English"], ["ig", "Igbo"], ["yo", "Yoruba"], ["ha", "Hausa"], ["sw", "Swahili"], ["es", "Spanish", "Español"], ["fr", "French", "Français"], ["pt", "Portuguese", "Português"], ["ar", "Arabic", "العربية"], ["zh-CN", "Chinese (Simplified)", "中文"], ["zh-TW", "Chinese (Traditional)", "繁體中文"], ["de", "German", "Deutsch"], ["it", "Italian", "Italiano"], ["ja", "Japanese", "日本語"], ["ko", "Korean", "한국어"], ["ru", "Russian", "Русский"], ["hi", "Hindi", "हिन्दी"], ["bn", "Bengali", "বাংলা"], ["ur", "Urdu", "اردو"], ["tr", "Turkish", "Türkçe"], ["nl", "Dutch", "Nederlands"], ["pl", "Polish", "Polski"], ["uk", "Ukrainian", "Українська"], ["vi", "Vietnamese", "Tiếng Việt"], ["th", "Thai", "ไทย"], ["id", "Indonesian", "Bahasa Indonesia"], ["ms", "Malay", "Bahasa Melayu"], ["tl", "Filipino", "Filipino"], ["el", "Greek", "Ελληνικά"], ["he", "Hebrew", "עברית"], ["fa", "Persian", "فارسی"], ["sv", "Swedish", "Svenska"], ["da", "Danish", "Dansk"], ["no", "Norwegian", "Norsk"], ["fi", "Finnish", "Suomi"], ["cs", "Czech", "Čeština"], ["ro", "Romanian", "Română"], ["hu", "Hungarian", "Magyar"], ["am", "Amharic", "አማርኛ"], ["zu", "Zulu", "isiZulu"], ["xh", "Xhosa", "isiXhosa"], ["af", "Afrikaans", "Afrikaans"], ["so", "Somali", "Soomaali"], ["rw", "Kinyarwanda", "Kinyarwanda"], ["sn", "Shona", "chiShona"], ["ta", "Tamil", "தமிழ்"], ["te", "Telugu", "తెలుగు"]];
   const name = (c) => (LANGS.find((l) => l[0] === c) || [c, c])[1];
   const mem = new Map();
-  const shown = new Map();      // messageId -> {lang,text}
   const cacheKey = (t, l) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `${l}:${t.length}:${h}`; };
   function cacheGet(k) { if (mem.has(k)) return mem.get(k); const c = store.get("nf:tr", {}); return c[k]?.t || null; }
   function cacheSet(k, t) { mem.set(k, t); const c = store.get("nf:tr", {}); c[k] = { t, at: Date.now() }; const keys = Object.keys(c); if (keys.length > 150) keys.sort((a, b) => c[a].at - c[b].at).slice(0, keys.length - 150).forEach((x) => delete c[x]); store.set("nf:tr", c); }
@@ -485,26 +484,66 @@ const Translate = (() => {
     const parts = []; for (const c of chunks(text)) parts.push(await one(c, lang));
     const res = parts.join(" ").trim(); cacheSet(k, res); return res;
   }
-  const reason = (e) => ({ quota: "The free translation limit has been reached for now. Try again later.", same: "This message is already in that language.", unsupported: "That language pair isn’t supported for this message.", timeout: "The translation service took too long. Try again.", network: "You appear to be offline, or the translation service can’t be reached." })[e.code] || "Translation failed. Please try again.";
+  const reason = (e) => ({ quota: "The free translation limit has been reached for now. Try again later.", same: "This message is already in that language.", unsupported: "That language pair isn’t supported for this message.", timeout: "The translation service took too long. Try again.", network: "You appear to be offline, or the translation service can’t be reached.", empty: "The translation service returned nothing for this message." })[e.code] || "Translation failed. Please try again.";
 
-  function block(row) {
-    let b = $(".nf-translation", row);
-    if (!b) { b = document.createElement("div"); b.className = "nf-translation"; const bub = $(".msg-bubble", row); const meta = bub && $(".msg-meta", bub); bub ? bub.insertBefore(b, meta || null) : row.appendChild(b); }
+  /* ----- presentation layer -----
+     Translation never touches Firestore or the stored message. It swaps the visible text of the bubble
+     (`.msg-text`) in place, keeps the exact original markup on the element, and shows one small control
+     line under the text. The chat re-renders its bubbles on every snapshot, so the state below is
+     re-applied after each render ("netchat:messages-rendered"). */
+  const STATE = new Map();                       // messageId -> { lang, original, status: loading|ok|error, text, err, token }
+  let seq = 0;
+  const rowOf = (id) => $(`#chatMessagesBody [data-message-id="${CSS.escape(id)}"]`);
+  const textEl = (row) => row && $(".msg-text:not(.msg-deleted)", row);
+  function barOf(row, p) {
+    let b = $(".nf-tl-bar", row);
+    if (!b) { b = document.createElement("div"); b.className = "nf-tl-bar"; p.insertAdjacentElement("afterend", b); }
     return b;
   }
-  function paint(id, state, textOrErr, lang, original) {
-    const row = $(`#chatMessagesBody [data-message-id="${CSS.escape(id)}"]`); if (!row) return;
-    const b = block(row); b.className = "nf-translation" + (state === "loading" ? " loading" : state === "error" ? " error" : "");
-    if (state === "loading") { b.innerHTML = `<span class="nf-spin"></span>Translating to ${esc(name(lang))}…`; return; }
-    if (state === "error") { b.innerHTML = `<div class="nf-tl-head">${icon("error")}Translation unavailable</div>${esc(textOrErr)}<div class="nf-tl-actions"><button data-t="retry">Try again</button><button data-t="change">Change language</button><button data-t="hide">Dismiss</button></div>`; }
-    else b.innerHTML = `<div class="nf-tl-head">${icon("translate")}${esc(name(lang))}</div><div class="nf-tl-text"></div><div class="nf-tl-actions"><button data-t="orig">Show original</button><button data-t="change">Change language</button></div>`;
-    if (state === "ok") $(".nf-tl-text", b).textContent = textOrErr;
-    b.onclick = (e) => { const a = e.target.closest("[data-t]")?.dataset.t; if (!a) return; if (a === "orig" || a === "hide") { shown.delete(id); b.remove(); } if (a === "change") pickLang(id, original, lang); if (a === "retry") run(id, original, lang); };
+  function restore(id) {
+    const row = rowOf(id); if (!row) return;
+    const p = textEl(row);
+    if (p && "__nfOrig" in p) { p.innerHTML = p.__nfOrig; delete p.__nfOrig; p.removeAttribute("lang"); }
+    $(".nf-tl-bar", row)?.remove(); row.classList.remove("nf-translated");
+    $$(".read-more-btn", row).forEach((x) => x.removeAttribute("hidden"));
   }
-  async function run(id, text, lang) {
-    store.set("nf:lang", lang); paint(id, "loading", "", lang, text);
-    try { const t = await translateText(text, lang); shown.set(id, { lang, text: t, original: text }); paint(id, "ok", t, lang, text); }
-    catch (e) { console.warn("Translate:", e.code || e); paint(id, "error", reason(e), lang, text); }
+  function paint(id) {
+    const st = STATE.get(id), row = rowOf(id); if (!st || !row) return;
+    const p = textEl(row); if (!p) return;
+    if (!("__nfOrig" in p)) p.__nfOrig = p.innerHTML;          // exact original markup, captured once per render
+    const b = barOf(row, p);
+    b.className = "nf-tl-bar" + (st.status === "error" ? " error" : st.status === "loading" ? " loading" : "");
+    if (st.status === "ok") {
+      p.textContent = st.text; p.setAttribute("lang", st.lang); row.classList.add("nf-translated");
+      b.innerHTML = `<span class="nf-tl-lang">${icon("translate")}${esc(name(st.lang))}</span><button type="button" data-t="orig">Show original</button><button type="button" data-t="change">Change language</button>`;
+    } else if (st.status === "loading") {
+      p.innerHTML = p.__nfOrig; row.classList.remove("nf-translated");
+      b.innerHTML = `<span class="nf-spin" aria-hidden="true"></span><span>Translating to ${esc(name(st.lang))}…</span>`;
+    } else {
+      p.innerHTML = p.__nfOrig; row.classList.remove("nf-translated");
+      b.innerHTML = `<span class="nf-tl-err">${icon("error")}${esc(st.err)}</span><button type="button" data-t="retry">Try again</button><button type="button" data-t="change">Change language</button><button type="button" data-t="hide">Dismiss</button>`;
+    }
+    $$(".read-more-btn", row).forEach((x) => st.status === "ok" ? x.setAttribute("hidden", "") : x.removeAttribute("hidden"));
+    b.onclick = (e) => {
+      const a = e.target.closest("[data-t]")?.dataset.t; if (!a) return; e.stopPropagation();
+      if (a === "orig" || a === "hide") { STATE.delete(id); restore(id); }
+      else if (a === "change") pickLang(id, st.original, st.lang);
+      else if (a === "retry") run(id, st.original, st.lang);
+    };
+  }
+  async function run(id, original, lang) {
+    store.set("nf:lang", lang);
+    const token = ++seq; STATE.set(id, { lang, original, status: "loading", token }); paint(id);
+    try {
+      const t = await translateText(original, lang);
+      if (!t || !t.trim()) throw Object.assign(new Error("empty"), { code: "empty" });
+      if (STATE.get(id)?.token !== token) return;            // a newer request replaced this one
+      STATE.set(id, { lang, original, status: "ok", text: t, token }); paint(id);
+    } catch (e) {
+      if (STATE.get(id)?.token !== token) return;
+      console.warn("Translate:", e.code || e);
+      STATE.set(id, { lang, original, status: "error", err: reason(e), token }); paint(id);
+    }
   }
   function pickLang(id, text, current) {
     const last = current || store.get("nf:lang", "en");
@@ -525,8 +564,8 @@ const Translate = (() => {
     pickLang(id, text);
   }
   window.netChatTranslate = open;
-  window.addEventListener("netchat:messages-rendered", () => shown.forEach((v, id) => { const row = $(`#chatMessagesBody [data-message-id="${CSS.escape(id)}"]`); if (row && !$(".nf-translation", row)) paint(id, "ok", v.text, v.lang, v.original); }));
-  window.addEventListener("netchat:chat-closed", () => shown.clear());
+  window.addEventListener("netchat:messages-rendered", () => STATE.forEach((v, id) => paint(id)));
+  window.addEventListener("netchat:chat-closed", () => STATE.clear());
   return { translateText, LANGS };
 })();
 window.NFTranslate = Translate;

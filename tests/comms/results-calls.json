@@ -1,0 +1,272 @@
+[
+ {
+  "test": "direct video: callee sees incoming call screen",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "incoming screen names the caller + call type",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "caller shows Calling\u2026/Ringing\u2026 while waiting",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "direct video: both sides reach ICE connected",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "direct video: remote video actually flowing both ways",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "direct video: remote audio flowing both ways",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "call timer counts up",
+  "passed": true,
+  "note": "0:09"
+ },
+ {
+  "test": "A camera off: A's own camera track released (stopped, not just disabled)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: B's tile for A shows avatar (no video)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: B stops RECEIVING A's video bytes",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: A STILL receives B's live video",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: B's camera stays on (independent)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: A still hears B / B still hears A",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera off: B sees camera-off flag for A",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A camera back on: B receives A's video again",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A mutes: local track disabled, B sees mic-off flag",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A mutes: B's own mic untouched",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "A unmutes",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "switch camera: (only 1 fake camera) reports no other camera instead of breaking",
+  "passed": true,
+  "note": "UNVERIFIED front/rear on real phone"
+ },
+ {
+  "test": "ICE restart signalling round-trip keeps media flowing",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "desktop layout: control bar inside viewport and not overlapping preview",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "local preview can be dragged to a new position",
+  "passed": true,
+  "note": "820\u2192480"
+ },
+ {
+  "test": "preview collapses and expands again",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "end call: caller UI closed",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "end call: callee UI closed automatically",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "end call: all local camera/mic tracks stopped",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "end call: no leftover signalling documents",
+  "passed": true,
+  "note": "0 left"
+ },
+ {
+  "test": "call record finished with status 'ended'",
+  "passed": true,
+  "note": "['ended']"
+ },
+ {
+  "test": "voice call: incoming label says voice",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "decline: caller returns to chat with 'declined' notice",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "decline: callee not left ringing",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "voice call connects",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "voice call: no camera used, audio flows",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "voice call: user can turn camera on mid-call and the other side receives it",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "busy: caller told user is busy and call closes",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "busy: existing call undisturbed",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "duplicate call prevented while in a call",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no answer: ringing then missed after timeout",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no answer: callee ring screen dismissed",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "history statuses recorded (rejected/ended/ended/missed\u2026)",
+  "passed": true,
+  "note": "['ended', 'ended', 'missed', 'missed', 'rejected']"
+ },
+ {
+  "test": "permission denied: call not started, clear message, nothing created",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: both invitees ring",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: incoming screen shows group title and size",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: full mesh connected (every participant has 2 live peers)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: video flows on all 6 directions",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: grid shows 3 tiles + connected count 3",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: no duplicate peer connections",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: C camera off affects only C's own stream (A,B still see each other)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: C leaves, call continues for A and B",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: count updates to 2 after leave",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: when last other leaves, call ends for everyone",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "group: signalling cleaned up",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "phone 360px group: tiles don't overlap each other, bar buttons don't overlap, nothing off-screen",
+  "passed": true,
+  "note": "{\"n\": 3, \"minW\": 166, \"minH\": 274, \"tilesOverlap\": false, \"btnsOverlap\": false, \"barInside\": true, \"btnMin\": 43.328125, \"tilesBelowBar\": true, \"tilesBelowTop\": true, \"docScroll\": false}"
+ },
+ {
+  "test": "minimise: call keeps running, mini chip shown",
+  "passed": true,
+  "note": ""
+ }
+]

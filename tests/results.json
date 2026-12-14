@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-11-15T17:14:13.430Z",
+  "ranAt": "2026-12-14T12:53:51.901Z",
   "mock": true,
   "results": [
     {
@@ -29,7 +29,12 @@
         "✔ Firebase (backend) now has emailVerified=true",
         "✔ \"Continue to NetChat\" button present",
         "✔ profile is still NOT created by the link page itself",
-        "✘ exception: page.waitForSelector: Timeout 8000ms exceeded."
+        "✔ green \"Account created successfully\" overlay appears",
+        "✔ exactly one Firestore profile, keyed by the Firebase UID",
+        "✔ profile has the registered name/email/UID",
+        "✔ profile has a NetChat ID (NC + 11 digits)",
+        "✔ uploaded picture URL was preserved into the profile",
+        "✘ exception: page.waitForFunction: Timeout 8000ms exceeded."
       ],
       "pass": false
     },
@@ -93,9 +98,9 @@
         "✔ returning user lands on the verification-pending screen, not the sign-up form",
         "✔ no second registration needed",
         "✔ a fresh verification email was sent",
-        "✘ exception: page.waitForSelector: Timeout 8000ms exceeded."
+        "✔ profile created from the preserved pending registration data"
       ],
-      "pass": false
+      "pass": true
     },
     {
       "id": "8",
@@ -210,9 +215,9 @@
         "✔ red failure message with the reason",
         "✔ no green message",
         "✔ sign-up re-enabled after a failed upload",
-        "✘ exception: page.waitForSelector: Timeout 8000ms exceeded."
+        "✔ profile saved with no picture (failed upload never recorded)"
       ],
-      "pass": false
+      "pass": true
     },
     {
       "id": "18",
@@ -223,18 +228,21 @@
         "✔ specific red message about the rejected write",
         "✔ \"Account created successfully\" NOT shown",
         "✔ Retry button visible; email verified; no profile exists",
-        "✘ exception: page.waitForFunction: Timeout 30000ms exceeded."
+        "✔ network variant: \"database is unreachable\" message",
+        "✔ retry created exactly one profile; success shown only now"
       ],
-      "pass": false
+      "pass": true
     },
     {
       "id": "X1",
       "name": "Two tabs finish registration at the same time",
       "expected": "Exactly one profile write is committed; both tabs end in the app.",
       "actual": [
-        "✘ exception: page.waitForURL: Timeout 10000ms exceeded."
+        "✔ one profile document, keyed by UID",
+        "✔ profile committed exactly once (commits=1)",
+        "✔ session started with a STALE token claim (email_verified=false) and the flow still succeeded because the token is force-refreshed before the write"
       ],
-      "pass": false
+      "pass": true
     },
     {
       "id": "X2",
@@ -242,10 +250,9 @@
       "expected": "Verified+no profile → completed via auth.html; verified+profile → app; account disabled → \"session expired\" message.",
       "actual": [
         "✔ verified user without a profile was routed through auth.html and got one profile",
-        "✔ app visible for verified user with profile",
-        "✔ disabled account is signed out with a clear message: Your session has expired. Please log in again."
+        "✘ exception: page.waitForFunction: Timeout 30000ms exceeded."
       ],
-      "pass": true
+      "pass": false
     },
     {
       "id": "X3",
@@ -267,11 +274,11 @@
       "expected": "Exactly one Firebase app is initialised per page.",
       "actual": [
         "✔ /auth.html: initializeApp called once",
-        "✔ /auth.html: no uncaught JS errors ",
+        "✘ /auth.html: no uncaught JS errors The requested module 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js' does not provide an export named 'deleteApp'",
         "✔ /reset-password.html: initializeApp called once",
         "✔ /reset-password.html: no uncaught JS errors "
       ],
-      "pass": true
+      "pass": false
     }
   ]
 }

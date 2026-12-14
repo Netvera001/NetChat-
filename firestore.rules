@@ -359,13 +359,34 @@ service cloud.firestore {
         );
     }
 
+    // Location messages: type 'location' + a location map with real-looking coordinates. Live shares point at a
+    // session document (chats/{id}/liveLocations/{sessionId}) that only the sender can update.
+    function validLocationMessage(d) {
+      return (!('location' in d) && d.get('type', '') != 'location')
+        || (d.get('type', '') == 'location'
+            && d.location is map
+            && d.location.keys().hasOnly(['lat', 'lng', 'accuracy', 'live', 'sharedAtMs', 'sessionId', 'durationMin', 'expiresAtMs'])
+            && d.location.lat is number && d.location.lat >= -90 && d.location.lat <= 90
+            && d.location.lng is number && d.location.lng >= -180 && d.location.lng <= 180
+            && d.location.get('accuracy', 0) is number && d.location.get('accuracy', 0) >= 0 && d.location.get('accuracy', 0) <= 1000000
+            && d.location.live is bool
+            && (d.location.live == false
+                || (d.location.sessionId is string && d.location.sessionId.size() >= 8 && d.location.sessionId.size() <= 40
+                    && d.location.durationMin in [15, 60, 480] && d.location.expiresAtMs is int))
+            && d.get('text', '') == '' && d.get('media', []).size() == 0);
+    }
+
+    function callPeople(d) {
+      return d.get('participants', [d.offer.callerId, d.offer.receiverId]);
+    }
     function isCallParticipant(callId) {
       return signedIn()
         && exists(/databases/$(database)/documents/calls/$(callId))
-        && (
-          get(/databases/$(database)/documents/calls/$(callId)).data.get('offer', {}).get('callerId', '') == actor()
-          || get(/databases/$(database)/documents/calls/$(callId)).data.get('offer', {}).get('receiverId', '') == actor()
-        );
+        && actor() in callPeople(get(/databases/$(database)/documents/calls/$(callId)).data);
+    }
+    function callMemberJoined(callId) {
+      return exists(/databases/$(database)/documents/calls/$(callId)/members/$(actor()))
+        && get(/databases/$(database)/documents/calls/$(callId)/members/$(actor())).data.state == 'joined';
     }
 
     function acceptedContactPair(userId, contactId) {
@@ -1172,6 +1193,38 @@ service cloud.firestore {
         && isGroupChat(resource.data)
         && resource.data.get('createdBy', '') == actor();
 
+      // LIVE LOCATION sessions. Readable by chat participants only; created/updated/stopped only by their owner;
+      // position updates are refused after expiresAt and more often than every 3 s.
+      match /liveLocations/{sessionId} {
+        allow read: if isChatParticipant(conversationId);
+        allow create: if signedIn() && !isRestricted() && isChatParticipant(conversationId) && directChatAllowsMessage(conversationId)
+          && request.resource.data.keys().hasOnly(['ownerUid', 'lat', 'lng', 'accuracy', 'heading', 'speed', 'fixAtMs', 'active', 'startedAt', 'updatedAt', 'expiresAt', 'expiresAtMs', 'purgeAt'])
+          && request.resource.data.ownerUid == actor()
+          && request.resource.data.active == true
+          && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+          && request.resource.data.lng is number && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+          && request.resource.data.startedAt == request.time && request.resource.data.updatedAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.expiresAt <= request.time + duration.value(481, 'm')
+          && request.resource.data.expiresAtMs is int;
+        allow update: if signedIn() && resource.data.ownerUid == actor() && isChatParticipant(conversationId)
+          && (
+            (resource.data.active == true
+              && request.time < resource.data.expiresAt
+              && request.time >= resource.data.updatedAt + duration.value(3, 's')
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat', 'lng', 'accuracy', 'heading', 'speed', 'fixAtMs', 'updatedAt'])
+              && request.resource.data.active == true
+              && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+              && request.resource.data.lng is number && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+              && request.resource.data.updatedAt == request.time)
+            ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'stoppedAt'])
+              && request.resource.data.active == false)
+          );
+        allow delete: if signedIn() && resource.data.ownerUid == actor();
+      }
+
       match /messages/{messageId} {
         allow read: if isChatParticipant(conversationId)
           || (signedIn() && !chatExists(conversationId)
@@ -1185,8 +1238,9 @@ service cloud.firestore {
           && request.resource.data.senderId == actor()
           && request.resource.data.keys().hasOnly([
             'senderId', 'text', 'media', 'timestamp', 'status', 'replyTo',
-            'expiresAt', 'type', 'poll', 'pollVotes', 'pollCounts', 'pollVoters', 'clientId', 'broadcast', 'expiryKind', 'viewTimer', 'forwarded'
+            'expiresAt', 'type', 'poll', 'pollVotes', 'pollCounts', 'pollVoters', 'clientId', 'broadcast', 'expiryKind', 'viewTimer', 'forwarded', 'location'
           ])
+          && validLocationMessage(request.resource.data)
           && (request.resource.data.get('replyTo', null) == null || validReplyTo(request.resource.data.replyTo))
           && (!request.resource.data.keys().hasAny(['forwarded'])
               || (validForwarded(request.resource.data.forwarded) && request.resource.data.get('type', '') != 'poll'))
@@ -1363,30 +1417,98 @@ service cloud.firestore {
       }
     }
 
-    // CALLS
+    // CALLS (1:1 and group). Legacy 1:1 documents (offer.callerId / offer.receiverId, no participants) stay readable.
+    //   calls/{id}                 call record; participants are fixed at creation and may only GROW (by someone already in the call)
+    //   calls/{id}/members/{uid}   each person's own join state, mic and camera flags — writable only by that person
+    //   calls/{id}/signals/{id}    SDP / ICE messages between two participants — readable only by sender and recipient
     match /calls/{callId} {
       allow create: if signedIn() && !isRestricted()
         && request.resource.data.offer.callerId == actor()
-        && request.resource.data.offer.receiverId is string
-        && request.resource.data.offer.receiverId != actor()
-        && noBlockBetween(actor(), request.resource.data.offer.receiverId);
+        && request.resource.data.createdBy == actor()
+        && request.resource.data.participants is list
+        && request.resource.data.participants.size() >= 2 && request.resource.data.participants.size() <= 6
+        && request.resource.data.participants[0] == actor()
+        && request.resource.data.ringing is list
+        && request.resource.data.participants.hasAll(request.resource.data.ringing)
+        && !request.resource.data.ringing.hasAny([actor()])
+        && request.resource.data.status == 'calling'
+        && request.resource.data.callType in ['voice', 'video']
+        && request.resource.data.offer.callType == request.resource.data.callType
+        && request.resource.data.keys().hasOnly(['offer', 'participants', 'ringing', 'status', 'callType', 'title', 'createdBy', 'createdAt'])
+        && (request.resource.data.participants.size() != 2
+            || (request.resource.data.offer.receiverId == request.resource.data.participants[1]
+                && noBlockBetween(actor(), request.resource.data.participants[1])))
+        && (request.resource.data.participants.size() == 2
+            || !request.resource.data.offer.get('conversationId', '').matches('.+')
+            || (exists(/databases/$(database)/documents/chats/$(request.resource.data.offer.conversationId))
+                && get(/databases/$(database)/documents/chats/$(request.resource.data.offer.conversationId)).data.participants.hasAny([actor()])));
 
       allow get, list: if signedIn()
         && (
-          resource.data.offer.callerId == actor()
+          ('participants' in resource.data && actor() in resource.data.participants)
+          || ('ringing' in resource.data && actor() in resource.data.ringing)
+          || resource.data.offer.callerId == actor()
           || resource.data.offer.receiverId == actor()
         );
 
-      allow update: if isCallParticipant(callId)
-        && noBlockBetween(resource.data.offer.callerId, resource.data.offer.receiverId)
-        && request.resource.data.offer.callerId == resource.data.offer.callerId
-        && request.resource.data.offer.receiverId == resource.data.offer.receiverId;
-      allow delete: if isCallParticipant(callId);
+      allow update: if signedIn() && actor() in callPeople(resource.data)
+        && request.resource.data.offer == resource.data.offer
+        && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '')
+        && request.resource.data.get('callType', '') == resource.data.get('callType', '')
+        && (
+          // a) lifecycle: status / answered / ended markers and removing people from the ringing list
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answeredAt', 'endedAt', 'endedBy', 'ringing'])
+            && resource.data.status in ['calling', 'connected']
+            && request.resource.data.status in ['calling', 'connected', 'ended', 'missed', 'rejected']
+            && request.resource.data.get('ringing', []) is list
+            && resource.data.get('ringing', []).hasAll(request.resource.data.get('ringing', []))
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['endedBy']) || request.resource.data.endedBy == actor())
+          )
+          // b) someone who has joined the call invites more people (max 6 in total)
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'ringing'])
+            && callMemberJoined(callId)
+            && resource.data.status in ['calling', 'connected']
+            && request.resource.data.participants.hasAll(resource.data.get('participants', []))
+            && request.resource.data.participants.size() <= 6
+            && request.resource.data.participants.hasAll(request.resource.data.ringing)
+            && !request.resource.data.ringing.hasAny([actor()])
+          )
+        );
 
+      allow delete: if signedIn() && actor() in callPeople(resource.data);
+
+      match /members/{memberId} {
+        allow read: if isCallParticipant(callId);
+        allow create, update: if signedIn() && memberId == actor() && isCallParticipant(callId)
+          && request.resource.data.keys().hasOnly(['uid', 'state', 'sid', 'micOn', 'camOn', 'joinedAt', 'updatedAt'])
+          && request.resource.data.state in ['ringing', 'joined', 'declined', 'busy', 'left']
+          && (!('micOn' in request.resource.data) || request.resource.data.micOn is bool)
+          && (!('camOn' in request.resource.data) || request.resource.data.camOn is bool)
+          && (!('sid' in request.resource.data) || (request.resource.data.sid is string && request.resource.data.sid.size() <= 40));
+        allow delete: if signedIn() && memberId == actor() && isCallParticipant(callId);
+      }
+
+      match /signals/{signalId} {
+        allow create: if isCallParticipant(callId)
+          && request.resource.data.from == actor()
+          && request.resource.data.to is string && request.resource.data.to != actor()
+          && request.resource.data.keys().hasOnly(['from', 'to', 'fromSid', 'toSid', 'type', 'data', 't', 'n'])
+          && request.resource.data.type in ['offer', 'answer', 'candidates', 'restart']
+          && request.resource.data.data is string && request.resource.data.data.size() <= 24000
+          && request.resource.data.to in callPeople(get(/databases/$(database)/documents/calls/$(callId)).data);
+        allow read: if signedIn() && (resource.data.to == actor() || resource.data.from == actor());
+        allow delete: if signedIn() && (resource.data.to == actor() || resource.data.from == actor());
+        allow update: if false;
+      }
+
+      // legacy candidate sub-collections written by earlier NetChat builds
       match /{candidateCollection}/{candidateId} {
-        allow read, create: if candidateCollection in ['offerCandidates', 'answerCandidates']
-          && isCallParticipant(callId);
-        allow update, delete: if false;
+        allow read: if candidateCollection in ['offerCandidates', 'answerCandidates'] && isCallParticipant(callId);
+        allow create: if false;
+        allow delete: if candidateCollection in ['offerCandidates', 'answerCandidates'] && isCallParticipant(callId);
+        allow update: if false;
       }
     }
 

@@ -1,0 +1,262 @@
+[
+ {
+  "test": "translate: module loaded",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "translate\u2192Igbo: bubble text becomes exactly 'Ee'",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no original 'Yes' shown alongside translation",
+  "passed": true,
+  "note": "\u21a9 earlier message Ee translate Igbo Show original Change language \ud83d\udc4d 10:00"
+ },
+ {
+  "test": "no translation card (.nf-translation) exists",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "only a small control line: language + Show original + Change language",
+  "passed": true,
+  "note": "translate Igbo Show original Change language"
+ },
+ {
+  "test": "reply quote & reaction preserved while translated",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "translation survives a chat re-render",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "change language\u2192Spanish: bubble shows 'S\u00ed'",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "change language translated the ORIGINAL ('Yes'), never the Igbo text",
+  "passed": true,
+  "note": "[('Yes', 'ig'), ('Yes', 'es')]"
+ },
+ {
+  "test": "repeated language changes (es\u2192ig) work",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Show original restores the EXACT original markup",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Show original: no control line left, nothing written to Firestore/chat",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "failed translation: original text kept + clear error + retry",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "retry succeeds after service recovers",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "empty service response \u2192 error shown, not blank/invented text",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "transcribe: button appears under received voice note",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "decode: real WAV (44.1kHz stereo, 2 s) \u2192 mono 16 kHz samples",
+  "passed": true,
+  "note": "{\"n\": 32000, \"sec\": 2, \"peak\": 0.36612293124198914}"
+ },
+ {
+  "test": "first use: on-device/download consent + language choice shown",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "loading indicator shown while processing",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "progress/phase text shown while working",
+  "passed": true,
+  "note": "Preparing audio\u2026"
+ },
+ {
+  "test": "transcript displayed (engine stub text, trimmed)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "language selection passed to engine",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "original audio element untouched",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "hide transcript",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "show transcript again (no re-processing)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "re-render keeps transcript, no duplicate request",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "cached transcript available after reload without re-running the engine",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "failed transcription shows clear error + Try again",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "retry succeeds",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "location sheet opens with real device fix + accuracy",
+  "passed": true,
+  "note": "Accurate to \u00b112 m"
+ },
+ {
+  "test": "nothing sent before confirmation",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "static map preview has OSM tiles around the real coordinates",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "send current location: message carries the device coordinates (not fixed/demo)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "message payload = {6.5244, 3.3792, live:false}",
+  "passed": true,
+  "note": "{\"lat\": 6.5244, \"lng\": 3.3792, \"accuracy\": 12, \"live\": false, \"sharedAtMs\": 1797273837521}"
+ },
+ {
+  "test": "sheet closed after send",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "live mode shows durations 15 min / 1 hour / 8 hours + background limitation note",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "live: session document created for the chat, owned by sender, active, 15-min expiry",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "live: sender status bar with Stop is shown",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "recipient: live card shows Live status with remaining time",
+  "passed": true,
+  "note": "Live \u00b7 updated just now \u00b7 15 min left"
+ },
+ {
+  "test": "recipient: 'is sharing live location' strip appears",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "movement (~200 m) updates the session document",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "recipient card map follows the new position",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "jitter below 25 m does NOT write to Firestore",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "recipient: tapping card opens map viewer with live status + Open in Maps",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no updates for >2.5 min \u2192 recipient told updates stopped (not shown as live)",
+  "passed": true,
+  "note": "No recent updates \u00b7 last seen 6:37 PM"
+ },
+ {
+  "test": "sender stops: session marked inactive immediately",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "recipient sees 'Live location ended'",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "after stop, GPS watch released and bar hidden",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "after stop: no further location written",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "automatic expiry: session stops itself and is marked inactive",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "page reload resumes an unexpired live session (stays visible to the user)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "permission denied: clear message, Send disabled, nothing sent",
+  "passed": true,
+  "note": "location_off\nLocation permission is blocked. Allow location for NetChat in your browser or phone settings, then try again."
+ }
+]
