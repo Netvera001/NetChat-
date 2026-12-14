@@ -3,7 +3,7 @@ const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
-import { LIMITS, validateMediaSelection, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile } from "./netchat-media.js";   // media selection / thumbnails / upload pool
+import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
@@ -55,6 +55,7 @@ let activeTargetUser = null;
 let activeConversationId = null;
 let activeChatData = null;
 const senderProfileCache = new Map();
+window.__ncNames = { get: (uid) => senderProfileCache.get(uid)?.userFullname || (activeTargetUser?.uid === uid ? activeTargetUser.userFullname : "") || "" };
 
 function createConversationId(userA, userB) {
   return [userA, userB].sort().join("_");
@@ -752,7 +753,7 @@ function listenToConversationMessages(conversationId) {
       const personalDue = !!(personalMs && sentAt && sentAt >= personalSince && sentAt + personalMs <= Date.now());
       if (personalDue && !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))) personalExpired.push(messageDoc.ref);
       return !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))
-        && !(expiryMs && expiryMs <= Date.now())
+        && !(expiryMs && expiryMs <= (window.NCMsg?.serverNow?.() ?? Date.now()))
         && !(clearedBeforeMs && sentAt && sentAt <= clearedBeforeMs)
         && !personalDue;
     });
@@ -816,7 +817,8 @@ function listenToConversationMessages(conversationId) {
       const replySender = replyTo?.senderId === myUid ? (window.netChatUserData?.userFullname || "You") : (messageProfiles.get(replyTo?.senderId)?.userFullname || replyTo?.senderName || "NetChat User");
       const plainReplyHTML = !isDeleted && replyTo ? `<div class="message-reply" data-reply-to="${escapeHTML(replyTo.messageId || "")}"><span class="material-symbols-outlined">reply</span><div class="message-reply-content"><small>${escapeHTML(replySender)}</small><p>${escapeHTML(replyTo.text || "Media message")}</p></div></div>` : "";
       const sref = replyTo?.statusRef;
-      const replyHTML = (!isDeleted && sref?.statusId)
+      const quoteReady = !isDeleted && !sref?.statusId && replyTo?.messageId && window.NCMsg;
+      const replyHTML = quoteReady ? window.NCMsg.quoteHTML(replyTo, myUid) : (!isDeleted && sref?.statusId)
         ? `<div class="message-reply status-reply" role="button" tabindex="0" data-status-id="${escapeHTML(sref.statusId)}" data-status-owner="${escapeHTML(sref.ownerUid || "")}"><span class="material-symbols-outlined">auto_stories</span><div class="message-reply-content"><small>Status${replyTo.senderId === myUid ? " · yours" : ""} · tap to view</small><p>${escapeHTML(replyTo.text || "Status")}</p></div>${sref.thumb && /^https?:/.test(sref.thumb) ? `<img class="status-reply-thumb" src="${escapeHTML(sref.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`
         : plainReplyHTML;
 
@@ -834,19 +836,21 @@ function listenToConversationMessages(conversationId) {
         if (isFailed || !url) return `<div class="chat-media-container is-broken"><span class="material-symbols-outlined">${isFailed ? "error" : "broken_image"}</span><span>${isFailed ? "Upload failed" : "Media unavailable"}</span></div>`;
         const shown = isVideo ? gridUrl(url, 520) : gridUrl(url, visualMedia.length === 1 ? 800 : 520);
         const showOverflowBadge = overflowCount > 0 && index === maxVisible - 1;
-        return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}"><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
+        return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}" data-raw-index="${mediaArray.indexOf(media)}"><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
       }).join("");
       const mediaHTML = visualMedia.length ? `<div class="chat-media-grid nx-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
       const attachmentsHTML = otherMedia.map((media, index) => media.resourceType === "audio" ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
       const pollHTML = !isDeleted && messageData.type === "poll" ? renderPollMessage(messageData, messageId) : "";
       const readButton = fullText.length > 500 ? `<button class="read-more-btn" data-message-id="${escapeHTML(messageId)}">${hasMore ? "Read more" : "Read less"}</button>` : "";
       const messageReactions = messageData.reactions || {};
-      const reactionChipsHTML = Object.entries(messageReactions).filter(([reactionUid]) => reactionUid && reactionUid !== "undefined").map(([reactionUid, emoji]) => `<button class="msg-reaction-chip ${reactionUid === myUid ? "mine" : ""}" data-react-uid="${escapeHTML(reactionUid)}">${escapeHTML(emoji)}</button>`).join("");
-      const reactionsHTML = reactionChipsHTML ? `<div class="msg-reactions">${reactionChipsHTML}</div>` : "";
+      const reactionChipsHTMLLegacy = Object.entries(messageReactions).filter(([reactionUid]) => reactionUid && reactionUid !== "undefined").map(([reactionUid, emoji]) => `<button class="msg-reaction-chip ${reactionUid === myUid ? "mine" : ""}" data-react-uid="${escapeHTML(reactionUid)}">${escapeHTML(emoji)}</button>`).join("");
+      const reactionsHTML = isDeleted ? "" : (window.NCMsg ? window.NCMsg.reactionsHTML(messageReactions, myUid) : (reactionChipsHTMLLegacy ? `<div class="msg-reactions">${reactionChipsHTMLLegacy}</div>` : ""));
+      const forwardedHTML = !isDeleted && messageData.forwarded ? `<div class="msg-forwarded"><span class="material-symbols-outlined">forward</span><span>Forwarded</span>${messageData.forwarded.fromName ? `<small>from ${escapeHTML(messageData.forwarded.fromUid === myUid ? "you" : messageData.forwarded.fromName)}</small>` : ""}</div>` : "";
+      const editedHTML = !isDeleted && messageData.edited ? `<span class="msg-edited" title="${messageData.editedAt?.toDate ? escapeHTML(messageData.editedAt.toDate().toLocaleString()) : "Edited"}">Edited</span>` : "";
       const sender = messageProfiles.get(messageData.senderId) || { uid: messageData.senderId, userFullname: "NetChat User", profileImage: "" };
       const groupAvatar = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-avatar sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}" aria-label="View ${escapeHTML(sender.userFullname)}"><img src="${escapeHTML(sender.profileImage || "default-avatar.png")}" alt=""></button>` : "";
       const senderName = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-name sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}">${escapeHTML(sender.userFullname)}</button>` : "";
-      const bubble = `<div class="msg-bubble">${senderName}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta"><span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
+      const bubble = `<div class="msg-bubble">${senderName}${forwardedHTML}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta">${editedHTML}<span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
       messagesHTML += `<div class="msg-row ${isOutgoing ? "outgoing" : "incoming"} ${isGroup && !isOutgoing ? "group-incoming" : ""}" data-message-id="${escapeHTML(messageId)}" data-sender-uid="${escapeHTML(messageData.senderId || "")}">${groupAvatar}${isGroup && !isOutgoing ? `<div class="msg-group-content">${bubble}</div>` : bubble}</div>`;
     });
 
@@ -855,7 +859,7 @@ function listenToConversationMessages(conversationId) {
     chatMessagesBody.innerHTML = welcomeHTML + (messagesHTML || `<div class="chat-empty-state"><span class="material-symbols-outlined">forum</span><b>No messages yet</b><p>Start the conversation with your first message.</p></div>`);
     optimisticRows.forEach((row) => chatMessagesBody.appendChild(row));
 
-    chatMessagesBody.querySelectorAll(".message-reply").forEach((replyElement) => {
+    chatMessagesBody.querySelectorAll(".message-reply:not(.nxq):not(.status-reply)").forEach((replyElement) => {
       replyElement.addEventListener("click", () => {
         const originalMessageId = replyElement.dataset.replyTo;
         if (!originalMessageId) return;
@@ -881,10 +885,7 @@ function listenToConversationMessages(conversationId) {
           const messageDoc = snapshot.docs.find((item) => item.id === messageRow.dataset.messageId);
           if (!messageDoc || messageDoc.data().type === "system") return;
           const data = messageDoc.data();
-          replyingToMessage = { id: messageDoc.id, text: data.text || data.poll?.question || "Media message", senderId: data.senderId, senderName: data.senderId === myUid ? (window.netChatUserData?.userFullname || "You") : (messageProfiles.get(data.senderId)?.userFullname || activeTargetUser?.userFullname || "NetChat User") };
-          const replyPreview = document.getElementById("replyPreview");
-          const replyPreviewText = document.getElementById("replyPreviewText");
-          if (replyPreview && replyPreviewText) { replyPreviewText.textContent = replyingToMessage.text; replyPreview.style.display = "flex"; }
+          startReplyTo(messageDoc.id);
         }
         isSwiping = false;
       });
@@ -904,18 +905,9 @@ function listenToConversationMessages(conversationId) {
     });
 
     const cancelReplyBtn = document.getElementById("cancelReplyBtn");
-    if (cancelReplyBtn) cancelReplyBtn.onclick = () => { replyingToMessage = null; const replyPreview = document.getElementById("replyPreview"); if (replyPreview) replyPreview.style.display = "none"; };
+    if (cancelReplyBtn) cancelReplyBtn.onclick = () => { replyingToMessage = null; paintReplyPreview(); };
 
-    chatMessagesBody.querySelectorAll(".msg-reaction-chip").forEach((chip) => {
-      chip.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        const ownerUid = chip.dataset.reactUid;
-        if (ownerUid !== myUid) return;
-        const rowEl = chip.closest(".msg-row");
-        const messageDoc = snapshot.docs.find((item) => item.id === rowEl?.dataset.messageId);
-        if (messageDoc) await updateDoc(messageDoc.ref, { [`reactions.${ownerUid}`]: deleteField() });
-      });
-    });
+    queueMicrotask(() => window.NCMsg?.afterRender());
 
     chatMessagesBody.querySelectorAll(".msg-bubble").forEach((bubble) => {
       let pressTimer = null;
@@ -924,7 +916,9 @@ function listenToConversationMessages(conversationId) {
         if (!targetId) return;
         const pointX = event.touches?.[0]?.clientX ?? event.clientX ?? window.innerWidth / 2;
         const pointY = event.touches?.[0]?.clientY ?? event.clientY ?? window.innerHeight / 2;
-        pressTimer = setTimeout(() => { pressTimer = null; openMessageActions(targetId, pointX, pointY); }, 480);
+        const tile = event.target?.closest?.(".chat-media-container[data-raw-index]");
+        const rawIndex = tile ? Number(tile.dataset.rawIndex) : undefined;
+        pressTimer = setTimeout(() => { pressTimer = null; openMessageActions(targetId, pointX, pointY, Number.isInteger(rawIndex) && rawIndex >= 0 ? rawIndex : undefined); }, 480);
       };
       const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
       bubble.addEventListener("touchstart", startPress, { passive: true });
@@ -1868,7 +1862,9 @@ messageInput?.addEventListener("keydown", (event) => {
   }
 });
 
-function uploadChatMediaToCloudinary(file, onProgress = null) {
+async function uploadChatMediaToCloudinary(file, onProgress = null) {
+  if (!file.type && mimeFor(file)) file = new File([file], file.name || "file", { type: mimeFor(file), lastModified: file.lastModified });
+  file = await prepareImageForUpload(file);          // photos are resized/compressed first: small, fast and under Cloudinary's size limit
   return new Promise((resolve, reject) => {
     if (!file.name) file = new File([file], `status-${Date.now()}.${file.type.startsWith("video/") ? "mp4" : "jpg"}`, { type: file.type || "image/jpeg" });
     const formData = new FormData();
@@ -1941,7 +1937,7 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
   row._visualFiles = shown;
   shown.forEach((file, i) => {
     const tile = row.querySelector(`.nx-pg-tile[data-fi="${i}"]`);
-    thumbFor(file).then((u) => { const img = tile?.querySelector("img"); if (img && u) { img.src = u; img.hidden = false; tile.classList.add("ready"); } });
+    thumbFor(file).then((u) => { const img = tile?.querySelector("img"); if (!img) return; img.onerror = () => { img.remove(); tile.classList.add("ready"); }; img.src = u || URL.createObjectURL(file); img.hidden = false; tile.classList.add("ready"); });
   });
   body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
   return row;
@@ -1957,7 +1953,7 @@ function setTileState(row, file, state, pct = 0) {
 async function sendMessagePayload(payload = {}) {
   const messageText = String(payload.text ?? messageInput.value).trim();
   const filesToUpload = [...(payload.files || selectedChatMedia)];
-  if (filesToUpload.filter((f) => f.type?.startsWith("image/")).length > MAX_PHOTOS_PER_SEND || filesToUpload.filter((f) => f.type?.startsWith("video/")).length > MAX_VIDEOS_PER_SEND) { toast(`You can send up to ${MAX_PHOTOS_PER_SEND} photos and ${MAX_VIDEOS_PER_SEND} videos at once.`); return false; }
+  { const check = validateMediaSelection([], filesToUpload); if (check.skipped > 0) { toast(check.message || "Too many files selected."); return false; } }
   const extra = payload.extra || {};
   const user = window.netChatAuthUser;
   // Channels reuse this exact composer: while a channel is open, the send is handed to the channel module (posts, not chat messages).
@@ -1992,15 +1988,14 @@ async function sendMessagePayload(payload = {}) {
   try { filesToUpload.forEach(validateChatFile); }
   catch (error) { toast(error.message || "This file cannot be sent"); return false; }
   const clientId = crypto.randomUUID();
-  const replyData = replyingToMessage ? { messageId: replyingToMessage.id, text: String(replyingToMessage.text || "").slice(0, 200), senderId: replyingToMessage.senderId, senderName: replyingToMessage.senderName } : null;
+  const replyData = replyingToMessage?.full ? replyingToMessage.full : replyingToMessage ? { messageId: replyingToMessage.id, text: String(replyingToMessage.text || "").slice(0, 200), senderId: replyingToMessage.senderId, senderName: replyingToMessage.senderName } : null;
   const optimistic = renderOptimisticMessage(clientId, messageText, filesToUpload, extra);
   const progress = optimistic?.querySelector(".send-progress");
   if (progress && filesToUpload.length) progress.hidden = false;
   sendMsgBtn.disabled = true;
   sendMsgBtn.setAttribute("aria-busy", "true");
   replyingToMessage = null;
-  const replyPreview = document.getElementById("replyPreview");
-  if (replyPreview) replyPreview.style.display = "none";
+  paintReplyPreview();
   messageInput.value = "";
   messageInput.dispatchEvent(new Event("input", { bubbles: true }));
   messageInput.style.height = "auto";
@@ -2058,7 +2053,7 @@ async function sendMessagePayload(payload = {}) {
     // when both apply, the EARLIER expiry wins. "After viewed" messages get their expiresAt when the recipient opens them.
     const ownExpiry = window.netChatTakeExpiry?.() || null;
     const convSeconds = conversationSnapshot.exists() ? Number(conversationSnapshot.data().disappearingSeconds) : 0;
-    const earliestExpiryMs = [convSeconds > 0 ? Date.now() + convSeconds * 1000 : 0, ownExpiry?.kind === "timed" ? Date.now() + ownExpiry.seconds * 1000 : 0].filter(Boolean).sort((a, b) => a - b)[0] || 0;
+    const earliestExpiryMs = [convSeconds > 0 ? (window.NCMsg?.serverNow?.() ?? Date.now()) + convSeconds * 1000 : 0, ownExpiry?.kind === "timed" ? (window.NCMsg?.serverNow?.() ?? Date.now()) + ownExpiry.seconds * 1000 : 0].filter(Boolean).sort((a, b) => a - b)[0] || 0;
     const messageRef = await addDoc(collection(conversationRef, "messages"), {
       clientId,
       senderId: user.uid,
@@ -4038,7 +4033,16 @@ function addChatMedia(incoming) {
 }
 window.netChatLimitMedia = (files) => validateMediaSelection([], files).accepted;
 chatImageInput?.addEventListener("click", () => { chatImageInput.value = ""; });
-chatGalleryInput?.addEventListener("click", () => { chatGalleryInput.value = ""; });   // reset lazily, right before the next pick
+chatGalleryInput?.addEventListener("click", (event) => {
+  // Browsers can't limit how many files their picker lets you tick, so: don't open it at all when the selection is full,
+  // and trim any over-selection immediately after the pick (see addChatMedia).
+  if (selectedChatMedia.length >= selectionCap(selectedChatMedia)) {
+    event.preventDefault();
+    toast(selectedChatMedia.some((f) => kindOfFile(f) === "video") ? `You can send up to ${LIMITS.mixedTotal} photos and videos together.` : `You can select up to ${LIMITS.images} images at a time.`);
+    return;
+  }
+  chatGalleryInput.value = "";   // reset lazily, right before the next pick
+});
 chatImageInput?.addEventListener("change", () => {
   const picked = Array.from(chatImageInput.files || []);
   if (!picked.length) return;
@@ -4067,7 +4071,7 @@ function renderChatMediaPreview() {
   chatMediaPreviewList.innerHTML = "";
   let counter = chatMediaPreview?.querySelector(".chat-media-count");
   if (chatMediaPreview && !counter) { counter = document.createElement("div"); counter.className = "chat-media-count"; chatMediaPreview.prepend(counter); }
-  if (counter) counter.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · max ${LIMITS.images} photos, ${LIMITS.videos} videos` : "";
+  if (counter) counter.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · up to ${selectionCap(selectedChatMedia)}` : "";
   
   selectedChatMedia.forEach((file) => {
     const item = document.createElement("div");
@@ -4077,7 +4081,11 @@ function renderChatMediaPreview() {
     const kind = kindOfFile(file);
     if (kind === "image" || kind === "video") {
       item.innerHTML = `<span class="nx-pg-skel"></span><img alt="" hidden>${kind === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}`;
-      thumbFor(file).then((u) => { const img = item.querySelector("img"); if (!img || !u) return; img.src = u; img.hidden = false; item.classList.add("ready"); });
+      thumbFor(file).then((u) => {
+        const img = item.querySelector("img"); if (!img) return;
+        img.onerror = () => { item.classList.add("ready", "no-preview"); img.remove(); item.insertAdjacentHTML("afterbegin", `<span class="nx-pg-fallback-icon"><span class="material-symbols-outlined">${kind === "video" ? "videocam" : "image"}</span></span>`); };
+        img.src = u || URL.createObjectURL(file); img.hidden = false; item.classList.add("ready");
+      });
     }
     
     const removeBtn = document.createElement("button");
@@ -4105,7 +4113,7 @@ function renderChatMediaPreview() {
       if (!selectedChatMedia.length) {
         chatMediaPreview.hidden = true;
       }
-      const c = chatMediaPreview?.querySelector(".chat-media-count"); if (c) c.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · max ${LIMITS.images} photos, ${LIMITS.videos} videos` : "";
+      const c = chatMediaPreview?.querySelector(".chat-media-count"); if (c) c.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · up to ${selectionCap(selectedChatMedia)}` : "";
     });
     
     item.appendChild(removeBtn);
@@ -4347,30 +4355,39 @@ function openMediaFeed(mediaList, senderName, messageId) {
   }).join("");
 
   // Attach click & long-press event listeners
+  const sourceDoc = (window.currentChatSnapshotDocs || []).find((d) => d.id === currentFeedMessageId);
+  const rawIndexOf = (index) => { const raw = sourceDoc?.data().media || []; const u = mediaList[index]?.url; const i = raw.findIndex((m) => m?.url === u); return i >= 0 ? i : undefined; };
   mediaFeedBody.querySelectorAll(".media-feed-item").forEach((item) => {
     const index = parseInt(item.dataset.index, 10);
+    const open = (x, y) => openMessageActions(currentFeedMessageId, x, y, rawIndexOf(index));
 
-    // Long Press Handler (Hold for reactions)
-    item.addEventListener("touchstart", (e) => {
-      longPressTimer = setTimeout(() => {
-        currentActionMessageId = currentFeedMessageId;
-        showReactionPopup(e.touches[0].clientX, e.touches[0].clientY);
-      }, 500);
-    });
-
+    // Long press (touch) or right-click (desktop): the same message menu, aimed at THIS image/video
+    item.addEventListener("touchstart", (e) => { longPressTimer = setTimeout(() => open(e.touches[0].clientX, e.touches[0].clientY), 500); }, { passive: true });
     item.addEventListener("touchend", () => clearTimeout(longPressTimer));
     item.addEventListener("touchmove", () => clearTimeout(longPressTimer));
+    item.addEventListener("contextmenu", (e) => { e.preventDefault(); open(e.clientX, e.clientY); });
+
+    const replyBtn = document.createElement("button");
+    replyBtn.type = "button"; replyBtn.className = "media-feed-reply"; replyBtn.setAttribute("aria-label", "Reply to this item");
+    replyBtn.innerHTML = `<span class="material-symbols-outlined">reply</span><span>Reply</span>`;
+    replyBtn.addEventListener("click", (e) => { e.stopPropagation(); mediaFeedModal.hidden = true; startReplyTo(currentFeedMessageId, rawIndexOf(index)); });
+    item.appendChild(replyBtn);
 
     // Tap Handler (Open Lightbox)
     item.addEventListener("click", (e) => {
-      // Don't open lightbox if clicking video controls
-      if (e.target.tagName.toLowerCase() === "video") return;
+      if (e.target.tagName.toLowerCase() === "video" || e.target.closest(".media-feed-reply")) return;
       openLightbox(index);
     });
   });
 
   mediaFeedModal.hidden = false;
 }
+window.netChatOpenMediaAt = (list, index, messageId) => {
+  const d = (window.currentChatSnapshotDocs || []).find((x) => x.id === messageId);
+  const who = d?.data().senderId === window.netChatAuthUser?.uid ? "You" : (senderProfileCache.get(d?.data().senderId)?.userFullname || activeTargetUser?.userFullname || "Media");
+  openMediaFeed(list, who, messageId);
+  setTimeout(() => mediaFeedBody.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "start" }), 80);
+};
 
 // Close Vertical Feed
 closeMediaFeedBtn?.addEventListener("click", () => {
@@ -4415,10 +4432,77 @@ function openLightbox(index) {
 
   lightboxMediaContent.innerHTML = isVideo
     ? `<video src="${escapeHTML(media.url)}" controls autoplay playsinline></video>`
-    : `<img src="${escapeHTML(media.url)}" alt="Full view">`;
+    : `<img src="${escapeHTML(media.url)}" alt="Full view" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'lb-missing',textContent:'This file is no longer available'}))">`;
 
   mediaLightboxModal.hidden = false;
+  paintLightbox();
 }
+/* ---- lightbox controls: star · forward · more · reactions · reply (all real actions) ---- */
+const lbMessageDoc = () => (window.currentChatSnapshotDocs || []).find((d) => d.id === currentFeedMessageId);
+function lbRawIndex() {
+  const raw = lbMessageDoc()?.data().media || [], url = currentFeedMedia[currentLightboxIndex]?.url;
+  const i = raw.findIndex((m) => m?.url === url); return i >= 0 ? i : undefined;
+}
+function paintLightbox() {
+  const d = lbMessageDoc(), uid = window.netChatAuthUser?.uid, on = !!(d && d.data().stars?.[uid] === true);
+  const star = document.getElementById("lbStarBtn"); star?.classList.toggle("on", on); star?.setAttribute("aria-pressed", String(on));
+  const prev = document.getElementById("lbPrev"), next = document.getElementById("lbNext");
+  if (prev) prev.hidden = currentFeedMedia.length < 2 || currentLightboxIndex <= 0;
+  if (next) next.hidden = currentFeedMedia.length < 2 || currentLightboxIndex >= currentFeedMedia.length - 1;
+  const isVideo = currentFeedMedia[currentLightboxIndex]?.resourceType === "video";
+  const input = document.getElementById("lightboxReplyInput"); if (input) input.placeholder = `Reply to this ${isVideo ? "video" : "photo"}…`;
+  const lbMenu = document.getElementById("lbMenu"); if (lbMenu) lbMenu.hidden = true;
+}
+function closeLightboxAll(alsoFeed = true) {
+  mediaLightboxModal.hidden = true; lightboxMediaContent.innerHTML = "";
+  document.getElementById("lbMenu").hidden = true;
+  if (alsoFeed && typeof mediaFeedModal !== "undefined") mediaFeedModal.hidden = true;
+}
+document.getElementById("lbStarBtn")?.addEventListener("click", async () => {
+  const d = lbMessageDoc(), uid = window.netChatAuthUser?.uid; if (!d || !uid) return;
+  const on = d.data().stars?.[uid] === true;
+  try { await updateDoc(d.ref, { [`stars.${uid}`]: !on }); toast(on ? "Star removed" : "Message starred"); setTimeout(paintLightbox, 150); }
+  catch (error) { console.error(error); toast("Could not save star."); }
+});
+document.getElementById("lbForwardBtn")?.addEventListener("click", () => {
+  if (!currentFeedMessageId) return;
+  if (window.NCMsg) window.NCMsg.openForward([currentFeedMessageId], { mediaIndex: lbRawIndex() });
+  else toast("Forwarding is still loading. Try again in a moment.");
+});
+const lbMenuEl = document.getElementById("lbMenu"), lbMoreBtn = document.getElementById("lbMoreBtn");
+lbMoreBtn?.addEventListener("click", (e) => { e.stopPropagation(); const open = lbMenuEl.hidden; lbMenuEl.hidden = !open; lbMoreBtn.setAttribute("aria-expanded", String(open)); });
+document.addEventListener("click", (e) => { if (lbMenuEl && !lbMenuEl.hidden && !e.target.closest("#lbMenu, #lbMoreBtn")) { lbMenuEl.hidden = true; lbMoreBtn?.setAttribute("aria-expanded", "false"); } });
+lbMenuEl?.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-lb]"); if (!b) return;
+  lbMenuEl.hidden = true; lbMoreBtn?.setAttribute("aria-expanded", "false");
+  const media = currentFeedMedia[currentLightboxIndex]; if (!media) return;
+  const act = b.dataset.lb;
+  if (act === "reply") { const raw = lbRawIndex(), id = currentFeedMessageId; closeLightboxAll(); startReplyTo(id, raw); }
+  else if (act === "save") {
+    const name = media.fileName || `netchat-${Date.now()}.${media.resourceType === "video" ? "mp4" : "jpg"}`;
+    try {
+      const res = await fetch(media.url); if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob(), url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); toast("Saved to your device");
+    } catch (error) { console.warn("save failed, opening instead", error); window.open(media.url.replace("/upload/", "/upload/fl_attachment/"), "_blank", "noopener"); }
+  } else if (act === "share") {
+    try { if (navigator.share) await navigator.share({ title: "NetChat", url: media.url }); else { await navigator.clipboard.writeText(media.url); toast("Link copied"); } }
+    catch (error) { if (error?.name !== "AbortError") toast("Could not share"); }
+  } else if (act === "show") { const id = currentFeedMessageId, raw = lbRawIndex(); closeLightboxAll(); setTimeout(() => window.NCMsg?.jumpTo(id, { mediaIndex: raw ?? -1 }), 150); }
+});
+document.querySelectorAll("#mediaLightboxModal .lb-react[data-emoji]").forEach((btn) => btn.addEventListener("click", () => {
+  if (!currentFeedMessageId) return; toggleMessageReaction(currentFeedMessageId, btn.dataset.emoji); btn.classList.add("pop"); setTimeout(() => btn.classList.remove("pop"), 350);
+}));
+document.getElementById("lbMoreEmoji")?.addEventListener("click", () => { if (typeof window.netChatPickEmoji === "function") window.netChatPickEmoji((emoji) => { if (emoji && currentFeedMessageId) toggleMessageReaction(currentFeedMessageId, emoji); }); });
+document.getElementById("lbEmojiBtn")?.addEventListener("click", () => { if (typeof window.netChatPickEmoji === "function") window.netChatPickEmoji((emoji) => { const i = document.getElementById("lightboxReplyInput"); if (i && emoji) { i.value += emoji; i.focus(); } }); });
+document.getElementById("lbPrev")?.addEventListener("click", () => openLightbox(currentLightboxIndex - 1));
+document.getElementById("lbNext")?.addEventListener("click", () => openLightbox(currentLightboxIndex + 1));
+document.addEventListener("keydown", (e) => {
+  if (mediaLightboxModal?.hidden) return;
+  if (e.key === "ArrowLeft") openLightbox(currentLightboxIndex - 1);
+  else if (e.key === "ArrowRight") openLightbox(currentLightboxIndex + 1);
+  else if (e.key === "Escape" && !document.querySelector(".nxm-overlay, .clippardy-keyboard-panel:not([hidden])")) { mediaLightboxModal.hidden = true; lightboxMediaContent.innerHTML = ""; }
+});
 
 closeLightboxBtn?.addEventListener("click", () => {
   mediaLightboxModal.hidden = true;
@@ -4488,6 +4572,46 @@ document.getElementById("chatMessagesBody")?.addEventListener("click", (e) => {
    NETCHAT UPGRADE PATCH — message actions, reactions,
    chat tools, global wiring
    ============================================================ */
+/* ---- reply to a specific message / attachment ---- */
+function paintReplyPreview() {
+  const rp = document.getElementById("replyPreview"), rt = document.getElementById("replyPreviewText");
+  if (!rp || !rt) return;
+  if (!replyingToMessage) { rp.style.display = "none"; rp.querySelector(".reply-preview-thumb")?.remove(); return; }
+  const info = replyingToMessage.full && window.NCMsg ? window.NCMsg.composerPreview(replyingToMessage.full) : { name: replyingToMessage.senderName || "NetChat user", html: escapeHTML(replyingToMessage.text || "Message"), thumb: "", label: "" };
+  const small = rp.querySelector(".reply-preview-content small"); if (small) small.textContent = `Replying to ${info.name}${info.label && info.label !== "Message" ? ` · ${info.label}` : ""}`;
+  rt.innerHTML = info.html;
+  rp.querySelector(".reply-preview-thumb")?.remove();
+  if (info.thumb) { const img = document.createElement("img"); img.className = "reply-preview-thumb"; img.alt = ""; img.src = info.thumb; img.onerror = () => img.remove(); rp.querySelector(".reply-preview-content")?.after(img); }
+  rp.style.display = "flex";
+}
+function startReplyTo(messageId, mediaIndex) {
+  const d = (window.currentChatSnapshotDocs || []).find((x) => x.id === messageId); if (!d) return;
+  const data = d.data(); if (data.deleted || data.type === "system") return;
+  const full = window.NCMsg?.replyFor(messageId, mediaIndex) || null;
+  const isOut = data.senderId === window.netChatAuthUser?.uid;
+  replyingToMessage = { id: messageId, text: (data.text || data.poll?.question || "Media message").slice(0, 200), senderId: data.senderId, senderName: full?.senderName || (isOut ? (window.netChatUserData?.userFullname || "You") : (senderProfileCache.get(data.senderId)?.userFullname || activeTargetUser?.userFullname || "NetChat User")), full };
+  paintReplyPreview();
+  setTimeout(() => messageInput?.focus(), 50);
+}
+window.netChatStartReply = startReplyTo;
+document.getElementById("chatMessagesBody")?.addEventListener("click", (event) => {
+  const badge = event.target.closest(".nxr-badge[data-react-open]");
+  if (badge) { event.stopPropagation(); const row = badge.closest(".msg-row"); if (row) window.NCMsg?.openReactionDetails(row.dataset.messageId, badge.dataset.reactOpen); return; }
+  const quote = event.target.closest(".nxq[data-reply-to]");
+  if (quote) {
+    event.stopPropagation();
+    const id = quote.dataset.replyTo, mi = Number(quote.dataset.replyMedia);
+    const thumb = event.target.closest(".nxq-thumb");
+    if (!id) return;
+    if (quote.dataset.replyState === "deleted") return toast("The original message was deleted.");
+    if (quote.dataset.replyState === "unavailable") return toast("The original message is no longer available.");
+    window.NCMsg?.jumpTo(id, { mediaIndex: mi, openMedia: !!thumb && mi >= 0 });
+  }
+}, true);
+document.getElementById("chatMessagesBody")?.addEventListener("keydown", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".nxq")) { event.preventDefault(); event.target.click(); }
+});
+
 let currentActionMessageId = null;
 let msgActionBackdrop = null;
 let msgActionSheet = null;
@@ -4497,9 +4621,10 @@ let messageIdForReaction = null;
 function ensureMsgActionSheet() {
   if (msgActionBackdrop) return;
   msgActionBackdrop = document.createElement("div");
-  msgActionBackdrop.style.cssText = "position:fixed;inset:0;background:rgba(4,7,12,.62);backdrop-filter:blur(3px);z-index:2900;display:none;align-items:center;justify-content:center;padding:24px;";
+  msgActionBackdrop.style.cssText = "position:fixed;inset:0;background:rgba(4,7,12,.62);backdrop-filter:blur(3px);z-index:12000;display:none;align-items:center;justify-content:center;padding:24px;";
   msgActionSheet = document.createElement("div");
   msgActionSheet.style.cssText = "width:100%;max-width:320px;background:rgba(16,21,33,.97);border:1px solid rgba(255,255,255,.08);border-radius:22px;padding:10px;display:flex;flex-direction:column;gap:2px;box-shadow:0 24px 70px rgba(0,0,0,.6);";
+  msgActionSheet.className = "nxm-actions";
   msgActionBackdrop.appendChild(msgActionSheet);
   msgActionBackdrop.addEventListener("click", (e) => { if (e.target === msgActionBackdrop) closeMessageActions(); });
   document.body.appendChild(msgActionBackdrop);
@@ -4515,77 +4640,56 @@ function msgActionButton(label, iconName, danger, onClick) {
   return btn;
 }
 
-function openMessageActions(messageId, x, y) {
+function openMessageActions(messageId, x, y, mediaIndex) {
   const docs = window.currentChatSnapshotDocs || [];
   const messageDoc = docs.find((d) => d.id === messageId);
   if (!messageDoc) return;
   const messageData = messageDoc.data();
-  if (messageData.deleted) return;
+  if (messageData.deleted || messageData.type === "system") return;
   currentActionMessageId = messageId;
   ensureMsgActionSheet();
   const myUid = window.netChatAuthUser?.uid;
   const isOutgoing = messageData.senderId === myUid;
   msgActionSheet.innerHTML = "";
+  const NC = window.NCMsg;
+  const group = (label) => { const h = document.createElement("div"); h.className = "nxm-actions-label"; h.textContent = label; msgActionSheet.appendChild(h); };
+  const divider = () => { const h = document.createElement("div"); h.className = "nxm-actions-div"; msgActionSheet.appendChild(h); };
+  const sub = Number.isInteger(mediaIndex) && messageData.media?.[mediaIndex] ? ` (${(NC?.core.KIND_LABEL[NC.core.mediaKind(messageData.media[mediaIndex])] || "item").toLowerCase()})` : "";
 
-  msgActionSheet.appendChild(msgActionButton("Reply", "reply", false, () => {
-    closeMessageActions();
-    replyingToMessage = {
-      id: messageId,
-      text: (messageData.text || "").slice(0, 200),
-      senderId: messageData.senderId,
-      senderName: isOutgoing ? (window.netChatUserData?.userFullname || "You") : (senderProfileCache.get(messageData.senderId)?.userFullname || activeTargetUser?.userFullname || "NetChat User")
-    };
-    const rp = document.getElementById("replyPreview");
-    const rt = document.getElementById("replyPreviewText");
-    if (rp && rt) { rt.textContent = messageData.text || "Media"; rp.style.display = "flex"; }
-    setTimeout(() => messageInput?.focus(), 50);
-  }));
+  // React: quick row + "+" opens the existing emoji picker
+  if (NC) { const row = document.createElement("div"); row.className = "nxr-menu-row"; row.innerHTML = NC.reactionBarHTML(messageId); NC.wireReactionBar(row, messageId, closeMessageActions); msgActionSheet.appendChild(row); }
 
+  msgActionSheet.appendChild(msgActionButton("Reply" + sub, "reply", false, () => { closeMessageActions(); startReplyTo(messageId, mediaIndex); }));
+  if (NC?.canForward(messageData)) msgActionSheet.appendChild(msgActionButton("Forward", "forward", false, () => { closeMessageActions(); NC.openForward([messageId]); }));
   if (messageData.text) {
     msgActionSheet.appendChild(msgActionButton("Copy text", "content_copy", false, async () => {
       closeMessageActions();
-      try { await navigator.clipboard.writeText(messageData.text); toast("Copied to clipboard"); } catch {}
+      try { await navigator.clipboard.writeText(messageData.text); toast("Copied to clipboard"); } catch { toast("Couldn't copy"); }
     }));
   }
+  if (NC?.canEdit(messageData)) msgActionSheet.appendChild(msgActionButton("Edit", "edit", false, () => { closeMessageActions(); NC.openEditor(messageId); }));
+  if (NC?.canForward(messageData)) msgActionSheet.appendChild(msgActionButton("Select messages", "checklist", false, () => { closeMessageActions(); NC.startSelection(messageId); }));
 
+  divider();
   if (window.netChatPinActions) {
     const pinAct = window.netChatPinActions(messageId, messageData);
     if (pinAct) msgActionSheet.appendChild(msgActionButton(pinAct.label, pinAct.icon, false, () => { closeMessageActions(); pinAct.run(); }));
   }
-
   if (messageData.text && !isOutgoing) {
-    msgActionSheet.appendChild(msgActionButton("Translate", "translate", false, () => {
-      closeMessageActions();
-      window.netChatTranslate?.(messageId, messageData.text);
-    }));
+    msgActionSheet.appendChild(msgActionButton("Translate", "translate", false, () => { closeMessageActions(); window.netChatTranslate?.(messageId, messageData.text); }));
   }
-
-  const isStarredByMe = messageData.stars?.[myUid] === true ||
-    (Array.isArray(messageData.starredBy) && messageData.starredBy.includes(myUid));
+  const isStarredByMe = messageData.stars?.[myUid] === true || (Array.isArray(messageData.starredBy) && messageData.starredBy.includes(myUid));
   msgActionSheet.appendChild(msgActionButton(isStarredByMe ? "Remove star" : "Star message", "star", false, async () => {
     closeMessageActions();
-    try {
-      await updateDoc(messageDoc.ref, { [`stars.${myUid}`]: !isStarredByMe });
-      toast(isStarredByMe ? "Star removed" : "Message starred");
-    } catch (error) { console.error(error); toast("Could not save star. Check Firestore rules."); }
+    try { await updateDoc(messageDoc.ref, { [`stars.${myUid}`]: !isStarredByMe }); toast(isStarredByMe ? "Star removed" : "Message starred"); }
+    catch (error) { console.error(error); toast("Could not save star. Check Firestore rules."); }
   }));
 
-  msgActionSheet.appendChild(msgActionButton("React", "add_reaction", false, () => {
-    closeMessageActions();
-    showNxReactionBar(messageId, x, y);
-  }));
-
+  divider();
   if (isOutgoing) {
-    msgActionSheet.appendChild(msgActionButton("Delete for everyone", "delete", true, () => {
-      closeMessageActions();
-      deleteMessageForEveryone(messageDoc.ref);
-    }));
+    msgActionSheet.appendChild(msgActionButton("Delete for everyone", "delete", true, () => { closeMessageActions(); deleteMessageForEveryone(messageDoc.ref); }));
   }
-
-  msgActionSheet.appendChild(msgActionButton("Delete for me", "delete_sweep", true, () => {
-    closeMessageActions();
-    deleteMessageForMe(messageDoc.ref, messageId);
-  }));
+  msgActionSheet.appendChild(msgActionButton("Delete for me", "delete_sweep", true, () => { closeMessageActions(); deleteMessageForMe(messageDoc.ref, messageId); }));
 
   msgActionBackdrop.style.display = "flex";
 }
@@ -4666,19 +4770,8 @@ function hideNxReactionBar() {
 
 async function toggleMessageReaction(messageId, emoji) {
   if (!messageId || !emoji) return;
-  const docs = window.currentChatSnapshotDocs || [];
-  const messageDoc = docs.find((d) => d.id === messageId);
-  if (!messageDoc) return;
-  const myUid = window.netChatAuthUser.uid;
-  try {
-    if (messageDoc.data().reactions?.[myUid] === emoji) {
-      await updateDoc(messageDoc.ref, { [`reactions.${myUid}`]: deleteField() });
-    } else {
-      await updateDoc(messageDoc.ref, { [`reactions.${myUid}`]: emoji });
-    }
-  } catch (error) {
-    console.error("Reaction failed:", error);
-  }
+  if (window.NCMsg) return window.NCMsg.react(messageId, emoji);   // one reaction per user: same emoji removes, another replaces
+  toast("Reactions are still loading. Try again in a moment.");
 }
 
 /* ---- chat dropdown tools (clear chat, search, media, etc.) ---- */
@@ -5083,14 +5176,17 @@ document.querySelector("#userProfileModal .copy-icon")?.addEventListener("click"
   try { await navigator.clipboard.writeText(id); toast("NetChat ID copied ✦"); } catch { toast(id); }
 });
 
-/* ---- lightbox reply input actually sends the message ---- */
-document.getElementById("lightboxReplyInput")?.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
-  const text = event.target.value.trim();
-  if (!text || !messageInput) return;
-  event.target.value = "";
-  document.getElementById("mediaLightboxModal").hidden = true;
+/* ---- lightbox reply: sends a reply that points at THIS photo/video ---- */
+document.getElementById("lightboxReplyForm")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = document.getElementById("lightboxReplyInput"), text = input.value.trim();
+  if (!text || !messageInput || !currentFeedMessageId) return;
+  const raw = lbRawIndex(), id = currentFeedMessageId;
+  input.value = "";
+  closeLightboxAll();
+  startReplyTo(id, raw);
   messageInput.value = text;
+  messageInput.dispatchEvent(new Event("input", { bubbles: true }));
   sendMsgBtn?.click();
 });
 
@@ -5105,15 +5201,13 @@ const moreReactionsBtn = document.getElementById("moreReactionsBtn");
 if (moreReactionsBtn) moreReactionsBtn.addEventListener("click", () => {
   const messageId = currentFeedMessageId || currentActionMessageId;
   if (!messageId) return toast("Open a message first");
-  const emoji = prompt("Enter a reaction emoji (for example 🔥, 🎉, 😍, 👏):", "🔥");
-  if (!emoji || !emoji.trim()) return;
-  toggleMessageReaction(messageId, emoji.trim().slice(0, 8));
   hideReactionPopup();
+  if (typeof window.netChatPickEmoji === "function") window.netChatPickEmoji((emoji) => { if (emoji) toggleMessageReaction(messageId, emoji); });   // the existing NetChat emoji picker
 });
 
 /* ---- Esc closes message action sheet / reaction bar ---- */
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeMessageActions(); hideNxReactionBar(); }
+  if (e.key === "Escape") { closeMessageActions(); hideNxReactionBar(); window.NCMsg?.closeReactionBar(); }
 });
 
 

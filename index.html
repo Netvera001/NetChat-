@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="netchat-suite.css?v=20261210e">
 <link rel="stylesheet" href="netchat-advanced.css?v=20261211a">
 <link rel="stylesheet" href="netchat-polish.css?v=20261212b">
+<link rel="stylesheet" href="netchat-messaging.css?v=20261214a">
   <link rel="stylesheet" href="voice-note-fix.css?v=20261111a">
   
   <link rel="stylesheet" href="vera.css?v=20261111a">
@@ -1223,46 +1224,56 @@
 <!-- ============================================================
      2. FULL-SCREEN LIGHTBOX GALLERY (SWIPE LEFT / RIGHT)
      ============================================================ -->
-<div id="mediaLightboxModal" class="media-lightbox-modal" hidden>
-  <!-- Lightbox Header Bar -->
+<div id="mediaLightboxModal" class="media-lightbox-modal" hidden role="dialog" aria-modal="true" aria-label="Photo and video viewer">
   <div class="lightbox-header">
-    <button type="button" id="closeLightboxBtn" class="media-feed-icon-btn">
+    <button type="button" id="closeLightboxBtn" class="media-feed-icon-btn" aria-label="Back">
       <span class="material-symbols-outlined">arrow_back</span>
     </button>
     <div class="lightbox-title-wrapper">
       <h3 id="lightboxSenderName">Media</h3>
-      <span id="lightboxTimestamp" class="lightbox-timestamp">Just now</span>
+      <span id="lightboxTimestamp" class="lightbox-timestamp"></span>
     </div>
     <div class="lightbox-header-actions">
-      <button type="button" class="media-feed-icon-btn">
+      <button type="button" id="lbStarBtn" class="media-feed-icon-btn" aria-label="Star message" aria-pressed="false">
         <span class="material-symbols-outlined">star</span>
       </button>
-      <button type="button" class="media-feed-icon-btn">
+      <button type="button" id="lbForwardBtn" class="media-feed-icon-btn" aria-label="Forward this item">
         <span class="material-symbols-outlined">forward</span>
       </button>
-      <button type="button" class="media-feed-icon-btn">
+      <button type="button" id="lbMoreBtn" class="media-feed-icon-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false">
         <span class="material-symbols-outlined">more_vert</span>
       </button>
     </div>
+    <div id="lbMenu" class="lb-menu" role="menu" hidden>
+      <button type="button" role="menuitem" data-lb="reply"><span class="material-symbols-outlined">reply</span>Reply</button>
+      <button type="button" role="menuitem" data-lb="save"><span class="material-symbols-outlined">download</span>Save to device</button>
+      <button type="button" role="menuitem" data-lb="share"><span class="material-symbols-outlined">share</span>Share</button>
+      <button type="button" role="menuitem" data-lb="show"><span class="material-symbols-outlined">visibility</span>Show in chat</button>
+    </div>
   </div>
 
-  <!-- Main Image / Video Viewport -->
   <div id="lightboxViewport" class="lightbox-viewport">
-    <div id="lightboxMediaContent" class="lightbox-media-content">
-      <!-- Active full-screen image/video gets rendered here -->
-    </div>
+    <button type="button" id="lbPrev" class="lb-nav prev" aria-label="Previous"><span class="material-symbols-outlined">chevron_left</span></button>
+    <div id="lightboxMediaContent" class="lightbox-media-content"></div>
+    <button type="button" id="lbNext" class="lb-nav next" aria-label="Next"><span class="material-symbols-outlined">chevron_right</span></button>
   </div>
 
-  <!-- Bottom Reply Bar -->
   <div class="lightbox-bottom-bar">
-    <div class="lightbox-input-wrapper">
-      <input type="text" id="lightboxReplyInput" placeholder="Reply..." />
-      <button type="button" class="lightbox-emoji-btn" data-emoji="❤️">❤️</button>
-      <button type="button" class="lightbox-emoji-btn" data-emoji="🙏">🙏</button>
-      <button type="button" class="lightbox-sticker-btn">
-        <span class="material-symbols-outlined">add_reaction</span>
-      </button>
+    <div class="lb-reactions" aria-label="React">
+      <button type="button" class="lb-react" data-emoji="❤️" aria-label="Love">❤️</button>
+      <button type="button" class="lb-react" data-emoji="😂" aria-label="Laugh">😂</button>
+      <button type="button" class="lb-react" data-emoji="😮" aria-label="Wow">😮</button>
+      <button type="button" class="lb-react" data-emoji="🙏" aria-label="Thanks">🙏</button>
+      <button type="button" class="lb-react" data-emoji="👍" aria-label="Like">👍</button>
+      <button type="button" class="lb-react plus" id="lbMoreEmoji" aria-label="More reactions"><span class="material-symbols-outlined">add_reaction</span></button>
     </div>
+    <form id="lightboxReplyForm" class="lb-form" autocomplete="off">
+      <div class="lb-pill">
+        <button type="button" id="lbEmojiBtn" class="lb-pill-btn" aria-label="Emoji"><span class="material-symbols-outlined">mood</span></button>
+        <input type="text" id="lightboxReplyInput" placeholder="Reply…" maxlength="1000" enterkeyhint="send">
+      </div>
+      <button type="submit" class="lb-send" aria-label="Send reply"><span class="material-symbols-outlined">send</span></button>
+    </form>
   </div>
 </div>
 
@@ -1277,6 +1288,7 @@
 <script type="module" src="netchat-features.js?v=20261210e"></script>
 <script type="module" src="netchat-devices.js?v=20261211a"></script>
 <script type="module" src="netchat-backup.js?v=20261211a"></script>
+<script type="module" src="netchat-messaging.js?v=20261214a"></script>
 <script type="module" src="netchat-growth.js?v=20261209a"></script>
 <script type="module" src="netchat-voice-status.js?v=20261209a"></script>
 <script type="module" src="netchat-pins.js?v=20261209a"></script>

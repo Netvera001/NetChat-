@@ -166,6 +166,80 @@ service cloud.firestore {
             || request.time < poll.get('closesAt', null));
     }
 
+    // ---- MESSAGING FEATURES: reactions, edit, forward, reply, disappearing ----
+    function validOwnReaction() {
+      // one emoji per user (the map key IS the user); the value must be a short non-empty string
+      let after = request.resource.data.get('reactions', {});
+      return !after.keys().hasAny([actor()])
+        || (after[actor()] is string && after[actor()].size() > 0 && after[actor()].size() <= 16);
+    }
+    function validReplyTo(r) {
+      return r is map
+        && r.keys().hasOnly(['messageId', 'id', 'chatId', 'senderId', 'senderName', 'text', 'type', 'mediaIndex', 'thumb', 'fileName', 'mime', 'size', 'statusRef'])
+        && r.get('messageId', '') is string && r.get('messageId', '').size() <= 128
+        && r.get('chatId', '') is string && r.get('chatId', '').size() <= 200
+        && r.get('senderId', '') is string && r.get('senderId', '').size() <= 128
+        && r.get('senderName', '') is string && r.get('senderName', '').size() <= 120
+        && r.get('text', '') is string && r.get('text', '').size() <= 400
+        && r.get('type', 'text') in ['text', 'image', 'video', 'audio', 'voice', 'document', 'poll', 'link', 'other']
+        && r.get('mediaIndex', 0) is int && r.get('mediaIndex', 0) >= 0 && r.get('mediaIndex', 0) < 100
+        && r.get('thumb', '') is string && r.get('thumb', '').size() <= 700
+        && r.get('fileName', '') is string && r.get('fileName', '').size() <= 200
+        && r.get('mime', '') is string && r.get('mime', '').size() <= 120
+        && (!r.keys().hasAny(['size']) || (r['size'] is number && r['size'] >= 0));
+    }
+    function validForwarded(f) {
+      return f is map
+        && f.keys().hasOnly(['fromUid', 'fromName', 'chatId', 'messageId', 'originalAt'])
+        && f.get('fromUid', '') is string && f.get('fromUid', '').size() > 0 && f.get('fromUid', '').size() <= 128
+        && f.get('fromName', '') is string && f.get('fromName', '').size() <= 120
+        && f.get('chatId', '') is string && f.get('chatId', '').size() <= 200
+        && f.get('messageId', '') is string && f.get('messageId', '').size() <= 128
+        && (!f.keys().hasAny(['originalAt']) || f.originalAt is number);
+    }
+    // Expiry of a NEW message in a chat with a chat-wide disappearing timer: it is required, and it can never be set
+    // further ahead than the chat's timer (+5 min for clock skew). A shorter value only shortens that message's life.
+    function expiryAllowedFor(conversationId) {
+      let d = request.resource.data;
+      let chat = chatExists(conversationId) ? chatData(conversationId) : {};
+      let sec = chat.get('disappearingSeconds', 0);
+      return d.get('type', '') == 'system'
+        ? !d.keys().hasAny(['expiresAt'])
+        : (sec is number && sec > 0)
+        ? (d.get('expiresAt', null) is timestamp
+            && d.expiresAt <= request.time + duration.value(int(sec), 's') + duration.value(5, 'm'))
+        : (!d.keys().hasAny(['expiresAt']) || d.get('expiryKind', '') == 'timed');
+    }
+    function editOk() {
+      let d = request.resource.data;
+      return resource.data.senderId == actor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'edited', 'editedAt'])
+        && resource.data.get('deleted', false) != true
+        && !(resource.data.get('type', '') in ['poll', 'system'])
+        && resource.data.get('media', []).size() == 0
+        && !resource.data.keys().hasAny(['forwarded'])
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 4000
+        && d.get('edited', false) == true
+        && d.editedAt == request.time;
+    }
+    function deleteForEveryoneOk() {
+      let d = request.resource.data;
+      return resource.data.senderId == actor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'text', 'media', 'reactions'])
+        && d.get('deleted', false) == true
+        && d.get('text', '') == ''
+        && d.get('media', []).size() == 0;
+    }
+    function removeMediaOk() {
+      let d = request.resource.data;
+      return resource.data.senderId == actor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['media', 'deleted'])
+        && d.get('media', []) is list
+        && d.get('media', []).size() < resource.data.get('media', []).size()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['deleted'])
+            || (d.deleted == true && d.get('media', []).size() == 0));
+    }
+
     // ---- ADVANCED POLLS (Feature 8) ----
     // Public polls keep the original shape (message.pollVotes.<uid>). ANONYMOUS polls never store a voter
     // identity in the message document: each voter writes a private ballot at
@@ -1111,8 +1185,12 @@ service cloud.firestore {
           && request.resource.data.senderId == actor()
           && request.resource.data.keys().hasOnly([
             'senderId', 'text', 'media', 'timestamp', 'status', 'replyTo',
-            'expiresAt', 'type', 'poll', 'pollVotes', 'pollCounts', 'pollVoters', 'clientId', 'broadcast', 'expiryKind', 'viewTimer'
+            'expiresAt', 'type', 'poll', 'pollVotes', 'pollCounts', 'pollVoters', 'clientId', 'broadcast', 'expiryKind', 'viewTimer', 'forwarded'
           ])
+          && (request.resource.data.get('replyTo', null) == null || validReplyTo(request.resource.data.replyTo))
+          && (!request.resource.data.keys().hasAny(['forwarded'])
+              || (validForwarded(request.resource.data.forwarded) && request.resource.data.get('type', '') != 'poll'))
+          && expiryAllowedFor(conversationId)
           // Individual message expiration (separate from conversation-wide disappearing messages).
           && (!request.resource.data.keys().hasAny(['expiryKind', 'viewTimer'])
             || (request.resource.data.get('expiryKind', '') in ['timed', 'viewed']
@@ -1154,12 +1232,17 @@ service cloud.firestore {
         allow update: if isChatParticipant(conversationId)
           && directChatAllowsMessage(conversationId)
           && (
+            // The sender can only: edit text (editOk), delete for everyone, remove an attachment, or update delivery status.
+            // The sender can NOT extend expiresAt, change senderId/timestamp, or rewrite a message into something else.
+            editOk()
+            ||
+            deleteForEveryoneOk()
+            ||
+            removeMediaOk()
+            ||
             (
               resource.data.senderId == actor()
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'text', 'media', 'edited', 'editedAt', 'deleted',
-                'reactions', 'expiresAt', 'status', 'readAt', 'deliveredAt'
-              ])
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readAt', 'deliveredAt'])
             )
             ||
             (
@@ -1186,7 +1269,9 @@ service cloud.firestore {
             ||
             (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+              && resource.data.get('deleted', false) != true
               && ownMapKeyChanged('reactions')
+              && validOwnReaction()
             )
             ||
             (

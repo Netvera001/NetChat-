@@ -9,7 +9,7 @@
  * Upload:     runPool(items, worker, 3) uploads three files at a time.  uploadCache remembers finished uploads per File so
  *             "Retry" re-sends only the files that failed.
  */
-export const LIMITS = { images: 50, videos: 10, total: 50, videoMB: 100 };
+export const LIMITS = { images: 50, videos: 10, mixedTotal: 23, videoMB: 100, total: 50 };   // images only: up to 50 · with any video: up to 23 items in total
 export const uploadCache = new WeakMap();           // File -> uploaded media object
 const thumbs = new WeakMap();                       // File -> Promise<string blobURL>
 const thumbUrls = new WeakMap();                    // File -> blobURL (once ready)
@@ -19,28 +19,41 @@ const isVid = (f) => /^video\//.test(f.type) || /\.(mp4|mov|webm|mkv|3gp)$/i.tes
 export const kindOfFile = (f) => (isVid(f) ? "video" : isImg(f) ? "image" : "other");
 
 export function validateMediaSelection(existing = [], incoming = []) {
-  const kept = [...existing];
-  let images = kept.filter((f) => kindOfFile(f) === "image").length, videos = kept.filter((f) => kindOfFile(f) === "video").length;
-  const rej = { images: 0, videos: 0, total: 0, size: 0 };
-  const seen = new Set(kept.map((f) => `${f.name}|${f.size}|${f.lastModified}`));
+  const rej = { images: 0, videos: 0, mixed: 0, size: 0, duplicate: 0 };
+  const seen = new Set(existing.map((f) => `${f.name}|${f.size}|${f.lastModified}`));
+  const fresh = [];
   for (const f of incoming) {
     const sig = `${f.name}|${f.size}|${f.lastModified}`;
-    if (seen.has(sig)) continue;                                           // the same file picked twice
-    const k = kindOfFile(f);
-    if (k === "video" && f.size > LIMITS.videoMB * 1048576) { rej.size++; continue; }
-    if (k === "image" && images >= LIMITS.images) { rej.images++; continue; }
-    if (k === "video" && videos >= LIMITS.videos) { rej.videos++; continue; }
-    if (kept.length >= LIMITS.total) { rej.total++; continue; }
-    kept.push(f); seen.add(sig); if (k === "image") images++; else if (k === "video") videos++;
+    if (seen.has(sig)) { rej.duplicate++; continue; }                         // the same file picked twice
+    seen.add(sig);
+    if (kindOfFile(f) === "video" && f.size > LIMITS.videoMB * 1048576) { rej.size++; continue; }
+    fresh.push(f);
   }
+  const pool = [...existing, ...fresh];
+  const videos = pool.filter((f) => kindOfFile(f) === "video"), hasVideo = videos.length > 0;
+  const cap = hasVideo ? LIMITS.mixedTotal : LIMITS.images;
+  // Which files survive: existing ones are never dropped; new ones fill what is left. In a mixed selection videos are kept first.
+  const keep = new Set(existing);
+  let room = cap - existing.length, vRoom = LIMITS.videos - existing.filter((f) => kindOfFile(f) === "video").length;
+  const order = hasVideo ? [...fresh.filter((f) => kindOfFile(f) === "video"), ...fresh.filter((f) => kindOfFile(f) !== "video")] : fresh;
+  for (const f of order) {
+    const k = kindOfFile(f);
+    if (k === "video" && vRoom <= 0) { rej.videos++; continue; }
+    if (k === "image" && !hasVideo && existing.filter((x) => kindOfFile(x) === "image").length + [...keep].filter((x) => !existing.includes(x) && kindOfFile(x) === "image").length >= LIMITS.images) { rej.images++; continue; }
+    if (room <= 0) { if (hasVideo) rej.mixed++; else rej.images++; continue; }
+    keep.add(f); room--; if (k === "video") vRoom--;
+  }
+  const accepted = pool.filter((f) => keep.has(f));
   const msgs = [];
   if (rej.images) msgs.push(`You can select up to ${LIMITS.images} images at a time.`);
+  if (rej.mixed) msgs.push(`When videos are included you can send up to ${LIMITS.mixedTotal} photos and videos together.`);
   if (rej.videos) msgs.push(`You can select up to ${LIMITS.videos} videos at a time.`);
-  if (rej.total) msgs.push(`You can send up to ${LIMITS.total} photos and videos together.`);
   if (rej.size) msgs.push(`Videos must be smaller than ${LIMITS.videoMB} MB.`);
-  const skipped = rej.images + rej.videos + rej.total + rej.size;
-  return { accepted: kept, added: kept.length - existing.length, skipped, message: msgs.join(" "), counts: { images, videos } };
+  const skipped = rej.images + rej.videos + rej.mixed + rej.size;
+  return { accepted, added: accepted.length - existing.length, skipped, message: msgs.join(" "), counts: { images: accepted.filter((f) => kindOfFile(f) === "image").length, videos: accepted.filter((f) => kindOfFile(f) === "video").length }, cap: accepted.some((f) => kindOfFile(f) === "video") ? LIMITS.mixedTotal : LIMITS.images };
 }
+/** Maximum items for a selection like this one (used to stop the picker from opening when it is already full). */
+export const selectionCap = (files) => (files.some((f) => kindOfFile(f) === "video") ? LIMITS.mixedTotal : LIMITS.images);
 export const describeCounts = (files) => {
   const i = files.filter((f) => kindOfFile(f) === "image").length, v = files.filter((f) => kindOfFile(f) === "video").length;
   return [i ? `${i} photo${i === 1 ? "" : "s"}` : "", v ? `${v} video${v === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
@@ -114,4 +127,31 @@ export function gridUrl(url, w = 520) {
 export function blurUrl(url) {
   const m = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/.exec(url || "");
   return m ? `${m[1]}w_32,q_20,e_blur:600/${m[2]}` : "";
+}
+
+/* ---------- compress photos before upload (phone photos are 4–12 MB; Cloudinary's free limit is 10 MB) ---------- */
+const compressed = new WeakMap();
+const MAX_SIDE = 1920;
+export async function prepareImageForUpload(file) {
+  if (compressed.has(file)) return compressed.get(file);
+  const type = file.type || "";
+  const skip = kindOfFile(file) !== "image" || /gif|svg/i.test(type) || /\.(gif|svg)$/i.test(file.name || "") || file.size < 600 * 1024;
+  let out = file;
+  if (!skip && typeof createImageBitmap === "function") {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+      const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
+      if (blob && blob.size > 0 && blob.size < file.size) out = new File([blob], (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg", lastModified: file.lastModified });
+    } catch (_) { /* undecodable (e.g. HEIC in this browser): upload the original */ }
+  }
+  compressed.set(file, out); return out;
+}
+/** MIME type for upload even when the picker reported none. */
+export function mimeFor(file) {
+  if (file.type) return file.type;
+  const ext = ((file.name || "").split(".").pop() || "").toLowerCase();
+  return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", heic: "image/heic", heif: "image/heif", avif: "image/avif", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska", "3gp": "video/3gpp", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", wav: "audio/wav", pdf: "application/pdf" })[ext] || "";
 }

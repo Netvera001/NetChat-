@@ -39,11 +39,26 @@
   };
 
   /* ---------------- Live appearance appliers ---------------- */
-  const THEMES = {
-    midnight: "#0b0f17",
-    abyss:    "#000000",
-    aurora:   "#100c26"
-  };
+  /* App background themes. The colour is the base; the matching gradient / glass artwork for each id lives in
+     netchat-polish.css under html[data-nx-theme="<id>"]. */
+  const BG_THEMES = [
+    { id:"midnight",   label:"Midnight Neon",   desc:"Signature dark — cyan & violet",        base:"#0b0f17", sw:"linear-gradient(135deg,#0b0f17 55%,#00f0ff)" },
+    { id:"abyss",      label:"Abyss",           desc:"Pure black — OLED friendly",            base:"#000000", sw:"linear-gradient(135deg,#000 60%,#334155)" },
+    { id:"aurora",     label:"Aurora",          desc:"Deep indigo with soft glow",            base:"#100c26", sw:"linear-gradient(135deg,#16123a 55%,#9d4edd)" },
+    { id:"neon",       label:"Neon Dark",       desc:"Black with a cyan & magenta neon grid", base:"#05060d", sw:"radial-gradient(circle at 20% 15%,#00f0ff 0,transparent 55%),radial-gradient(circle at 85% 80%,#ff2bd6 0,transparent 55%),#05060d" },
+    { id:"glass",      label:"Glass Frost",     desc:"Glassmorphism — frosted blue panels",   base:"#0b1426", sw:"radial-gradient(circle at 25% 20%,#4f8cff 0,transparent 55%),radial-gradient(circle at 80% 85%,#22d3ee 0,transparent 55%),#0b1426" },
+    { id:"glassviolet",label:"Glass Violet",    desc:"Glassmorphism — violet & rose glow",    base:"#130d26", sw:"radial-gradient(circle at 25% 20%,#a855f7 0,transparent 55%),radial-gradient(circle at 80% 85%,#f472b6 0,transparent 55%),#130d26" },
+    { id:"cyber",      label:"Cyber Pink",      desc:"Dark with hot-pink & blue edges",       base:"#0d0714", sw:"linear-gradient(135deg,#ff2d95 0,#0d0714 45%,#2d7bff 100%)" },
+    { id:"ocean",      label:"Deep Ocean",      desc:"Calm deep-sea blues",                   base:"#06141f", sw:"linear-gradient(160deg,#0a3a5c,#06141f 70%)" },
+    { id:"emerald",    label:"Emerald Night",   desc:"Dark forest green glow",                base:"#061510", sw:"linear-gradient(160deg,#0f6b4a,#061510 70%)" },
+    { id:"sunset",     label:"Sunset Glow",     desc:"Warm orange into plum",                 base:"#170b13", sw:"linear-gradient(160deg,#ff7a45,#7b2d6a 55%,#170b13)" },
+    { id:"ember",      label:"Ember",           desc:"Warm charcoal with amber",              base:"#16100d", sw:"linear-gradient(160deg,#ff8a3d,#16100d 65%)" },
+    { id:"arctic",     label:"Arctic Night",    desc:"Icy teal on slate",                     base:"#08171d", sw:"linear-gradient(160deg,#5eead4,#0b2a33 55%,#08171d)" },
+    { id:"gold",       label:"Royal Gold",      desc:"Black with soft gold light",            base:"#110e07", sw:"linear-gradient(160deg,#d9a93b,#110e07 65%)" },
+    { id:"graphite",   label:"Graphite",        desc:"Clean charcoal, minimal",               base:"#101216", sw:"linear-gradient(160deg,#2a2f3a,#101216 70%)" },
+    { id:"starfield",  label:"Starfield",       desc:"Deep space with tiny stars",            base:"#03040a", sw:"radial-gradient(circle at 30% 30%,#fff 0,#fff 1px,transparent 2px),radial-gradient(circle at 70% 60%,#9ec5ff 0,#9ec5ff 1px,transparent 2px),#03040a" }
+  ];
+  const THEMES = Object.fromEntries(BG_THEMES.map(t => [t.id, t.base]));
   const FONT_SIZES = { Small: "14px", Compact: "14px", Default: "16px", Large: "18px", "Extra Large": "20px" };
   const FONT_KEY = { Small: "small", Compact: "small", Default: "default", Large: "large", "Extra Large": "xl" };
   /* Root size scales rem-based UI; data-nx-font drives the chat text (see netchat-complete.css). */
@@ -58,8 +73,9 @@
     const accent = store.get("accent", "#00f0ff");
     document.documentElement.style.setProperty("--wa-neon-blue", accent);
 
-    const theme = store.get("theme", "midnight");
-    document.documentElement.style.setProperty("--wa-bg-dark", THEMES[theme] || THEMES.midnight);
+    const theme = THEMES[store.get("theme", "midnight")] ? store.get("theme", "midnight") : "midnight";
+    document.documentElement.style.setProperty("--wa-bg-dark", THEMES[theme]);
+    document.documentElement.dataset.nxTheme = theme;
 
     applyFontSize(store.get("fontSize", "Default"));
 
@@ -340,12 +356,8 @@
       title: "Appearance", tint: "purple", icon: "palette",
       desc: "Make NetChat feel like yours.",
       rows: [
-        { t:"theme", tint:"purple", key:"theme", icon:"contrast", label:"Theme",
-          options:[
-            { id:"midnight", label:"Midnight Neon", desc:"Signature dark — cyan & violet", sw:"linear-gradient(135deg,#0b0f17 55%,#00f0ff)" },
-            { id:"abyss",    label:"Abyss", desc:"Pure black — OLED friendly", sw:"linear-gradient(135deg,#000 60%,#334155)" },
-            { id:"aurora",   label:"Aurora", desc:"Deep indigo with soft glow", sw:"linear-gradient(135deg,#16123a 55%,#9d4edd)" },
-          ]},
+        { t:"theme", tint:"purple", key:"theme", icon:"contrast", label:"Background theme",
+          options: BG_THEMES.map(({id,label,desc,sw}) => ({ id, label, desc, sw }))},
         { t:"swatches", tint:"purple", key:"accent", icon:"format_color_fill", label:"Accent Glow", desc:"Pick your neon",
           colors:["#00f0ff","#9d4edd","#f472b6","#34d399","#fbbf24"] },
         { t:"chips", tint:"purple", key:"fontSize", icon:"format_size", label:"Font Size", options:["Small","Default","Large","Extra Large"] },
@@ -771,6 +783,7 @@
         store.set(key, card.dataset.val);
         if (key === "theme") {
           document.documentElement.style.setProperty("--wa-bg-dark", THEMES[card.dataset.val] || THEMES.midnight);
+          document.documentElement.dataset.nxTheme = THEMES[card.dataset.val] ? card.dataset.val : "midnight";
         }
         toast(`${card.querySelector("b").textContent} applied ✦`);
       }));
