@@ -1,3 +1,4 @@
+
 package netvera.com.netchat
 
 import android.Manifest
@@ -19,6 +20,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -37,47 +39,130 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 
 class MainActivity : ComponentActivity() {
+
     private lateinit var webView: WebView
+
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: PermissionRequest? = null
     private var mediaDialog: Dialog? = null
 
-    private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val data = if (result.resultCode == Activity.RESULT_OK) result.data else null
-        val clip = data?.clipData
-        val single = data?.data
-        val uris: Array<Uri>? = when {
-            clip != null -> (0 until clip.itemCount).mapNotNull { i -> clip.getItemAt(i).uri }.toTypedArray()
-            single != null -> arrayOf(single)
-            else -> null
-        }
-        fileChooserCallback?.onReceiveValue(uris)
-        fileChooserCallback = null
-    }
+    // WebView geolocation permission handling
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var pendingGeoOrigin: String? = null
 
-    private val mediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        val request = pendingWebPermission
-        pendingWebPermission = null
-        if (request != null) {
-            val allowed = request.resources.all { resource ->
-                when (resource) {
-                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> grants[Manifest.permission.RECORD_AUDIO] == true || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> grants[Manifest.permission.CAMERA] == true || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                    else -> false
+    // File picker
+    private val filePicker =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+
+            val data =
+                if (result.resultCode == Activity.RESULT_OK)
+                    result.data
+                else null
+
+            val clip = data?.clipData
+            val single = data?.data
+
+            val uris: Array<Uri>? = when {
+                clip != null ->
+                    (0 until clip.itemCount)
+                        .mapNotNull { i -> clip.getItemAt(i).uri }
+                        .toTypedArray()
+
+                single != null -> arrayOf(single)
+
+                else -> null
+            }
+
+            fileChooserCallback?.onReceiveValue(uris)
+            fileChooserCallback = null
+        }
+
+    // Camera and microphone permissions
+    private val mediaPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { grants ->
+
+            val request = pendingWebPermission
+            pendingWebPermission = null
+
+            if (request != null) {
+
+                val allowed = request.resources.all { resource ->
+
+                    when (resource) {
+
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                            grants[Manifest.permission.RECORD_AUDIO] == true ||
+                            checkSelfPermission(
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                            grants[Manifest.permission.CAMERA] == true ||
+                            checkSelfPermission(
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+
+                        else -> false
+                    }
+                }
+
+                if (allowed) {
+                    request.grant(request.resources)
+                } else {
+                    request.deny()
                 }
             }
-            if (allowed) request.grant(request.resources) else request.deny()
         }
-    }
+
+    // Android location permission launcher
+    private val locationPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { grants ->
+
+            val origin = pendingGeoOrigin
+            val callback = pendingGeoCallback
+
+            pendingGeoOrigin = null
+            pendingGeoCallback = null
+
+            val locationGranted =
+                grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                checkSelfPermission(
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (callback != null && origin != null) {
+                callback.invoke(
+                    origin,
+                    locationGranted,
+                    false
+                )
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         webView = WebView(this)
         setContentView(webView)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
         webView.settings.javaScriptEnabled = true
+
+        // Enable GPS/geolocation inside Android WebView
+        webView.settings.setGeolocationEnabled(true)
+
         webView.settings.domStorageEnabled = true
         webView.settings.databaseEnabled = true
         webView.settings.allowFileAccess = false
@@ -85,39 +170,149 @@ class MainActivity : ComponentActivity() {
         webView.settings.javaScriptCanOpenWindowsAutomatically = false
         webView.settings.setSupportMultipleWindows(false)
         webView.settings.mediaPlaybackRequiresUserGesture = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) webView.settings.safeBrowsingEnabled = true
-        webView.settings.userAgentString = webView.settings.userAgentString + " NetChatAndroid/1.0.0"
 
-        webView.addJavascriptInterface(ShareBridge(), "NetChatNative")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.settings.safeBrowsingEnabled = true
+        }
+
+        webView.settings.userAgentString =
+            webView.settings.userAgentString + " NetChatAndroid/1.0.0"
+
+        webView.addJavascriptInterface(
+            ShareBridge(),
+            "NetChatNative"
+        )
 
         webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+
                 val uri = request.url
                 val host = uri.host.orEmpty()
-                if (uri.scheme == "https" && host == "netvera001.github.io" && uri.path.orEmpty().startsWith("/NetChat-/")) return false
-                val kind = mediaKind(uri)
-                if (kind != null) { showMediaViewer(uri.toString(), kind); return true }
-                if (uri.scheme == "http" || uri.scheme == "https" || uri.scheme == "mailto" || uri.scheme == "tel") {
-                    return try { startActivity(Intent(Intent.ACTION_VIEW, uri)); true } catch (_: ActivityNotFoundException) { true }
+
+                if (
+                    uri.scheme == "https" &&
+                    host == "netvera001.github.io" &&
+                    uri.path.orEmpty().startsWith("/NetChat-/")
+                ) {
+                    return false
                 }
+
+                val kind = mediaKind(uri)
+
+                if (kind != null) {
+                    showMediaViewer(uri.toString(), kind)
+                    return true
+                }
+
+                if (
+                    uri.scheme == "http" ||
+                    uri.scheme == "https" ||
+                    uri.scheme == "mailto" ||
+                    uri.scheme == "tel"
+                ) {
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        true
+                    }
+                }
+
                 return true
             }
 
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            override fun onPageStarted(
+                view: WebView?,
+                url: String?,
+                favicon: Bitmap?
+            ) {
                 super.onPageStarted(view, url, favicon)
                 injectShare(view, url)
             }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
+            override fun onPageFinished(
+                view: WebView?,
+                url: String?
+            ) {
                 super.onPageFinished(view, url)
                 injectShare(view, url)
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+
+            // LOCATION PERMISSION HANDLER
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: GeolocationPermissions.Callback
+            ) {
+
+                runOnUiThread {
+
+                    val uri = Uri.parse(origin)
+
+                    // Only allow the official NetChat website
+                    if (
+                        uri.scheme != "https" ||
+                        !uri.host.equals(
+                            "netvera001.github.io",
+                            ignoreCase = true
+                        )
+                    ) {
+                        callback.invoke(origin, false, false)
+                        return@runOnUiThread
+                    }
+
+                    val fineGranted =
+                        checkSelfPermission(
+                            Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+
+                    val coarseGranted =
+                        checkSelfPermission(
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+
+                    // Location permission already granted
+                    if (fineGranted || coarseGranted) {
+                        callback.invoke(origin, true, false)
+                        return@runOnUiThread
+                    }
+
+                    // Close any previous pending request
+                    pendingGeoCallback?.invoke(
+                        pendingGeoOrigin,
+                        false,
+                        false
+                    )
+
+                    pendingGeoOrigin = origin
+                    pendingGeoCallback = callback
+
+                    // Request Android GPS permissions
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+
+            // FILE UPLOAD HANDLER
+            override fun onShowFileChooser(
+                view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: FileChooserParams
+            ): Boolean {
+
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = callback
+
                 return try {
                     filePicker.launch(params.createIntent())
                     true
@@ -127,48 +322,124 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            override fun onPermissionRequest(request: PermissionRequest) {
+            // CAMERA AND MICROPHONE HANDLER
+            override fun onPermissionRequest(
+                request: PermissionRequest
+            ) {
+
                 runOnUiThread {
+
                     val needed = mutableListOf<String>()
-                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
-                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CAMERA)
-                    if (needed.isEmpty()) request.grant(request.resources)
-                    else { pendingWebPermission = request; mediaPermissionLauncher.launch(needed.toTypedArray()) }
+
+                    if (
+                        request.resources.contains(
+                            PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                        ) &&
+                        checkSelfPermission(
+                            Manifest.permission.RECORD_AUDIO
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.RECORD_AUDIO)
+                    }
+
+                    if (
+                        request.resources.contains(
+                            PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                        ) &&
+                        checkSelfPermission(
+                            Manifest.permission.CAMERA
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.CAMERA)
+                    }
+
+                    if (needed.isEmpty()) {
+                        request.grant(request.resources)
+                    } else {
+                        pendingWebPermission = request
+                        mediaPermissionLauncher.launch(needed.toTypedArray())
+                    }
                 }
             }
 
-            override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                if (pendingWebPermission == request) pendingWebPermission = null
+            override fun onPermissionRequestCanceled(
+                request: PermissionRequest
+            ) {
+                if (pendingWebPermission == request) {
+                    pendingWebPermission = null
+                }
             }
         }
 
-        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            try {
-                val request = DownloadManager.Request(Uri.parse(url))
-                    .setMimeType(mimeType)
-                    .addRequestHeader("User-Agent", userAgent)
-                    .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url).orEmpty())
-                    .setTitle("NetChat download")
-                    .setDescription("Downloading from NetChat")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "NetChat-update.apk")
-                (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-                Toast.makeText(this, "Download started. Open the download notification when it finishes.", Toast.LENGTH_LONG).show()
-            } catch (_: Exception) {
-                Toast.makeText(this, "Could not start the download. Please try again.", Toast.LENGTH_LONG).show()
+        // DOWNLOAD HANDLER
+        webView.setDownloadListener(
+            DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+
+                try {
+
+                    val request =
+                        DownloadManager.Request(Uri.parse(url))
+                            .setMimeType(mimeType)
+                            .addRequestHeader("User-Agent", userAgent)
+                            .addRequestHeader(
+                                "Cookie",
+                                CookieManager.getInstance().getCookie(url).orEmpty()
+                            )
+                            .setTitle("NetChat download")
+                            .setDescription("Downloading from NetChat")
+                            .setNotificationVisibility(
+                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                            )
+                            .setDestinationInExternalPublicDir(
+                                Environment.DIRECTORY_DOWNLOADS,
+                                "NetChat-update.apk"
+                            )
+
+                    (getSystemService(DOWNLOAD_SERVICE) as DownloadManager)
+                        .enqueue(request)
+
+                    Toast.makeText(
+                        this,
+                        "Download started. Open the download notification when it finishes.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                } catch (_: Exception) {
+
+                    Toast.makeText(
+                        this,
+                        "Could not start the download. Please try again.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
-        })
+        )
 
-        if (savedInstanceState != null) webView.restoreState(savedInstanceState)
-        else webView.loadUrl(APP_URL)
+        // RESTORE OR LOAD NETCHAT
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState)
+        } else {
+            webView.loadUrl(APP_URL)
+        }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+        // BACK BUTTON
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+
+                override fun handleOnBackPressed() {
+                    if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        finish()
+                    }
+                }
             }
-        })
+        )
 
-        if (savedInstanceState == null) checkForUpdate()
+        if (savedInstanceState == null) {
+            checkForUpdate()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -177,88 +448,190 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+
         fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
+
         pendingWebPermission?.deny()
+        pendingWebPermission = null
+
+        pendingGeoCallback?.invoke(
+            pendingGeoOrigin,
+            false,
+            false
+        )
+
+        pendingGeoCallback = null
+        pendingGeoOrigin = null
+
         mediaDialog?.dismiss()
+
         webView.destroy()
+
         super.onDestroy()
     }
 
-    // ---- Update check -------------------------------------------------------------------
-    // Reads version.json from the newest GitHub Release. If it is newer than this installed app,
-    // students see an "Update available" message with the notes you typed when you published it.
+    // UPDATE CHECK
     @Suppress("DEPRECATION")
     private fun installedVersionCode(): Long {
+
         val info = packageManager.getPackageInfo(packageName, 0)
-        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+
+        return if (Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
     }
 
     private fun checkForUpdate() {
-        // Test builds installed from GitHub Actions artifacts are debuggable: never nag them.
-        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) return
+
+        if (
+            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        ) return
+
         Thread {
+
             try {
-                val conn = URL(UPDATE_INFO_URL).openConnection() as HttpURLConnection
+
+                val conn =
+                    URL(UPDATE_INFO_URL).openConnection() as HttpURLConnection
+
                 conn.connectTimeout = 8000
                 conn.readTimeout = 8000
                 conn.useCaches = false
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+
+                val text =
+                    conn.inputStream.bufferedReader().use { it.readText() }
+
                 conn.disconnect()
+
                 val json = JSONObject(text)
+
                 val latest = json.optLong("versionCode", 0L)
+
                 if (latest > installedVersionCode()) {
+
                     val name = json.optString("versionName", "")
                     val notes = json.optString("notes", "")
-                    runOnUiThread { showUpdateDialog(name, notes) }
+
+                    runOnUiThread {
+                        showUpdateDialog(name, notes)
+                    }
                 }
+
             } catch (_: Exception) {
                 // No internet or no release yet: stay silent.
             }
+
         }.start()
     }
 
-    private fun showUpdateDialog(name: String, notes: String) {
+    private fun showUpdateDialog(
+        name: String,
+        notes: String
+    ) {
+
         if (isFinishing || isDestroyed) return
-        val message = if (notes.isBlank()) "A new version of NetChat is ready." else "A new version of NetChat is ready.\n\n" + notes
+
+        val message =
+            if (notes.isBlank()) {
+                "A new version of NetChat is ready."
+            } else {
+                "A new version of NetChat is ready.\n\n" + notes
+            }
+
         AlertDialog.Builder(this)
-            .setTitle(if (name.isBlank()) "Update available" else "Update available ($name)")
+            .setTitle(
+                if (name.isBlank()) "Update available"
+                else "Update available ($name)"
+            )
             .setMessage(message)
             .setPositiveButton("Update") { _, _ ->
-                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UPDATE_APK_URL))) } catch (_: ActivityNotFoundException) { }
+
+                try {
+                    startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(UPDATE_APK_URL)
+                        )
+                    )
+                } catch (_: ActivityNotFoundException) {
+                }
             }
             .setNegativeButton("Later", null)
             .show()
     }
 
-    // Native share sheet (WhatsApp, Messenger, etc). WebView has no Web Share API, so NetChat's
-    // navigator.share() calls are routed here through the polyfill below.
+    // NATIVE SHARE SHEET
     inner class ShareBridge {
+
         @JavascriptInterface
-        fun share(title: String?, text: String?, url: String?) {
+        fun share(
+            title: String?,
+            text: String?,
+            url: String?
+        ) {
+
             runOnUiThread {
-                val body = listOf(text, url).filter { !it.isNullOrBlank() }.joinToString("\n")
+
+                val body =
+                    listOf(text, url)
+                        .filter { !it.isNullOrBlank() }
+                        .joinToString("\n")
+
                 if (body.isBlank()) return@runOnUiThread
+
                 val send = Intent(Intent.ACTION_SEND).apply {
+
                     type = "text/plain"
-                    if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+
+                    if (!title.isNullOrBlank()) {
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                    }
+
                     putExtra(Intent.EXTRA_TEXT, body)
                 }
-                try { startActivity(Intent.createChooser(send, "Share via")) } catch (_: ActivityNotFoundException) { }
+
+                try {
+                    startActivity(
+                        Intent.createChooser(send, "Share via")
+                    )
+                } catch (_: ActivityNotFoundException) {
+                }
             }
         }
     }
 
-    private fun injectShare(view: WebView?, url: String?) {
+    private fun injectShare(
+        view: WebView?,
+        url: String?
+    ) {
+
         if (view == null || url == null) return
+
         val u = Uri.parse(url)
-        if (u.scheme == "https" && u.host == "netvera001.github.io") view.evaluateJavascript(SHARE_POLYFILL, null)
+
+        if (
+            u.scheme == "https" &&
+            u.host == "netvera001.github.io"
+        ) {
+            view.evaluateJavascript(SHARE_POLYFILL, null)
+        }
     }
 
-    // NetChat media lives on Cloudinary. Images and videos open inside the app instead of the browser.
+    // CLOUDINARY MEDIA VIEWER
     private fun mediaKind(uri: Uri): String? {
-        if (uri.scheme != "https" || uri.host != "res.cloudinary.com") return null
+
+        if (
+            uri.scheme != "https" ||
+            uri.host != "res.cloudinary.com"
+        ) return null
+
         val path = uri.path.orEmpty().lowercase()
+
         if (path.endsWith(".pdf")) return null
+
         return when {
             path.contains("/image/upload/") -> "image"
             path.contains("/video/upload/") -> "video"
@@ -266,75 +639,177 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showMediaViewer(url: String, kind: String) {
-        mediaDialog?.dismiss()
-        val safe = url.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-        val tag = if (kind == "video") {
-            "<video src=\"$safe\" controls playsinline style=\"max-width:100%;max-height:100%\"></video>"
-        } else {
-            "<img src=\"$safe\" style=\"max-width:100%;max-height:100%\">"
-        }
-        val html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"></head>" +
-            "<body style=\"margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh\">" + tag + "</body></html>"
+    private fun showMediaViewer(
+        url: String,
+        kind: String
+    ) {
 
-        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        mediaDialog?.dismiss()
+
+        val safe = url
+            .replace("&", "&amp;")
+            .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+
+        val tag =
+            if (kind == "video") {
+                "<video src=\"$safe\" controls playsinline style=\"max-width:100%;max-height:100%\"></video>"
+            } else {
+                "<img src=\"$safe\" style=\"max-width:100%;max-height:100%\">"
+            }
+
+        val html =
+            "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"></head>" +
+            "<body style=\"margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh\">" +
+            tag +
+            "</body></html>"
+
+        val dialog = Dialog(
+            this,
+            android.R.style.Theme_Black_NoTitleBar_Fullscreen
+        )
+
         val viewer = WebView(this)
+
         viewer.setBackgroundColor(Color.BLACK)
         viewer.settings.useWideViewPort = true
         viewer.settings.setSupportZoom(true)
         viewer.settings.builtInZoomControls = true
         viewer.settings.displayZoomControls = false
-        viewer.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+
+        viewer.loadDataWithBaseURL(
+            null,
+            html,
+            "text/html",
+            "utf-8",
+            null
+        )
 
         val density = resources.displayMetrics.density
+
         val root = FrameLayout(this)
-        root.addView(viewer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        root.addView(
+            viewer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val close = TextView(this).apply {
+
             text = "\u2715"
             setTextColor(Color.WHITE)
             textSize = 24f
             gravity = Gravity.CENTER
             setBackgroundColor(0x66000000)
-            setOnClickListener { dialog.dismiss() }
+
+            setOnClickListener {
+                dialog.dismiss()
+            }
         }
+
         val size = (52 * density).toInt()
-        val lp = FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END)
+
+        val lp = FrameLayout.LayoutParams(
+            size,
+            size,
+            Gravity.TOP or Gravity.END
+        )
+
         lp.topMargin = (32 * density).toInt()
         lp.rightMargin = (12 * density).toInt()
+
         root.addView(close, lp)
 
         dialog.setContentView(root)
-        dialog.setOnDismissListener { viewer.destroy(); if (mediaDialog === dialog) mediaDialog = null }
+
+        dialog.setOnDismissListener {
+            viewer.destroy()
+            if (mediaDialog === dialog) {
+                mediaDialog = null
+            }
+        }
+
         mediaDialog = dialog
         dialog.show()
     }
 
     companion object {
-        // The live NetChat site. Keep this aligned with the production GitHub Pages URL.
-        private const val APP_URL = "https://netvera001.github.io/NetChat-/index.html"
 
-        // Where the newest published APK and its version.json live (GitHub Releases, free).
-        private const val RELEASE_BASE = "https://github.com/Netvera001/NetChat-/releases/latest/download/"
-        private const val UPDATE_INFO_URL = RELEASE_BASE + "version.json"
-        private const val UPDATE_APK_URL = RELEASE_BASE + "NetChat.apk"
+        // NETCHAT WEBSITE
+        private const val APP_URL =
+            "https://netvera001.github.io/NetChat-/index.html"
 
-        // Adds navigator.share / navigator.canShare (text and links) using the native share sheet.
+        // GITHUB RELEASE UPDATES
+        private const val RELEASE_BASE =
+            "https://github.com/Netvera001/NetChat-/releases/latest/download/"
+
+        private const val UPDATE_INFO_URL =
+            RELEASE_BASE + "version.json"
+
+        private const val UPDATE_APK_URL =
+            RELEASE_BASE + "NetChat.apk"
+
+        // NATIVE SHARE POLYFILL
         private val SHARE_POLYFILL = """
             (function () {
               try {
                 if (!window.NetChatNative || navigator.__ncShare) return;
-                var hasFiles = function (d) { return !!(d && d.files && d.files.length); };
+
+                var hasFiles = function (d) {
+                  return !!(d && d.files && d.files.length);
+                };
+
                 var share = function (d) {
                   d = d || {};
-                  if (hasFiles(d)) return Promise.reject(new TypeError("Sharing files is not supported"));
+
+                  if (hasFiles(d)) {
+                    return Promise.reject(
+                      new TypeError("Sharing files is not supported")
+                    );
+                  }
+
                   try {
-                    window.NetChatNative.share(String(d.title || ""), String(d.text || ""), String(d.url || ""));
+                    window.NetChatNative.share(
+                      String(d.title || ""),
+                      String(d.text || ""),
+                      String(d.url || "")
+                    );
+
                     return Promise.resolve();
-                  } catch (e) { return Promise.reject(e); }
+
+                  } catch (e) {
+                    return Promise.reject(e);
+                  }
                 };
-                Object.defineProperty(navigator, "share", { value: share, configurable: true, writable: true });
-                Object.defineProperty(navigator, "canShare", { value: function (d) { return !!d && !hasFiles(d); }, configurable: true, writable: true });
+
+                Object.defineProperty(
+                  navigator,
+                  "share",
+                  {
+                    value: share,
+                    configurable: true,
+                    writable: true
+                  }
+                );
+
+                Object.defineProperty(
+                  navigator,
+                  "canShare",
+                  {
+                    value: function (d) {
+                      return !!d && !hasFiles(d);
+                    },
+                    configurable: true,
+                    writable: true
+                  }
+                );
+
                 navigator.__ncShare = true;
+
               } catch (e) {}
             })();
         """.trimIndent()
