@@ -3,7 +3,8 @@ const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
-import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";   // media selection / thumbnails / upload pool
+import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";
+import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
@@ -19,6 +20,10 @@ import {
   getDoc,
   updateDoc,
   getDocFromCache,
+  limitToLast,
+  getDocsFromCache,
+  disableNetwork,
+  enableNetwork,
   getDocs,
   setDoc,
   increment,
@@ -77,8 +82,8 @@ async function getSenderProfile(uid) {
   if (senderProfileCache.has(uid)) return senderProfileCache.get(uid);
   let profile = { uid, userFullname: "NetChat User", profileImage: "" };
   try {
-    const snap = await getDoc(doc(window.netChatDB, "user", uid));
-    if (snap.exists()) profile = { uid, ...snap.data() };
+    const snap = await fastDoc(doc(window.netChatDB, "user", uid));
+    if (snap.exists()) { profile = { uid, ...snap.data() }; try { localStorage.setItem(`nx:profile:${uid}`, JSON.stringify({ userFullname: profile.userFullname, netChatID: profile.netChatID, profileImage: profile.profileImage, privacy: profile.privacy })); } catch (_) {} }
   } catch (error) {
     try {
       const cached = JSON.parse(localStorage.getItem(`nx:profile:${uid}`) || "null");
@@ -159,7 +164,9 @@ async function openConversation(target, conversationId, options = {}) {
   if (!isGroup && window.NXChatManagement?.refreshBlockState) {
     // Keep the screen hidden only while this active conversation's privacy
     // status is checked. A missing startup context is handled as a no-op.
-    try { await window.NXChatManagement.refreshBlockState(); } catch (error) { console.warn("Block-state refresh failed:", error); }
+    const check = Promise.resolve(window.NXChatManagement.refreshBlockState()).catch((error) => console.warn("Block-state refresh failed:", error));
+    await Promise.race([check, new Promise((done) => setTimeout(done, 400))]);
+    if (activeTargetUser !== target) return true; // a newer tap won
   }
   listenToConversationMessages(activeConversationId);
   if (chatScreenForPrivacy) chatScreenForPrivacy.style.visibility = "visible";
@@ -381,6 +388,7 @@ onAuthStateChanged(auth, async (user) => {
     try {
       wasSignedIn = sessionStorage.getItem("netchat_was_signed_in") === "1" && sessionStorage.getItem("netchat_logout") !== "1";
       sessionStorage.removeItem("netchat_was_signed_in");
+      if (sessionStorage.getItem("netchat_logout") === "1") await clearMedia().catch(() => {});
       sessionStorage.removeItem("netchat_logout");
     } catch (_) {}
     location.replace("auth.html" + (wasSignedIn ? "?session=expired" : ""));
@@ -397,7 +405,7 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   // 1) Always ask Firebase for the real emailVerified value (a cached user object may be stale).
-  if (!isLinkedMode) try {
+  const refreshUser = async () => { try {
     await reload(user);
   } catch (error) {
     if (["auth/user-token-expired", "auth/user-disabled", "auth/user-not-found", "auth/invalid-user-token"].includes(error.code)) {
@@ -407,28 +415,26 @@ onAuthStateChanged(auth, async (user) => {
     }
     // Offline / transient: we can only trust a user that is ALREADY known to be verified.
     console.warn("Could not refresh the Firebase user:", error);
-  }
+  } };
+  // Verified users are not made to wait for the network.
+  if (!isLinkedMode) { const p = refreshUser(); if (!user.emailVerified) await p; }
   if (!user.emailVerified) {
     location.replace("auth.html?pending=1");   // pending registration: verification screen lives on auth.html
     return;
   }
   if (!isLinkedMode) rememberLastPrimaryUid(user);
 
-  if (!navigator.onLine) {
-    alert("NetChat requires an internet connection.");
-    return;
-  }
-
   // 2) Security Rules read email_verified from the ID token; refresh it if it is stale.
-  if (!isLinkedMode) try {
+  if (!isLinkedMode) (async () => { try {
     const tokenResult = await user.getIdTokenResult();
     if (tokenResult.claims.email_verified !== true) await user.getIdToken(true);
   } catch (error) {
     console.warn("Could not refresh the ID token:", error);
-  }
+  } })();
 
   try { sessionStorage.setItem("netchat_was_signed_in", "1"); } catch (_) {}
   window.netChatAuthUser = user;
+  setTimeout(flushOutbox, 1500);
   if (typeof renderMyCard === "function") renderMyCard();
 
   const userDocRef = doc(db, "user", user.uid);
@@ -436,7 +442,7 @@ onAuthStateChanged(auth, async (user) => {
 
   let userSnapshot;
   try {
-    userSnapshot = await getDoc(userDocRef);
+    userSnapshot = await getDocFromCache(userDocRef).catch(() => getDoc(userDocRef));
   } catch (error) {
     console.log("Online Firestore read failed:", error);
     try {
@@ -466,6 +472,11 @@ onAuthStateChanged(auth, async (user) => {
 
   const userData = userSnapshot.data();
   netChatReleaseAuthGate();
+  onSnapshot(userDocRef, (fresh) => {
+    if (!fresh.exists()) return; // never replace a good profile with nothing
+    window.netChatUserData = { ...(window.netChatUserData || {}), ...fresh.data() };
+    renderMyCard().catch(() => {});
+  }, (error) => console.warn("Profile refresh failed:", error));
 
   if (!userData.privacy) {
     const defaultPrivacy = {
@@ -477,7 +488,7 @@ onAuthStateChanged(auth, async (user) => {
     };
     userData.privacy = defaultPrivacy;
     try {
-      await setDoc(userDocRef, { privacy: defaultPrivacy }, { merge: true });
+      setDoc(userDocRef, { privacy: defaultPrivacy }, { merge: true }).catch(console.warn);
     } catch (error) {
       console.error("Failed to save default privacy settings:", error);
     }
@@ -715,12 +726,15 @@ function applyChatTheme(conversationId, themeId = globalChatThemeStore.get(conve
 }
 window.netChatApplyChatTheme = applyChatTheme;
 
+let messagePage = { id: "", size: 60 };
 function listenToConversationMessages(conversationId) {
+  if (messagePage.id !== conversationId) messagePage = { id: conversationId, size: 60 };
+  document.getElementById("ncLoadEarlier")?.remove();
   if (messagesUnsubscribe) messagesUnsubscribe();
   applyChatTheme(conversationId);
 
   const messagesRef = collection(window.netChatDB, "chats", conversationId, "messages");
-  const messagesQuery = query(messagesRef, orderBy("timestamp", "asc"));
+  const messagesQuery = query(messagesRef, orderBy("timestamp", "asc"), limitToLast(messagePage.size));
   let renderRevision = 0;
   let chatDocState; // undefined = not loaded yet, null = document missing
   let lastSnapshot = null;
@@ -747,7 +761,7 @@ function listenToConversationMessages(conversationId) {
     const personalSince = Number(personalTimer.since || 0);
     const personalExpired = [];
     const visibleDocs = snapshot.docs.filter((messageDoc) => {
-      const messageData = messageDoc.data();
+      const messageData = messageDoc.data({ serverTimestamps: "estimate" });
       const expiryMs = messageData.expiresAt?.toMillis ? messageData.expiresAt.toMillis() : (messageData.expiresAt ? new Date(messageData.expiresAt).getTime() : 0);
       const sentAt = messageData.timestamp?.toMillis ? messageData.timestamp.toMillis() : (messageData.timestamp ? new Date(messageData.timestamp).getTime() : 0);
       const personalDue = !!(personalMs && sentAt && sentAt >= personalSince && sentAt + personalMs <= Date.now());
@@ -787,7 +801,7 @@ function listenToConversationMessages(conversationId) {
     const unreadDocs = [];
 
     visibleDocs.forEach((messageDoc) => {
-      const messageData = messageDoc.data();
+      const messageData = messageDoc.data({ serverTimestamps: "estimate" });
       const isOutgoing = messageData.senderId === myUid;
       const messageId = messageDoc.id;
       const fullText = messageData.text || "";
@@ -812,7 +826,7 @@ function listenToConversationMessages(conversationId) {
       }
 
       const status = ["sent", "delivered", "read"].includes(messageData.status) ? messageData.status : "sent";
-      const statusIcon = isOutgoing ? `<span class="material-symbols-outlined msg-status ${status}">${status === "delivered" || status === "read" ? "done_all" : "done"}</span>` : "";
+      const statusIcon = isOutgoing ? `<span class="material-symbols-outlined msg-status ${status}">${messageDoc.metadata.hasPendingWrites ? "schedule" : status === "delivered" || status === "read" ? "done_all" : "done"}</span>` : "";
       const hasMore = visibleLength < fullText.length;
       const replySender = replyTo?.senderId === myUid ? (window.netChatUserData?.userFullname || "You") : (messageProfiles.get(replyTo?.senderId)?.userFullname || replyTo?.senderName || "NetChat User");
       const plainReplyHTML = !isDeleted && replyTo ? `<div class="message-reply" data-reply-to="${escapeHTML(replyTo.messageId || "")}"><span class="material-symbols-outlined">reply</span><div class="message-reply-content"><small>${escapeHTML(replySender)}</small><p>${escapeHTML(replyTo.text || "Media message")}</p></div></div>` : "";
@@ -836,7 +850,7 @@ function listenToConversationMessages(conversationId) {
         if (isFailed || !url) return `<div class="chat-media-container is-broken"><span class="material-symbols-outlined">${isFailed ? "error" : "broken_image"}</span><span>${isFailed ? "Upload failed" : "Media unavailable"}</span></div>`;
         const shown = isVideo ? gridUrl(url, 520) : gridUrl(url, visualMedia.length === 1 ? 800 : 520);
         const showOverflowBadge = overflowCount > 0 && index === maxVisible - 1;
-        return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}" data-raw-index="${mediaArray.indexOf(media)}"><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
+        return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}" data-raw-index="${mediaArray.indexOf(media)}"${isVideo && visualMedia.length === 1 && media.width > 0 && media.height > 0 ? ` style="aspect-ratio:${Number(media.width)}/${Number(media.height)}"` : ""}><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
       }).join("");
       const mediaHTML = visualMedia.length ? `<div class="chat-media-grid nx-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
       const attachmentsHTML = otherMedia.map((media, index) => media.resourceType === "audio" ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
@@ -942,7 +956,16 @@ function listenToConversationMessages(conversationId) {
     }
   };
 
-  const stopMessages = onSnapshot(messagesQuery, (snapshot) => { renderSnapshot(snapshot).catch((error) => { console.error("Message rendering failed:", error); toast("Some messages could not be displayed"); }); }, (error) => {
+  const stopMessages = onSnapshot(messagesQuery, { includeMetadataChanges: true }, (snapshot) => {
+    const body = document.getElementById("chatMessagesBody"), old = document.getElementById("ncLoadEarlier");
+    if (snapshot.size < messagePage.size) old?.remove();
+    else if (!old && body) {
+      const more = Object.assign(document.createElement("button"), { id: "ncLoadEarlier", type: "button", textContent: "Load earlier messages" });
+      more.style.cssText = "align-self:center;margin:6px auto;padding:6px 14px;border-radius:14px;border:0;background:#1b2a44;color:#cfe8ff";
+      more.onclick = () => { messagePage.size += 60; listenToConversationMessages(conversationId); };
+      body.parentElement.insertBefore(more, body);
+    }
+    renderSnapshot(snapshot).catch((error) => { console.error("Message rendering failed:", error); toast("Some messages could not be displayed"); }); }, (error) => {
     console.error(`NetChat message listener failed for chats/${conversationId}/messages:`, error);
     toast(`Could not load messages (${error.code || "Firestore error"}). Check chat participant rules.`);
   });
@@ -1056,7 +1079,7 @@ async function markMessagesAsRead(conversationId) {
   const messagesSnapshot = await getDocs(messagesRef);
 
   for (const messageDoc of messagesSnapshot.docs) {
-    const messageData = messageDoc.data();
+    const messageData = messageDoc.data({ serverTimestamps: "estimate" });
     const isIncoming = messageData.senderId !== currentUserId;
 
     if (isIncoming && messageData.status !== "read" && window.netChatUserData?.privacy?.readReceipts !== false) {
@@ -1083,7 +1106,7 @@ async function syncPendingMessagesToDelivered() {
     const messagesSnapshot = await getDocs(messagesRef);
 
     for (const messageDoc of messagesSnapshot.docs) {
-      const messageData = messageDoc.data();
+      const messageData = messageDoc.data({ serverTimestamps: "estimate" });
       const isIncoming = messageData.senderId !== currentUserId;
 
       if (isIncoming && messageData.status === "sent") {
@@ -1123,7 +1146,7 @@ function listenForIncomingMessages() {
 
       const unsubscribe = onSnapshot(messagesQuery, async (messagesSnapshot) => {
         for (const messageDoc of messagesSnapshot.docs) {
-          const messageData = messageDoc.data();
+          const messageData = messageDoc.data({ serverTimestamps: "estimate" });
           if (messageData.senderId === currentUserId) continue;
 
           const isViewingThisChat = activeConversationId === conversationId;
@@ -1372,7 +1395,10 @@ window.netChatUserReady.then(() => {
   onSnapshot(chatsQuery, async (snapshot) => {
     let archiveStates = new Map();
     try {
-      const archivedSnapshot = await getDocs(collection(window.netChatDB, "user", currentUserId, "archivedChats"));
+      const archivedRef = collection(window.netChatDB, "user", currentUserId, "archivedChats");
+      let archivedSnapshot = await getDocsFromCache(archivedRef);
+      if (archivedSnapshot.empty && navigator.onLine) archivedSnapshot = await getDocs(archivedRef);
+      else getDocs(archivedRef).catch(() => {});
       archivedSnapshot.docs.forEach((archiveDoc) => archiveStates.set(archiveDoc.id, archiveDoc.data()));
     } catch (error) { console.warn("Archive state could not be loaded:", error); }
     const chatDataPromises = snapshot.docs.map(async (chatDoc) => {
@@ -1406,7 +1432,7 @@ window.netChatUserReady.then(() => {
       if (!otherUserSnapshot.exists()) return null;
       const otherUserData = { ...otherUserSnapshot.data(), ...(await getSenderProfile(otherUserId)), uid: otherUserId, isGroup: false };
       // A user who blocked the signed-in account must not expose their profile photo in this chat list.
-      const blockedMe = await getDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
+      const blockedMe = await fastDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
       if (blockedMe?.exists()) otherUserData.profileImage = "default-avatar.png";
 
       return { chatId: chatDoc.id, chatData, otherUserData };
@@ -1889,6 +1915,7 @@ async function uploadChatMediaToCloudinary(file, onProgress = null) {
         reject(new Error(data.error?.message || `Cloudinary upload failed (${xhr.status})`));
         return;
       }
+      cacheMedia(data.secure_url, file);
       resolve({
         url: data.secure_url,
         publicId: data.public_id,
@@ -1919,6 +1946,68 @@ function validateChatFile(file) {
 }
 
 const failedDrafts = new Map();
+const inFlight = new Set();
+function markWaiting(row) {
+  if (!row) return;
+  row.classList.add("is-pending");
+  row.querySelector(".pending-label").textContent = "Waiting for connection";
+  const bar = row.querySelector(".send-progress"); if (bar) bar.hidden = true;
+}
+let flushing = false;
+async function flushOutbox() {
+  const me = window.netChatAuthUser?.uid;
+  if (!me || flushing || !navigator.onLine) return;
+  flushing = true;
+  try {
+    for (const item of await outbox.list()) {
+      if (item.uid !== me || inFlight.has(item.id)) continue;
+      try {
+        const chat = doc(db, "chats", item.conversationId), ref = doc(chat, "messages", item.id);
+        const known = await getDocFromCache(ref).catch(() => null);
+        if (!known?.exists()) {
+          const media = [];
+          for (const file of item.files) media.push(await uploadChatMediaToCloudinary(file));
+          let info = (await getDoc(chat)).data();
+          if (!info && !item.isGroup) {
+            info = { participants: [me, item.targetUid], unreadCount: { [me]: 0, [item.targetUid]: 0 }, lastMessage: "", lastMessageSenderId: me, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent", createdAt: serverTimestamp() };
+            await setDoc(chat, info);
+          }
+          if (!info) throw new Error("Chat not available");
+          const own = item.ownExpiry, secs = [Number(info.disappearingSeconds) || 0, own?.kind === "timed" ? own.seconds : 0].filter((n) => n > 0);
+          await setDoc(ref, { clientId: item.id, senderId: me, text: item.text, media, timestamp: serverTimestamp(), status: "sent", replyTo: item.replyTo, ...item.extra,
+            ...(secs.length ? { expiresAt: new Date(Date.now() + Math.min(...secs) * 1000) } : {}),
+            ...(own ? { expiryKind: own.kind, ...(own.kind === "viewed" ? { viewTimer: own.seconds } : {}) } : {}) });
+          const update = { lastMessage: item.text || "📎 Attachment", lastMessageSenderId: me, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent", lastMessageId: item.id };
+          (item.isGroup ? info.participants.filter((u) => u !== me) : [item.targetUid]).forEach((u) => { update[`unreadCount.${u}`] = increment(1); });
+          await updateDoc(chat, update).catch(console.warn);
+        }
+        await outbox.remove(item.id);
+        document.querySelector(`.optimistic-message[data-client-message-id="${item.id}"]`)?.remove();
+      } catch (error) {
+        console.warn("Queued send will retry:", error);
+        if (error.code === "permission-denied") { await outbox.remove(item.id); toast("A queued message was rejected by the server."); }
+      }
+    }
+  } finally { flushing = false; }
+}
+window.addEventListener("online", flushOutbox);
+setInterval(flushOutbox, 30000);
+window.addEventListener("netchat:conversation-opened", async (event) => {
+  for (const item of await outbox.list()) {
+    if (item.uid !== window.netChatAuthUser?.uid || item.conversationId !== event.detail.conversationId) continue;
+    if (document.querySelector(`[data-client-message-id="${item.id}"]`)) continue;
+    markWaiting(renderOptimisticMessage(item.id, item.text, item.files, item.extra));
+  }
+});
+// Cache first; the server copy refreshes the cache in the background.
+async function fastDoc(ref) {
+  try { const snap = await getDocFromCache(ref); getDoc(ref).catch(() => {}); return snap; } catch (_) { return getDoc(ref); }
+}
+// Reconnect at once instead of waiting out Firestore's retry delay.
+window.addEventListener("online", async () => {
+  try { await disableNetwork(db); await enableNetwork(db); } catch (e) { console.warn("Reconnect failed:", e); }
+  if (window.netChatAuthUser) renderMyCard().catch(() => {});
+});
 function renderOptimisticMessage(clientId, text, files, extra = {}) {
   const body = document.getElementById("chatMessagesBody");
   if (!body) return null;
@@ -1977,7 +2066,7 @@ async function sendMessagePayload(payload = {}) {
   if (!activeTargetUser.isGroup) {
     const peerUid = activeTargetUser.theNewCreatedUser || activeTargetUser.uid;
     if (!peerUid) { toast("This contact is unavailable"); return false; }
-    const ownBlock = await getDoc(doc(window.netChatDB, "user", user.uid, "blockedUsers", peerUid)).catch(() => null);
+    const ownBlock = await getDocFromCache(doc(window.netChatDB, "user", user.uid, "blockedUsers", peerUid)).catch(() => navigator.onLine ? getDoc(doc(window.netChatDB, "user", user.uid, "blockedUsers", peerUid)).catch(() => null) : null);
     if (ownBlock?.exists()) { toast("You blocked this contact. Unblock them before sending messages."); return false; }
   }
   if (activeTargetUser.isGroup) {
@@ -2012,7 +2101,13 @@ async function sendMessagePayload(payload = {}) {
     const conversationId = isGroup ? activeConversationId : createConversationId(user.uid, targetUid);
     if (conversationId !== activeConversationId) throw new Error("The active conversation changed. Please retry.");
     const conversationRef = doc(window.netChatDB, "chats", conversationId);
-    let conversationSnapshot = await getDoc(conversationRef);
+    const ownExpiry = window.netChatTakeExpiry?.() || null;
+    if (filesToUpload.length || !(await getDocFromCache(conversationRef).catch(() => null))?.exists()) { // saved first, so closing the app cannot lose it
+      inFlight.add(clientId);
+      await outbox.put({ id: clientId, uid: user.uid, conversationId, targetUid, isGroup, text: messageText, files: filesToUpload, extra, replyTo: replyData, ownExpiry });
+      if (!navigator.onLine) { inFlight.delete(clientId); markWaiting(optimistic); return true; }
+    }
+    let conversationSnapshot = await getDocFromCache(conversationRef).catch(() => getDoc(conversationRef));
     const total = filesToUpload.length, uploadedMedia = new Array(total), pcts = new Array(total).fill(0);
     let finished = 0;
     const paint = () => {
@@ -2052,10 +2147,10 @@ async function sendMessagePayload(payload = {}) {
     }
     // Conversation-wide disappearing messages (unchanged) and the NEW per-message expiration coexist:
     // when both apply, the EARLIER expiry wins. "After viewed" messages get their expiresAt when the recipient opens them.
-    const ownExpiry = window.netChatTakeExpiry?.() || null;
     const convSeconds = conversationSnapshot.exists() ? Number(conversationSnapshot.data().disappearingSeconds) : 0;
     const earliestExpiryMs = [convSeconds > 0 ? (window.NCMsg?.serverNow?.() ?? Date.now()) + convSeconds * 1000 : 0, ownExpiry?.kind === "timed" ? (window.NCMsg?.serverNow?.() ?? Date.now()) + ownExpiry.seconds * 1000 : 0].filter(Boolean).sort((a, b) => a - b)[0] || 0;
-    const messageRef = await addDoc(collection(conversationRef, "messages"), {
+    const messageRef = doc(collection(conversationRef, "messages"), clientId); // stable ID: no duplicates
+    const delivery = setDoc(messageRef, {
       clientId,
       senderId: user.uid,
       text: messageText,
@@ -2075,15 +2170,20 @@ async function sendMessagePayload(payload = {}) {
     const chatUpdate = { lastMessage: preview, lastMessageSenderId: user.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent", lastMessageId: messageRef.id };
     if (isGroup) (activeTargetUser.participants || activeChatData?.participants || []).filter((uid) => uid !== user.uid).forEach((uid) => { chatUpdate[`unreadCount.${uid}`] = increment(1); });
     else chatUpdate[`unreadCount.${targetUid}`] = increment(1);
-    try { await updateDoc(conversationRef, chatUpdate); }
-    catch (previewError) { console.warn("Message was sent, but the chat-list preview update failed:", previewError); toast("Message sent. The chat-list preview will resync later."); }
+    // Not awaited: Firestore stores both writes on the device and uploads them on reconnect.
+    delivery.catch((error) => { console.error("Message rejected:", error); toast("A message was rejected by the server."); });
+    updateDoc(conversationRef, chatUpdate).catch((error) => console.warn("Chat-list preview update failed:", error));
     window.netChatTrackAchievementEvent?.("message");
     window.netChatPlaySound?.("sent");
     failedDrafts.delete(clientId);
+    inFlight.delete(clientId); outbox.remove(clientId).catch(() => {});
     setTimeout(() => { releaseThumbs(filesToUpload); filesToUpload.forEach((f) => uploadCache.delete(f)); }, 4000);
     return true;
   } catch (error) {
     console.error("Message send failed:", error);
+    inFlight.delete(clientId);
+    if (!navigator.onLine || (filesToUpload.length && /network/i.test(error.message))) { markWaiting(optimistic); return true; }
+    outbox.remove(clientId).catch(() => {});
     failedDrafts.set(clientId, { text: messageText, files: filesToUpload, extra, conversationId: activeConversationId });
     if (optimistic) {
       const failure = optimistic.querySelector(".send-failure");
@@ -2518,7 +2618,10 @@ async function refreshStatusFeed() {
    RENDER — my card + contact lists
    ============================================================ */
 async function renderMyCard() {
-  const statuses = await loadMyStatuses();
+  const cachedImage = window.netChatUserData?.profileImage;
+  const early = $('#myAvatarImg');
+  if (cachedImage && early) { early.src = cachedImage; early.style.display = 'block'; }
+  const statuses = await loadMyStatuses().catch(() => []);
   const live = statuses.filter(isLive);
 
   const av = $('#myStatusAvatar');
@@ -4100,7 +4203,7 @@ document.getElementById("chatMessagesBody")?.addEventListener("click", (e) => {
   const messageDoc = window.currentChatSnapshotDocs?.find(doc => doc.id === messageId);
   if (!messageDoc) return;
 
-  const messageData = messageDoc.data();
+  const messageData = messageDoc.data({ serverTimestamps: "estimate" });
   const isOutgoing = messageData.senderId === window.netChatAuthUser.uid;
   const senderName = isOutgoing
     ? "You"
@@ -4190,7 +4293,7 @@ function openMessageActions(messageId, x, y, mediaIndex) {
   const docs = window.currentChatSnapshotDocs || [];
   const messageDoc = docs.find((d) => d.id === messageId);
   if (!messageDoc) return;
-  const messageData = messageDoc.data();
+  const messageData = messageDoc.data({ serverTimestamps: "estimate" });
   if (messageData.deleted || messageData.type === "system") return;
   currentActionMessageId = messageId;
   ensureMsgActionSheet();

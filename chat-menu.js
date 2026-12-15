@@ -160,7 +160,14 @@
     const c=await ctx();if(!c)return "no-chat";if(c.group)return "group";
     const ref=c.f.doc(c.d,"user",c.u.uid,"blockedUsers",c.peer);
     const reverseRef=c.f.doc(c.d,"user",c.peer,"blockedUsers",c.u.uid);
+    const key="nc:block:"+c.u.uid+":"+c.peer;
+    if(!navigator.onLine){ // last answer from the server; no warning banner
+      const saved=localStorage.getItem(key);$("#nxPrivacyNotice")?.remove();
+      if(saved==="me"||saved==="peer"){blockPanel("this user",saved==="me");return saved==="me"?"blocked-by-me":"blocked-by-peer";}
+      return "offline";
+    }
     const [snap,reverse]=await Promise.all([c.f.getDoc(ref),c.f.getDoc(reverseRef).catch(()=>null)]);
+    try{localStorage.setItem(key,snap.exists()?"me":reverse?.exists()?"peer":"clear");}catch(_){}
     const p=await peerProfile(c);
     if(snap.exists()){$("#nxPrivacyNotice")?.remove();blockPanel(p.userFullname||"this user",true);return "blocked-by-me";}
     if(reverse?.exists()){$("#nxPrivacyNotice")?.remove();blockPanel(p.userFullname||"this user",false);return "blocked-by-peer";}
@@ -178,9 +185,10 @@
     console.warn("Block state could not be verified:",lastError);
     // Never wipe the conversation. Firestore rules still reject messages when a block exists,
     // so show a small retry notice and leave the chat usable.
-    showPrivacyNotice();
+    if(navigator.onLine)showPrivacyNotice();
     return "unknown";
   }
+  window.addEventListener("online",()=>{if(activeId())refreshBlockState();});
   let blockUnsubscribers=[];
   function watchBlockState(){
     blockUnsubscribers.forEach(unsub=>{try{unsub();}catch{}});blockUnsubscribers=[];

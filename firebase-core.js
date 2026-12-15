@@ -10,6 +10,7 @@
  * HTTP-referrer restrictions on the key in Google Cloud Console (see the setup guide).
  */
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 
 export const firebaseConfig = {
@@ -49,6 +50,9 @@ function pickApp() {
 }
 export const app = pickApp();
 export const auth = getAuth(app);
+// Durable offline cache. Must run before any getFirestore(app) call.
+try { initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+catch (e) { console.warn("Offline cache unavailable:", e); }
 
 /* ---------- password policy (used by sign-up AND the reset page) ---------- */
 export const PASSWORD_MIN_LENGTH = 8;
