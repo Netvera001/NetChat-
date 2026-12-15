@@ -2009,5 +2009,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ================= PUSH NOTIFICATIONS (server-only) =================
+    // pushDevices/{deviceId}: FCM tokens of installed apps. pushSent/{chat__message}: "already notified" markers.
+    // Both are read and written ONLY by the trusted Netlify push function through the Firebase Admin SDK, which
+    // bypasses these rules. No signed-in user - not even the account owner - can read, list, create, change or
+    // delete them, so nobody can read another person's device token or register a token for someone else.
+    match /pushDevices/{deviceId} {
+      allow read, write: if false;
+    }
+    match /pushSent/{markerId} {
+      allow read, write: if false;
+    }
+
   }
 }

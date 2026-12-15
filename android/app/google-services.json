@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "242187342146",
+    "firebase_url": "https://example-48a2b-default-rtdb.firebaseio.com",
+    "project_id": "example-48a2b",
+    "storage_bucket": "example-48a2b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:242187342146:android:16ee70e416cfc6615bb8db",
+        "android_client_info": {
+          "package_name": "netvera.com.netchat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDJywcbIP0JZlPLZXgGhOq_kGjLuFy8JTs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

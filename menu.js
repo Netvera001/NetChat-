@@ -825,6 +825,7 @@
     closeSettings();
     try {
       sessionStorage.setItem("netchat_logout", "1");   // explicit logout: do not show "session expired"
+      try { await window.NCPush?.beforeSignOut?.(); } catch {}   // push: stop notifications for this account first
       await window.signOut(window.netChatAuth);
       Object.keys(localStorage).filter(k => k.startsWith("nx:")).forEach(k => localStorage.removeItem(k));
     } catch {}

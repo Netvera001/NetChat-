@@ -46,6 +46,12 @@ class MainActivity : ComponentActivity() {
     private var pendingWebPermission: PermissionRequest? = null
     private var mediaDialog: Dialog? = null
 
+    // Push notifications (see NetChatPush.kt)
+    @Volatile private var trustedPage = false
+    @Volatile private var pendingChatId: String? = null
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     // WebView geolocation permission handling
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingGeoOrigin: String? = null
@@ -183,6 +189,11 @@ class MainActivity : ComponentActivity() {
             "NetChatNative"
         )
 
+        webView.addJavascriptInterface(
+            PushBridge(),
+            "NetChatPushNative"
+        )
+
         webView.webViewClient = object : WebViewClient() {
 
             override fun shouldOverrideUrlLoading(
@@ -231,6 +242,7 @@ class MainActivity : ComponentActivity() {
                 favicon: Bitmap?
             ) {
                 super.onPageStarted(view, url, favicon)
+                trustedPage = isNetChatPage(url)
                 injectShare(view, url)
             }
 
@@ -440,6 +452,32 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             checkForUpdate()
         }
+
+        // PUSH NOTIFICATIONS
+        NetChatPush.ensureChannel(this)
+        NetChatPush.tokenListener = {
+            runOnUiThread { callPushScript(JS_PUSH_TOKEN_EVENT) }
+        }
+        NetChatPush.fetchToken(applicationContext) {
+            runOnUiThread { callPushScript(JS_PUSH_TOKEN_EVENT) }
+        }
+        handlePushIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePushIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        NetChatPush.appInForeground = true
+    }
+
+    override fun onPause() {
+        NetChatPush.appInForeground = false
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -466,9 +504,93 @@ class MainActivity : ComponentActivity() {
 
         mediaDialog?.dismiss()
 
+        NetChatPush.tokenListener = null
+        NetChatPush.appInForeground = false
+
         webView.destroy()
 
         super.onDestroy()
+    }
+
+    // PUSH NOTIFICATION HELPERS
+    private fun isNetChatPage(url: String?): Boolean {
+        if (url == null) return false
+        val u = Uri.parse(url)
+        return u.scheme == "https" &&
+            u.host == "netvera001.github.io" &&
+            u.path.orEmpty().startsWith("/NetChat-/")
+    }
+
+    private fun callPushScript(js: String) {
+        if (!trustedPage || isFinishing || isDestroyed) return
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun handlePushIntent(intent: Intent?) {
+        val i = intent ?: return
+        val id = i.getStringExtra(NetChatPush.EXTRA_CHAT_ID) ?: return
+        i.removeExtra(NetChatPush.EXTRA_CHAT_ID)
+        if (!NetChatPush.isValidId(id)) return
+        pendingChatId = id
+        NetChatPush.cancelChat(this, id)
+        // The web page opens the conversation (now if it is ready, otherwise as soon as the user is signed in).
+        callPushScript(JS_PUSH_CHECK_PENDING)
+    }
+
+    // Methods the NetChat web page (and only the NetChat origin) may call for push notifications.
+    inner class PushBridge {
+
+        @JavascriptInterface
+        fun getPushInfo(): String {
+            if (!trustedPage) return "{\"ready\":false}"
+            return NetChatPush.info(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun setActiveUser(uid: String?) {
+            if (!trustedPage) return
+            NetChatPush.setActiveUid(applicationContext, uid)
+        }
+
+        @JavascriptInterface
+        fun clearActiveUser() {
+            if (!trustedPage) return
+            NetChatPush.setActiveUid(applicationContext, null)
+            // Nothing meant for the previous account may stay in the notification shade.
+            NetChatPush.cancelAll(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            if (!trustedPage) return
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    try {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun refreshToken() {
+            if (!trustedPage) return
+            NetChatPush.fetchToken(applicationContext) {
+                runOnUiThread { callPushScript(JS_PUSH_TOKEN_EVENT) }
+            }
+        }
+
+        @JavascriptInterface
+        fun consumePendingChat(): String {
+            if (!trustedPage) return ""
+            val id = pendingChatId.orEmpty()
+            pendingChatId = null
+            return id
+        }
     }
 
     // UPDATE CHECK
@@ -738,6 +860,13 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+
+        // PUSH: fixed scripts (no user data is ever concatenated into JavaScript)
+        private const val JS_PUSH_TOKEN_EVENT =
+            "window.dispatchEvent(new Event('netchat:push-token'))"
+
+        private const val JS_PUSH_CHECK_PENDING =
+            "window.NCPush&&window.NCPush.checkPending&&window.NCPush.checkPending()"
 
         // NETCHAT WEBSITE
         private const val APP_URL =

@@ -53,4 +53,33 @@ android {
 
 dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
+
+    // Firebase Cloud Messaging only (no other Firebase products). The BoM keeps versions compatible.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
+}
+
+// ---- Firebase Cloud Messaging: apply the Google Services plugin only when it can succeed ----
+// The plugin fails the whole build if google-services.json has no client for the package being built
+// (release = netvera.com.netchat, debug = netvera.com.netchat.debug because of applicationIdSuffix).
+// So it is applied only when android/app/google-services.json contains every package this build needs.
+// Otherwise the app still builds and runs normally, with push notifications switched off in that build.
+val ncRequestedTasks = gradle.startParameter.taskNames.joinToString(" ").lowercase()
+val ncNeededPackages = when {
+    "debug" in ncRequestedTasks && "release" !in ncRequestedTasks -> listOf("netvera.com.netchat.debug")
+    "release" in ncRequestedTasks && "debug" !in ncRequestedTasks -> listOf("netvera.com.netchat")
+    else -> listOf("netvera.com.netchat", "netvera.com.netchat.debug")
+}
+val ncServicesFile = file("google-services.json")
+val ncServicesText = if (ncServicesFile.exists()) ncServicesFile.readText() else ""
+val ncMissingPackages = ncNeededPackages.filter {
+    !Regex("\"package_name\"\\s*:\\s*\"" + Regex.escape(it) + "\"").containsMatchIn(ncServicesText)
+}
+if (ncMissingPackages.isEmpty()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn(
+        "NetChat: google-services.json has no client for " + ncMissingPackages.joinToString() +
+            " - push notifications are DISABLED in this build. See README-PUSH-NOTIFICATIONS.md."
+    )
 }
