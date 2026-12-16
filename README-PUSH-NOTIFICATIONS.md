@@ -95,3 +95,12 @@ Actions build and the checklist above as the real test.
 - `pushSent` markers are tiny but never auto-deleted; add a Firestore TTL policy on field `at` if you want cleanup.
 - Left untouched on purpose: the existing Cloud Functions (`index.js`, `functions /`) which need Blaze, and the browser
   `Notification` code in `settings-suite.js`.
+
+## Alternative host: Vercel (use this if Netlify deploys are paused)
+Folder `vercel-push/` is a self-contained copy of the same push function for Vercel's free plan (check Vercel's current
+free-plan terms and limits yourself). Endpoint: `https://<project>.vercel.app/api/push`.
+1. vercel.com -> sign up with GitHub -> *Add New... -> Project* -> import your NetChat repo.
+2. **Root Directory: `vercel-push`** (important). Framework preset: Other.
+3. *Environment Variables*: add `FIREBASE_SERVICE_ACCOUNT_JSON` (paste the whole key JSON) -> Deploy.
+4. Open `https://<project>.vercel.app/api/push` -> expect `{"ok":true,"service":"push","host":"vercel","configured":true}`.
+5. Point the app at it: in `netchat-push.js` change the default `ENDPOINT` URL to that address, commit, push.
