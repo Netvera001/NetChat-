@@ -15,7 +15,7 @@
 
   var N = window.NetChatPushNative || null;                  // present only inside the Android app
   var ENDPOINT = window.NETCHAT_PUSH_API_URL ||
-    "https://netvera-app.netlify.app/.netlify/functions/push";
+    "https://netchat-vercel-push-t3hv.vercel.app/api/push";
   var FS_URL = "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
   var ON_AUTH_PAGE = /\/(auth|reset-password)\.html$/i.test(location.pathname);
   var FRESH_MS = 10 * 60 * 1000;                              // only announce messages sent in the last 10 minutes
