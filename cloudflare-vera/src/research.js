@@ -54,11 +54,12 @@ export async function pubmed(query, fetchImpl = fetch) {
   const s = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&term=${encodeURIComponent(query)}`, { signal, headers: UA }), 9000);
   if (!s.ok) throw new Error("HTTP " + s.status);
   const ids = ((await s.json()).esearchresult?.idlist || []).filter((x) => /^\d+$/.test(x)).slice(0, 2); if (!ids.length) return [];
-  const out = [];
+  const out = []; let titles = {};
+  try { const sm = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`, { signal, headers: UA }), 9000); if (sm.ok) { const j = (await sm.json()).result || {}; for (const i of ids) if (j[i]?.title) titles[i] = clean(j[i].title); } } catch {}
   for (const id of ids) {
     const r = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=abstract&retmode=text&id=${id}`, { signal, headers: UA }), 9000).catch(() => null);
     if (!r?.ok) continue; const t = (await r.text()).trim();
-    if (t.length > 120) out.push({ title: (t.split("\n").find((l) => l.length > 15) || "PubMed article").slice(0, 140) + " (PubMed)", url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`, text: t.slice(0, 3000), via: "pubmed" });
+    if (t.length > 120) out.push({ title: (titles[id] || (t.split("\n").find((l) => l.length > 15) || "PubMed article").slice(0, 140)) + " (PubMed)", url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`, text: t.slice(0, 3000), via: "pubmed" });
   }
   return out;
 }
@@ -67,7 +68,7 @@ export async function openalex(query, fetchImpl = fetch, env = {}) {
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index${extra}`;
   let r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000);
   if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 700)); r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000); }
-  if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 429 ? ", busy — add OPENALEX_EMAIL" : ""));
+  if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 429 ? (env.OPENALEX_EMAIL || env.OPENALEX_API_KEY ? ", still busy even with your email" : ", busy — add OPENALEX_EMAIL") : ""));
   const out = [];
   for (const w of (await r.json()).results || []) {
     const inv = w.abstract_inverted_index; if (!inv || !w.title) continue;
@@ -79,7 +80,7 @@ export async function openalex(query, fetchImpl = fetch, env = {}) {
 }
 /** Europe PMC: free, keyless life-science papers with abstracts. */
 export async function europepmc(query, fetchImpl = fetch) {
-  const r = await withTimeout((signal) => fetchImpl(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=3&sort=RELEVANCE`, { signal, headers: UA }), 9000);
+  const r = await withTimeout((signal) => fetchImpl(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=2&sort=RELEVANCE`, { signal, headers: UA }), 15000);
   if (!r.ok) throw new Error("HTTP " + r.status);
   const out = [];
   for (const a of (await r.json()).resultList?.result || []) {
@@ -111,7 +112,7 @@ export async function gatherSources(query, env, fetchImpl = fetch) {
     const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl, env)));
     res.forEach((r, i) => {
       if (r.status === "fulfilled") { r.value.forEach(add); if (!r.value.length) notes.push(jobs[i][0] + " found no papers with readable summaries for this topic."); }
-      else notes.push(`${jobs[i][0]} could not be used (${String(r.reason?.message || "unreachable").slice(0, 60)}).`);
+      else notes.push(`${jobs[i][0]} could not be used (${/abort/i.test(r.reason?.message || "") ? "it took too long to answer" : String(r.reason?.message || "unreachable").slice(0, 70)}).`);
     });
   }
   if (sources.length < 3) { try { (await wikidata(kw, fetchImpl)).forEach(add); } catch {} }
