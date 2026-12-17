@@ -11,6 +11,12 @@
   <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
   <script>document.documentElement.classList.add("nc-auth-pending")</script>
   <script>try{var r=new URLSearchParams(location.search).get("ref");var at=+localStorage.getItem("nx:pendingRefAt")||0,fresh=localStorage.getItem("nx:pendingRef")&&Date.now()-at<2592e6;if(r&&/^NC[0-9]{11}$/i.test(r)&&!fresh){localStorage.setItem("nx:pendingRef",r.toUpperCase());localStorage.setItem("nx:pendingRefAt",String(Date.now()))}}catch(e){}</script>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://res.cloudinary.com" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/netchat-192.png">
   <link rel="stylesheet" href="css/material-icons.css">
@@ -1158,10 +1164,10 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261210b"></script>
+<script type="module" src="script.js?v=20261217a"></script>
 
 <script type="module" src="netchat-upgrades.js?v=20261210c"></script>
-<script type="module" src="netchat-avatar-fallback.js?v=1"></script>
+<script type="module" src="netchat-avatar-fallback.js?v=2"></script>
 <script type="module" src="netchat-complete.js?v=20261207a"></script>
 <script type="module" src="netchat-features.js?v=20261210e"></script>
 <script type="module" src="netchat-devices.js?v=20261211a"></script>
@@ -1171,7 +1177,7 @@
 <script type="module" src="netchat-voice-status.js?v=20261209a"></script>
 <script type="module" src="netchat-pins.js?v=20261209a"></script>
 <script type="module" src="netchat-qr.js?v=20261210a"></script>
-<script type="module" src="netchat-channels.js?v=20261210e"></script>
+<script type="module" src="netchat-channels.js?v=20261217a"></script>
 <script type="module" src="netchat-verify.js?v=20261210a"></script>
 <script type="module" src="netchat-account-guard.js?v=1"></script>
 <script src="netchat-ice-config.js?v=20261215a"></script>
@@ -1182,7 +1188,7 @@
 <script src="vera-config.js?v=20261216b"></script>
 <script type="module" src="vera.js?v=20261216a"></script>
 
-<script src="netchat-push.js?v=20261216a" defer></script>
+<script src="netchat-push.js?v=20261217a" defer></script>
 <script src="menu.js?v=20261210a"></script>
 <script src="chat-menu.js?v=20261208a"></script>
 

@@ -6,7 +6,7 @@ compatibility_date = "2025-01-01"
 [vars]
 FIREBASE_PROJECT_ID = "example-48a2b"
 # Origins allowed to call the API (comma separated). Add your custom domain if you get one.
-ALLOWED_ORIGINS = "https://netvera001.github.io,https://localhost,http://localhost,capacitor://localhost"
+ALLOWED_ORIGINS = "https://netvera001.github.io,https://localhost,http://localhost,http://localhost:6700,http://127.0.0.1:6700,capacitor://localhost"
 
 # Free usage counters + admin config. Create with:  npx wrangler d1 create vera-db
 # then paste the database_id it prints below, and run:  npx wrangler d1 execute vera-db --remote --file=schema.sql

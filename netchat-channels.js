@@ -459,7 +459,8 @@ function mountComposer(s, st) {
           for (const f of files) { i++; toast(`Uploading ${i} of ${files.length}…`); const up = await upload(f); media.push({ url: up.url, resourceType: up.resourceType === "video" ? "video" : "image" }); }
           data.media = media; data.type = media.every((m) => m.resourceType === "video") ? "video" : "photo";
         }
-        await F.addDoc(F.collection(db(), "channels", st.c.id, "posts"), data);
+        const postRef = await F.addDoc(F.collection(db(), "channels", st.c.id, "posts"), data);
+        try { window.NCPush?.notifyChannelPost?.(st.c.id, postRef.id); } catch (_) {}   // phone notification for followers
         return true;
       } catch (ex) { console.warn(ex); toast(ex.code === "permission-denied" ? "You don’t have permission to post here." : (ex.message || "Could not publish the post. Your draft is still here.")); return false; }
       finally { busy = false; }

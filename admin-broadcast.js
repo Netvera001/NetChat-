@@ -139,6 +139,17 @@ function progressUI(b, tally, msg) {
     <p>${done.toLocaleString()} of ${b.targetCount.toLocaleString()} processed · <b>${tally.sent.toLocaleString()}</b> confirmed delivered · <b class="${tally.failed ? "bad" : ""}">${tally.failed.toLocaleString()}</b> failed</p><p class="hint">${esc(msg || "Keep this tab open. If it is closed, open the broadcast in History and choose Resume.")}</p>${running ? `<button class="btn ghost" id="bstop">Pause</button>` : ""}</div>`;
   const s = $("#bstop"); if (s) s.onclick = () => { stop = true; s.disabled = true; s.textContent = "Pausing after this batch…"; };
 }
+
+/** Asks the push server to alert the phones of everyone this broadcast reached. Best effort: the in-app inbox item is the delivery. */
+async function pushAnnouncement(id) {
+  try {
+    const url = window.NETCHAT_PUSH_API_URL || "https://netchat-vercel-push-t3hv.vercel.app/api/push";
+    const idToken = await S.user.getIdToken();
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "notifyAnnouncement", idToken, broadcastId: id }) });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok && j.sent != null) toast(`Phone notification sent to ${j.sent} device${j.sent === 1 ? "" : "s"}.`);
+  } catch (e) { console.warn("announcement push failed", e); }
+}
 /** Sends (or resumes) a broadcast from its persisted cursor, then finalises counts FROM THE DELIVERY RECORDS. */
 export async function run(id) {
   running = id; stop = false;
@@ -154,6 +165,7 @@ export async function run(id) {
       await sleep(150);
     }
     await finalise(id, b);
+    pushAnnouncement(id);   // phone notification for everyone the broadcast was delivered to
   } catch (e) { toast(friendlyError(e, "continue the broadcast"), "err"); const p = $("#bprog"); if (p) p.innerHTML = `<div class="card glass">${errState(friendlyError(e, "continue the broadcast") + " Progress is saved; resume it from History.", false)}</div>`; }
   finally { running = null; loadHistory(true); const sb = $("#bsend"); if (sb) sb.disabled = false; }
 }

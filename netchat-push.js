@@ -168,6 +168,22 @@
     );
   }
 
+
+  /* ------------------------------------------------------------------ channel posts (owner / admins publish) */
+  async function notifyChannelPost(channelId, postId) {
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(channelId || "") || !/^[A-Za-z0-9_-]{1,200}$/.test(postId || "")) return;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        var user = window.netChatAuth && window.netChatAuth.currentUser;
+        if (!user) return;
+        var idToken = await user.getIdToken();
+        var r = await post({ action: "notifyChannel", idToken: idToken, channelId: channelId, postId: postId });
+        if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 404)) return;
+      } catch (_) { /* offline: try again below */ }
+      await sleep(2000 * (attempt + 1));
+    }
+  }
+
   /* ------------------------------------------------------------------ tap on a notification */
   async function checkPending() {
     if (!N) return;
@@ -217,6 +233,6 @@
     if (document.visibilityState === "visible") { registerDevice(false); scan(); }
   });
 
-  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice };
+  window.NCPush = { notifyChannelPost: notifyChannelPost, beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice };
   start();
 })();
