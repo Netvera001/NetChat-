@@ -66,3 +66,24 @@
 @media(max-width:500px){.vera-shell{width:100%;border:0}.vera-starters{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){.vera-dots i,.vera-ib.on,.vera-panel{animation:none}}
 .vera-modal [hidden]{display:none!important}
+
+/* spacious layout */
+.vera-shell{width:min(100%,640px)}
+.vera-head{gap:8px;padding-left:12px;padding-right:12px}
+.vera-body{padding:20px 18px 12px}
+.vera-welcome{padding:28px 4px 4px}.vera-welcome h2{font-size:26px;line-height:1.3;text-wrap:balance}
+.vera-starters{display:flex;flex-direction:column;gap:12px;margin:28px auto 12px;max-width:520px}
+.vera-starter{flex-direction:row;align-items:center;gap:16px;min-height:72px;padding:14px 18px;border-radius:18px;flex:none}
+.vera-starter>span:last-child{min-width:0;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.vera-starter small{display:block;font-size:12.5px;color:var(--v-mute);margin-bottom:2px}
+.vera-msg{margin:22px 0;gap:10px;animation:vin .22s ease-out}@keyframes vin{from{opacity:0;transform:translateY(8px)}}
+.vera-bubble{font-size:15.5px;line-height:1.7;padding:13px 17px}
+.vera-msg.ai .vera-bubble{background:none;border:0;padding:0;width:100%}
+.vera-msg.ai .vera-bubble.err{border:1px solid rgba(248,113,113,.4);padding:13px 17px}
+.vera-bubble h4{font-size:17px;margin:14px 0 6px}.vera-bubble li{margin:6px 0}.vera-bubble a{color:var(--v-a)}
+.vera-table{overflow-x:auto;margin:12px 0}.vera-table table{border-collapse:collapse;min-width:100%;font-size:14px}.vera-table th,.vera-table td{border:1px solid var(--v-line);padding:9px 12px;text-align:left}
+.vera-code{margin:14px 0}
+.vera-search{width:100%;margin:14px 0 8px;padding:12px 14px;border-radius:14px;border:1px solid var(--v-line);background:var(--v-glass);color:inherit;font:inherit}
+.vera-row{padding:16px 6px}.vera-sec{margin-top:28px}
+.vera-composer{padding-left:14px;padding-right:14px}
+@media(prefers-reduced-motion:reduce){.vera-msg{animation:none}}

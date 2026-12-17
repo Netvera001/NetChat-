@@ -60,7 +60,7 @@
     msgNotif: true, grpNotif: true, vibrate: "Default", autoDl: "Wi-Fi Only", dataMode: "Normal", storageQuotaMB: 0
   };
   const SYNC_KEYS = Object.keys(DEFAULTS).concat(["sounds"]);
-  const prefs = {
+  const prefs = window.netChatPrefs = {
     get(k, d = DEFAULTS[k]) {
       try { const v = localStorage.getItem("nx:" + k); return v === null ? d : JSON.parse(v); } catch { return d; }
     },
