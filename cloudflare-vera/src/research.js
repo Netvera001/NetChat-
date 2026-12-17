@@ -28,10 +28,54 @@ export async function jinaRead(url, key, fetchImpl = fetch) {
   const t = (await r.text()).slice(0, 5000);
   return t.length > 200 ? t : null;
 }
+const clean = (t) => String(t || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+export const ACADEMIC = /\b(paper|papers|study|studies|journal|research|clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|algorithm|theorem|proof|quantum|neural|arxiv|pubmed|literature|peer[- ]reviewed|scientific)\b/i;
+export const MEDICAL = /\b(clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|patient|health|cancer|diabetes|vaccine|pubmed)\b/i;
+
+export async function arxiv(query, fetchImpl = fetch) {
+  const r = await withTimeout((signal) => fetchImpl(`https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&max_results=2&sortBy=relevance`, { signal, headers: UA }), 9000);
+  if (!r.ok) return [];
+  const xml = await r.text(), out = [];
+  for (const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const id = /<id>([^<]+)<\/id>/.exec(m[1])?.[1], title = clean(/<title>([\s\S]*?)<\/title>/.exec(m[1])?.[1]), sum = clean(/<summary>([\s\S]*?)<\/summary>/.exec(m[1])?.[1]);
+    const url = safeHttpUrl((id || "").replace(/^http:/, "https:"));
+    if (url && title && sum) out.push({ title: title + " (arXiv)", url, text: sum.slice(0, 2500), via: "arxiv" });
+  }
+  return out;
+}
+export async function pubmed(query, fetchImpl = fetch) {
+  const s = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&term=${encodeURIComponent(query)}`, { signal, headers: UA }), 9000);
+  if (!s.ok) return [];
+  const ids = ((await s.json()).esearchresult?.idlist || []).filter((x) => /^\d+$/.test(x)).slice(0, 2); if (!ids.length) return [];
+  const out = [];
+  for (const id of ids) {
+    const r = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=abstract&retmode=text&id=${id}`, { signal, headers: UA }), 9000).catch(() => null);
+    if (!r?.ok) continue; const t = (await r.text()).trim();
+    if (t.length > 120) out.push({ title: (t.split("\n").find((l) => l.length > 15) || "PubMed article").slice(0, 140) + " (PubMed)", url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`, text: t.slice(0, 3000), via: "pubmed" });
+  }
+  return out;
+}
+export async function openalex(query, fetchImpl = fetch) {
+  const r = await withTimeout((signal) => fetchImpl(`https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index`, { signal, headers: UA }), 9000);
+  if (!r.ok) return [];
+  const out = [];
+  for (const w of (await r.json()).results || []) {
+    const inv = w.abstract_inverted_index; if (!inv || !w.title) continue;
+    const words = []; for (const [word, pos] of Object.entries(inv)) for (const i of pos) words[i] = word;
+    const url = safeHttpUrl(w.doi || w.id); if (!url) continue;
+    out.push({ title: `${w.title}${w.publication_year ? " (" + w.publication_year + ")" : ""} (OpenAlex)`, url, text: words.filter(Boolean).join(" ").slice(0, 2500), via: "openalex" });
+  }
+  return out;
+}
+export async function wikidata(query, fetchImpl = fetch) {
+  const r = await withTimeout((signal) => fetchImpl(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query.slice(0, 120))}&language=en&format=json&limit=1&origin=*`, { signal, headers: UA }), 8000);
+  if (!r.ok) return [];
+  return ((await r.json()).search || []).filter((e) => /^Q\d+$/.test(e.id) && e.description).map((e) => ({ title: `${e.label} — Wikidata`, url: `https://www.wikidata.org/wiki/${e.id}`, text: `${e.label}: ${e.description}.`, via: "wikidata" }));
+}
 /** Returns {sources:[{n,title,url,text}], notes:[string]} — `sources` are ONLY retrieved pages. */
 export async function gatherSources(query, env, fetchImpl = fetch) {
   const notes = [], sources = [];
-  const add = (s) => { if (s.text && sources.length < 5 && !sources.some((x) => x.url === s.url)) sources.push({ n: sources.length + 1, title: s.title, url: s.url, text: s.text, via: s.via }); };
+  const add = (s) => { if (s.text && sources.length < 7 && !sources.some((x) => x.url === s.url)) sources.push({ n: sources.length + 1, title: s.title, url: s.url, text: s.text, via: s.via }); };
   if (env.BRAVE_API_KEY) {
     try {
       const hits = await brave(query, env.BRAVE_API_KEY, fetchImpl);
@@ -40,5 +84,11 @@ export async function gatherSources(query, env, fetchImpl = fetch) {
     } catch (e) { notes.push("Web search was unavailable."); }
   } else notes.push("Live web search is not configured, so only encyclopedia sources were used.");
   try { (await wikipedia(query, fetchImpl)).forEach(add); } catch { notes.push("Wikipedia could not be reached."); }
+  if (ACADEMIC.test(query)) {
+    const jobs = [["OpenAlex", openalex], ["arXiv", arxiv], ...(MEDICAL.test(query) ? [["PubMed", pubmed]] : [])];
+    const res = await Promise.allSettled(jobs.map(([, f]) => f(query, fetchImpl)));
+    res.forEach((r, i) => { if (r.status === "fulfilled") r.value.forEach(add); else notes.push(jobs[i][0] + " could not be reached."); });
+  }
+  if (sources.length < 3) { try { (await wikidata(query, fetchImpl)).forEach(add); } catch {} }
   return { sources, notes };
 }

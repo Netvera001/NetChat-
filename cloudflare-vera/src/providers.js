@@ -9,11 +9,13 @@ export const PROVIDERS = {
   nvidia:     { label: "NVIDIA NIM",          kind: "openai",  key: "NVIDIA_API_KEY",     cost: "free-tier", base: "https://integrate.api.nvidia.com/v1", vision: false, models: { fast: "meta/llama-3.1-8b-instruct", strong: "meta/llama-3.3-70b-instruct", code: "meta/llama-3.3-70b-instruct" } },
   sambanova:  { label: "SambaNova",           kind: "openai",  key: "SAMBANOVA_API_KEY",  cost: "free-tier", base: "https://api.sambanova.ai/v1", vision: false, models: { fast: "Meta-Llama-3.1-8B-Instruct", strong: "Meta-Llama-3.3-70B-Instruct", code: "Meta-Llama-3.3-70B-Instruct" } },
   huggingface:{ label: "Hugging Face",        kind: "openai",  key: "HF_API_KEY",         cost: "free-tier", base: "https://router.huggingface.co/v1", vision: false, models: { fast: "meta-llama/Llama-3.1-8B-Instruct", strong: "meta-llama/Llama-3.3-70B-Instruct", code: "Qwen/Qwen2.5-Coder-32B-Instruct" } },
+  zai:        { label: "Z.ai (GLM)",          kind: "openai",  key: "ZAI_API_KEY",        cost: "free-tier", base: "https://api.z.ai/api/paas/v4", vision: false, models: { fast: "glm-4.5-flash", strong: "glm-4.5-flash", code: "glm-4.5-flash" } },
+  cohere:     { label: "Cohere (trial keys are non-commercial)", kind: "openai", key: "COHERE_API_KEY", cost: "paid", base: "https://api.cohere.ai/compatibility/v1", vision: false, models: { fast: "command-r7b-12-2024", strong: "command-a-03-2025", code: "command-a-03-2025" } },
   deepseek:   { label: "DeepSeek",            kind: "openai",  key: "DEEPSEEK_API_KEY",   cost: "paid", base: "https://api.deepseek.com/v1", vision: false, models: { fast: "deepseek-chat", strong: "deepseek-reasoner", code: "deepseek-chat" } },
   openai:     { label: "OpenAI",              kind: "openai",  key: "OPENAI_API_KEY",     cost: "paid", base: "https://api.openai.com/v1", vision: true, models: { fast: "gpt-4o-mini", strong: "gpt-4o", code: "gpt-4o" } },
   anthropic:  { label: "Anthropic (Claude)",  kind: "anthropic", key: "ANTHROPIC_API_KEY", cost: "paid", vision: true, pdf: true, models: { fast: "claude-haiku-4-5", strong: "claude-sonnet-4-5", code: "claude-sonnet-4-5" } }
 };
-export const DEFAULT_ORDER = ["gemini", "groq", "cloudflare", "openrouter", "mistral", "nvidia", "sambanova", "huggingface", "deepseek", "openai", "anthropic"];
+export const DEFAULT_ORDER = ["gemini", "groq", "cloudflare", "openrouter", "mistral", "nvidia", "sambanova", "huggingface", "zai", "cohere", "deepseek", "openai", "anthropic"];
 
 export function isConfigured(id, env) {
   const p = PROVIDERS[id]; if (!p) return false;

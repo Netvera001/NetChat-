@@ -11,7 +11,7 @@
   const icon = (n) => `<span class="material-symbols-outlined" aria-hidden="true">${n}</span>`;
   const uid = () => window.netChatAuthUser?.uid || "guest";
   const K = { convs: () => `nx:vera:convs:${uid()}`, old: () => `nx:vera:history:${uid()}`, prefs: () => `nx:vera:settings:${uid()}` };
-  const FEATURE_LABEL = { chat: "Everyday chat", reasoning: "Complex questions", research: "Deep research", document: "Files & images", code: "Code help", image: "Image creation", video: "Video", voice: "Voice (server)" };
+  const FEATURE_LABEL = { chat: "Everyday chat", reasoning: "Complex questions", research: "Deep research", document: "Files & images", code: "Code help", image: "Image creation", video: "Video", voice: "Voice typing" };
   const S = { convs: [], cur: null, busy: false, att: null, usage: null, limits: null, staff: false, ctl: null, listening: false, voiceMode: false, lastSend: null };
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
@@ -123,7 +123,7 @@
     $("#veraModal").classList.add("open"); $("#veraModal").setAttribute("aria-hidden", "false");
     document.body.classList.add("vera-open"); banner(); renderAll(); refreshMe(); setTimeout(() => $("#veraInput")?.focus(), 120);
   }
-  function close() { const m = $("#veraModal"); if (!m) return; stop(); stopSpeak(); stopMic(); $$(".vera-panel.open").forEach(closePanel); m.classList.remove("open"); m.setAttribute("aria-hidden", "true"); document.body.classList.remove("vera-open"); persist(); }
+  function close() { const m = $("#veraModal"); if (!m) return; stop(); stopSpeak(); stopMic(true); $$(".vera-panel.open").forEach(closePanel); m.classList.remove("open"); m.setAttribute("aria-hidden", "true"); document.body.classList.remove("vera-open"); persist(); }
   window.netChatOpenVera = open;
 
   /* ---------------- rendering ---------------- */
@@ -347,15 +347,48 @@
 
   /* ---------------- voice ---------------- */
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  let mr = null, mrStream = null, mrTimer = null, mrDiscard = false;
   function toggleMic() {
-    if (!SR) return toast("Voice typing isn't available in this view. Tap the microphone on your keyboard to dictate instead.");
     if (S.listening) return stopMic();
+    if (SR) return startSR();
+    if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder && apiBase()) return startRecording();
+    toast("Voice typing isn't available in this view. Tap the microphone on your keyboard to dictate instead.");
+  }
+  function micState(on) { S.listening = on; $("#veraMic")?.classList.toggle("on", on); if ($("#veraMic")) $("#veraMic").setAttribute("aria-label", on ? "Stop voice input" : "Voice input"); }
+  function startSR() {
     rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
     const base = $("#veraInput").value; rec.onresult = (e) => { const t = [...e.results].map((r) => r[0].transcript).join(""); $("#veraInput").value = (base ? base + " " : "") + t; $("#veraInput").dispatchEvent(new Event("input")); };
-    rec.onend = () => { S.listening = false; $("#veraMic")?.classList.remove("on"); if (S.voiceMode && $("#veraInput").value.trim()) submit(); }; rec.onerror = (e) => { S.listening = false; $("#veraMic")?.classList.remove("on"); if (e.error === "not-allowed") toast("Microphone permission is off for NetChat."); };
-    try { rec.start(); S.listening = true; $("#veraMic").classList.add("on"); } catch { toast("Couldn't start the microphone."); }
+    rec.onend = () => { micState(false); if (S.voiceMode && $("#veraInput").value.trim()) submit(); }; rec.onerror = (e) => { micState(false); if (e.error === "not-allowed") toast("Microphone permission is off for NetChat."); };
+    try { rec.start(); micState(true); } catch { toast("Couldn't start the microphone."); }
   }
-  function stopMic() { try { rec?.stop(); } catch {} S.listening = false; $("#veraMic")?.classList.remove("on"); }
+  // Fallback for Android WebView (no built-in speech recognition): record a short clip and let the server's Whisper turn it into text.
+  async function startRecording() {
+    try { mrStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast("Microphone permission is off for NetChat."); }
+    const chunks = []; mrDiscard = false;
+    try { mr = new MediaRecorder(mrStream); } catch { mrStream.getTracks().forEach((t) => t.stop()); return toast("This device can't record audio here."); }
+    mr.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      clearTimeout(mrTimer); mrStream?.getTracks().forEach((t) => t.stop()); micState(false);
+      if (mrDiscard || !chunks.length) return;
+      const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+      if (blob.size > 3 * 1048576) return toast("That recording is too long. Try a shorter one.");
+      status("Turning your voice into text…"); $("#veraMic").disabled = true;
+      try {
+        const r = await fetch(apiBase() + "/v1/transcribe", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + await token() }, body: JSON.stringify({ audio: await readB64(blob) }) });
+        const j = await r.json().catch(() => ({}));
+        if (j.usage) setUsage(j.usage);
+        if (!r.ok) toast(j.error || "Voice typing didn't work.");
+        else if (!j.text) toast("I couldn't hear anything. Try again a bit closer to the microphone.");
+        else { const ta = $("#veraInput"); ta.value = (ta.value ? ta.value + " " : "") + j.text; ta.dispatchEvent(new Event("input")); ta.focus(); }
+      } catch { toast("Couldn't reach Vera's server for voice typing."); }
+      finally { status(""); const m = $("#veraMic"); if (m) m.disabled = false; }
+    };
+    mr.start(); micState(true); mrTimer = setTimeout(() => { if (mr?.state === "recording") mr.stop(); }, 45000);
+  }
+  function stopMic(discard) {
+    try { rec?.stop(); } catch {}
+    if (mr && mr.state === "recording") { mrDiscard = !!discard; try { mr.stop(); } catch {} } else micState(false);
+  }
   function speak(text, force) {
     if (!("speechSynthesis" in window)) return force && toast("This device can't read aloud.");
     stopSpeak(); const clean = String(text).replace(/```[\s\S]*?```/g, " code block ").replace(/[*_`#>]/g, "").replace(/\[\d\]/g, "").slice(0, 1800);

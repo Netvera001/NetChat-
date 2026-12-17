@@ -7,7 +7,7 @@ export const DEFAULT_LIMITS = {
   code:      { day: 10, month: 150 },
   image:     { day: 5,  month: 60 },
   video:     { day: 0,  month: 0 },     // 0 = off until a working provider is connected and tested
-  voice:     { day: 0,  month: 0 },     // spoken replies use the phone's own voice; server voice stays off
+  voice:     { day: 15, month: 200 },   // server speech-to-text (Whisper). Spoken replies use the phone's own voice
   upload_mb: 4,                          // max attachment size
   per_minute: 12                         // anti-automation burst limit (all features)
 };
