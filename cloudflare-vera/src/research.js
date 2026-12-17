@@ -41,7 +41,7 @@ export function keywords(q) {
 
 export async function arxiv(query, fetchImpl = fetch) {
   const r = await withTimeout((signal) => fetchImpl(`https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&max_results=2&sortBy=relevance`, { signal, headers: UA }), 9000);
-  if (!r.ok) return [];
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const xml = await r.text(), out = [];
   for (const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
     const id = /<id>([^<]+)<\/id>/.exec(m[1])?.[1], title = clean(/<title>([\s\S]*?)<\/title>/.exec(m[1])?.[1]), sum = clean(/<summary>([\s\S]*?)<\/summary>/.exec(m[1])?.[1]);
@@ -52,7 +52,7 @@ export async function arxiv(query, fetchImpl = fetch) {
 }
 export async function pubmed(query, fetchImpl = fetch) {
   const s = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&term=${encodeURIComponent(query)}`, { signal, headers: UA }), 9000);
-  if (!s.ok) return [];
+  if (!s.ok) throw new Error("HTTP " + s.status);
   const ids = ((await s.json()).esearchresult?.idlist || []).filter((x) => /^\d+$/.test(x)).slice(0, 2); if (!ids.length) return [];
   const out = [];
   for (const id of ids) {
@@ -64,7 +64,7 @@ export async function pubmed(query, fetchImpl = fetch) {
 }
 export async function openalex(query, fetchImpl = fetch) {
   const r = await withTimeout((signal) => fetchImpl(`https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index`, { signal, headers: UA }), 9000);
-  if (!r.ok) return [];
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const out = [];
   for (const w of (await r.json()).results || []) {
     const inv = w.abstract_inverted_index; if (!inv || !w.title) continue;
@@ -95,7 +95,10 @@ export async function gatherSources(query, env, fetchImpl = fetch) {
   if (ACADEMIC.test(query)) {
     const jobs = [["OpenAlex", openalex], ...(MEDICAL.test(query) ? [["PubMed", pubmed]] : []), ...(TECHNICAL.test(query) ? [["arXiv", arxiv]] : [])];
     const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl)));
-    res.forEach((r, i) => { if (r.status === "fulfilled") r.value.forEach(add); else notes.push(jobs[i][0] + " could not be reached."); });
+    res.forEach((r, i) => {
+      if (r.status === "fulfilled") { r.value.forEach(add); if (!r.value.length) notes.push(jobs[i][0] + " found no papers with readable summaries for this topic."); }
+      else notes.push(`${jobs[i][0]} could not be used (${String(r.reason?.message || "unreachable").slice(0, 60)}).`);
+    });
   }
   if (sources.length < 3) { try { (await wikidata(kw, fetchImpl)).forEach(add); } catch {} }
   return { sources, notes };
