@@ -3,6 +3,22 @@ const UA = { "User-Agent": "NetChat-Vera/1.0 (research assistant; contact via Ne
 const withTimeout = async (fn, ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { return await fn(c.signal); } finally { clearTimeout(t); } };
 export const safeHttpUrl = (u) => { try { const x = new URL(u); if (x.protocol !== "https:") return null; const h = x.hostname; if (/^(localhost|.*\.local|.*\.internal)$/i.test(h) || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return null; return x.toString(); } catch { return null; } };
 
+/** GET with one retry on busy/unavailable (429/502/503/504). */
+async function getRetry(fetchImpl, url, init, ms) {
+  let r = await withTimeout((signal) => fetchImpl(url, { ...init, signal }), ms);
+  if ([429, 502, 503, 504].includes(r.status)) { await new Promise((ok) => setTimeout(ok, 800)); r = await withTimeout((signal) => fetchImpl(url, { ...init, signal }), ms); }
+  return r;
+}
+/** Remembers successful answers from public research APIs for 6 hours (Cloudflare edge cache), so repeated questions do not hit them again. */
+export function cachedFetch(fetchImpl) {
+  return async (url, init) => {
+    if (typeof caches === "undefined" || !caches.default) return fetchImpl(url, init);
+    const key = new Request(String(url)); const hit = await caches.default.match(key).catch(() => null); if (hit) return hit;
+    const r = await fetchImpl(url, init);
+    if (r.ok) { try { const copy = new Response(await r.clone().arrayBuffer(), { status: 200, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "public, max-age=21600" } }); caches.default.put(key, copy).catch(() => {}); } catch {} }
+    return r;
+  };
+}
 export async function wikipedia(query, fetchImpl = fetch) {
   const s = await withTimeout((signal) => fetchImpl(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`, { signal, headers: UA }), 8000);
   if (!s.ok) return [];
@@ -28,7 +44,7 @@ export async function jinaRead(url, key, fetchImpl = fetch) {
   const t = (await r.text()).slice(0, 5000);
   return t.length > 200 ? t : null;
 }
-const clean = (t) => String(t || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+const clean = (t) => String(t || "").replace(/<\/?(?:i|b|u|em|strong|sub|sup)(?:\s[^>]*)?>/gi, "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
 export const ACADEMIC = /\b(paper|papers|study|studies|journal|research|clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|algorithm|theorem|proof|quantum|neural|arxiv|pubmed|literature|peer[- ]reviewed|scientific)\b/i;
 export const MEDICAL = /\b(clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|patient|patients|health|cancer|diabetes|vaccine|pubmed|sleep|brain|memory|psycholog\w*|mental|anxiety|depression|nutrition|diet|exercise|disorder|symptoms?|infection|dementia|alzheimer\w*)\b/i;
 export const TECHNICAL = /\b(algorithm|algorithms|theorem|proof|quantum|neural|machine learning|deep learning|physics|mathematics|math|computer|software|cryptograph\w*|arxiv|model|models)\b/i;
@@ -50,24 +66,25 @@ export async function arxiv(query, fetchImpl = fetch) {
   }
   return out;
 }
-export async function pubmed(query, fetchImpl = fetch) {
-  const s = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&term=${encodeURIComponent(query)}`, { signal, headers: UA }), 9000);
+export async function pubmed(query, fetchImpl = fetch, env = {}) {
+  const key = env.NCBI_API_KEY ? `&api_key=${encodeURIComponent(env.NCBI_API_KEY)}` : "";
+  const s = await getRetry(fetchImpl, `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&term=${encodeURIComponent(query)}${key}`, { headers: UA }, 9000);
   if (!s.ok) throw new Error("HTTP " + s.status);
   const ids = ((await s.json()).esearchresult?.idlist || []).filter((x) => /^\d+$/.test(x)).slice(0, 2); if (!ids.length) return [];
-  const out = []; let titles = {};
-  try { const sm = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`, { signal, headers: UA }), 9000); if (sm.ok) { const j = (await sm.json()).result || {}; for (const i of ids) if (j[i]?.title) titles[i] = clean(j[i].title); } } catch {}
-  for (const id of ids) {
-    const r = await withTimeout((signal) => fetchImpl(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=abstract&retmode=text&id=${id}`, { signal, headers: UA }), 9000).catch(() => null);
-    if (!r?.ok) continue; const t = (await r.text()).trim();
-    if (t.length > 120) out.push({ title: (titles[id] || (t.split("\n").find((l) => l.length > 15) || "PubMed article").slice(0, 140)) + " (PubMed)", url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`, text: t.slice(0, 3000), via: "pubmed" });
+  const r = await getRetry(fetchImpl, `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=${ids.join(",")}${key}`, { headers: UA }, 12000);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const out = [];
+  for (const m of (await r.text()).matchAll(/<PubmedArticle[\s>][\s\S]*?<\/PubmedArticle>/g)) {
+    const x = m[0], pmid = /<PMID[^>]*>(\d+)<\/PMID>/.exec(x)?.[1], title = clean(/<ArticleTitle[^>]*>([\s\S]*?)<\/ArticleTitle>/.exec(x)?.[1]);
+    const abs = [...x.matchAll(/<AbstractText([^>]*)>([\s\S]*?)<\/AbstractText>/g)].map((a) => { const lab = /Label="([^"]+)"/.exec(a[1])?.[1]; return (lab ? lab + ": " : "") + clean(a[2]); }).join(" ");
+    if (pmid && title && abs.length > 120) out.push({ title: title + " (PubMed)", url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`, text: abs.slice(0, 3000), via: "pubmed" });
   }
   return out;
 }
 export async function openalex(query, fetchImpl = fetch, env = {}) {
   const extra = (env.OPENALEX_API_KEY ? `&api_key=${encodeURIComponent(env.OPENALEX_API_KEY)}` : "") + (env.OPENALEX_EMAIL ? `&mailto=${encodeURIComponent(env.OPENALEX_EMAIL)}` : "");
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index${extra}`;
-  let r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000);
-  if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 700)); r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000); }
+  const r = await getRetry(fetchImpl, url, { headers: UA }, 9000);
   if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 429 ? (env.OPENALEX_EMAIL || env.OPENALEX_API_KEY ? ", still busy even with your email" : ", busy — add OPENALEX_EMAIL") : ""));
   const out = [];
   for (const w of (await r.json()).results || []) {
@@ -80,7 +97,7 @@ export async function openalex(query, fetchImpl = fetch, env = {}) {
 }
 /** Europe PMC: free, keyless life-science papers with abstracts. */
 export async function europepmc(query, fetchImpl = fetch) {
-  const r = await withTimeout((signal) => fetchImpl(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=2&sort=RELEVANCE`, { signal, headers: UA }), 15000);
+  const r = await getRetry(fetchImpl, `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=2&sort=RELEVANCE`, { headers: UA }, 15000);
   if (!r.ok) throw new Error("HTTP " + r.status);
   const out = [];
   for (const a of (await r.json()).resultList?.result || []) {
@@ -95,7 +112,8 @@ export async function wikidata(query, fetchImpl = fetch) {
   return ((await r.json()).search || []).filter((e) => /^Q\d+$/.test(e.id) && e.description).map((e) => ({ title: `${e.label} — Wikidata`, url: `https://www.wikidata.org/wiki/${e.id}`, text: `${e.label}: ${e.description}.`, via: "wikidata" }));
 }
 /** Returns {sources:[{n,title,url,text}], notes:[string]} — `sources` are ONLY retrieved pages. */
-export async function gatherSources(query, env, fetchImpl = fetch) {
+export async function gatherSources(query, env, rawFetch = fetch) {
+  const fetchImpl = cachedFetch(rawFetch);
   const notes = [], sources = [];
   const add = (s) => { if (s.text && sources.length < 7 && !sources.some((x) => x.url === s.url)) sources.push({ n: sources.length + 1, title: s.title, url: s.url, text: s.text, via: s.via }); };
   if (env.BRAVE_API_KEY) {
