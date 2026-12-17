@@ -70,3 +70,9 @@ export async function reserve(db, uid, feature, limits, now = Date.now()) {
   if (m === null) { await refund(db, uid, feature, dk); return { ok: false, reason: "monthly", resetAt: nextMonthUTC(now) }; }
   return { ok: true, release: async () => { await refund(db, uid, feature, dk); await refund(db, uid, feature, mk); } };
 }
+
+/** App-wide monthly counter (e.g. to stay inside a provider's free allowance). Returns true if one more call is allowed. */
+export async function bumpGlobal(db, feature, cap, now = Date.now()) {
+  const r = await db.prepare("INSERT INTO usage (uid,feature,period,used) VALUES ('__global__',?,?,1) ON CONFLICT(uid,feature,period) DO UPDATE SET used=used+1 WHERE used < ? RETURNING used").bind(feature, monthKey(now), cap).first();
+  return !!r;
+}

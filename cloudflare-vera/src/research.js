@@ -1,3 +1,4 @@
+import { bumpGlobal } from "./usage.js";
 // Research: only pages that were actually retrieved can become citations. Sources: Wikipedia (keyless), Brave (optional key), Jina Reader (keyless tier).
 const UA = { "User-Agent": "NetChat-Vera/1.0 (research assistant; contact via NetChat)" };
 const withTimeout = async (fn, ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { return await fn(c.signal); } finally { clearTimeout(t); } };
@@ -12,7 +13,7 @@ async function getRetry(fetchImpl, url, init, ms) {
 /** Remembers successful answers from public research APIs for 6 hours (Cloudflare edge cache), so repeated questions do not hit them again. */
 export function cachedFetch(fetchImpl) {
   return async (url, init) => {
-    if (typeof caches === "undefined" || !caches.default) return fetchImpl(url, init);
+    if ((init?.method && init.method !== "GET") || typeof caches === "undefined" || !caches.default) return fetchImpl(url, init);
     const key = new Request(String(url)); const hit = await caches.default.match(key).catch(() => null); if (hit) return hit;
     const r = await fetchImpl(url, init);
     if (r.ok) { try { const copy = new Response(await r.clone().arrayBuffer(), { status: 200, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "public, max-age=21600" } }); caches.default.put(key, copy).catch(() => {}); } catch {} }
@@ -36,6 +37,12 @@ export async function brave(query, key, fetchImpl = fetch) {
   const r = await withTimeout((signal) => fetchImpl(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=5`, { signal, headers: { Accept: "application/json", "X-Subscription-Token": key } }), 8000);
   if (!r.ok) throw new Error("brave " + r.status);
   return ((await r.json()).web?.results || []).map((x) => ({ title: x.title, url: safeHttpUrl(x.url), snippet: x.description })).filter((x) => x.url);
+}
+/** Tavily: free tier needs no card. Returns real result snippets from the live web. */
+export async function tavily(query, key, rawFetch = fetch) {
+  const r = await withTimeout((signal) => rawFetch("https://api.tavily.com/search", { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: "Bearer " + key }, body: JSON.stringify({ query: String(query).slice(0, 380), search_depth: "basic", max_results: 4, include_answer: false }) }), 12000);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return ((await r.json()).results || []).map((x) => ({ title: clean(x.title) || x.url, url: safeHttpUrl(x.url), text: clean(x.content).slice(0, 1800), via: "tavily" })).filter((x) => x.url && x.text.length > 40);
 }
 export async function jinaRead(url, key, fetchImpl = fetch) {
   const u = safeHttpUrl(url); if (!u) return null;
@@ -112,7 +119,7 @@ export async function wikidata(query, fetchImpl = fetch) {
   return ((await r.json()).search || []).filter((e) => /^Q\d+$/.test(e.id) && e.description).map((e) => ({ title: `${e.label} — Wikidata`, url: `https://www.wikidata.org/wiki/${e.id}`, text: `${e.label}: ${e.description}.`, via: "wikidata" }));
 }
 /** Returns {sources:[{n,title,url,text}], notes:[string]} — `sources` are ONLY retrieved pages. */
-export async function gatherSources(query, env, rawFetch = fetch) {
+export async function gatherSources(query, env, rawFetch = fetch, db = null) {
   const fetchImpl = cachedFetch(rawFetch);
   const notes = [], sources = [];
   const add = (s) => { if (s.text && sources.length < 7 && !sources.some((x) => x.url === s.url)) sources.push({ n: sources.length + 1, title: s.title, url: s.url, text: s.text, via: s.via }); };
@@ -122,16 +129,27 @@ export async function gatherSources(query, env, rawFetch = fetch) {
       const pages = await Promise.all(hits.slice(0, 3).map((h) => jinaRead(h.url, env.JINA_API_KEY, fetchImpl)));
       hits.slice(0, 3).forEach((h, i) => add({ title: h.title, url: h.url, text: pages[i] || h.snippet, via: pages[i] ? "brave+jina" : "brave-snippet" }));
     } catch (e) { notes.push("Web search was unavailable."); }
-  } else notes.push("Live web search is not configured, so only encyclopedia sources were used.");
+  }
+  if (env.TAVILY_API_KEY) {
+    try {
+      const cap = Math.max(1, Number(env.TAVILY_MONTHLY_CAP) || 900); // stay under the free 1,000 credits/month
+      if (db && !(await bumpGlobal(db, "tavily", cap))) notes.push("Live web search has reached its free monthly limit, so Vera used Wikipedia and research databases.");
+      else (await tavily(query, env.TAVILY_API_KEY, rawFetch)).forEach(add);
+    } catch (e) { notes.push("Live web search was unavailable" + (/abort/i.test(e.message) ? " (too slow)." : /HTTP (\d+)/.test(e.message) ? ` (${e.message}).` : ".")); }
+  }
+  if (!env.BRAVE_API_KEY && !env.TAVILY_API_KEY) notes.push("General web search isn't connected, so Vera used Wikipedia and research databases.");
   const kw = keywords(query);
   try { (await wikipedia(kw, fetchImpl)).forEach(add); } catch { notes.push("Wikipedia could not be reached."); }
   if (ACADEMIC.test(query)) {
     const jobs = [["OpenAlex", openalex], ...(MEDICAL.test(query) ? [["Europe PMC", europepmc], ["PubMed", pubmed]] : []), ...(TECHNICAL.test(query) ? [["arXiv", arxiv]] : [])];
     const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl, env)));
+    const down = [], none = [];
     res.forEach((r, i) => {
-      if (r.status === "fulfilled") { r.value.forEach(add); if (!r.value.length) notes.push(jobs[i][0] + " found no papers with readable summaries for this topic."); }
-      else notes.push(`${jobs[i][0]} could not be used (${/abort/i.test(r.reason?.message || "") ? "it took too long to answer" : String(r.reason?.message || "unreachable").slice(0, 70)}).`);
+      if (r.status === "fulfilled") { r.value.forEach(add); if (!r.value.length) none.push(jobs[i][0]); }
+      else { const m = String(r.reason?.message || ""); down.push(`${jobs[i][0]} (${/abort/i.test(m) ? "too slow" : /429/.test(m) ? "busy" : m.replace(/,.*$/, "").slice(0, 40) || "unreachable"})`); }
     });
+    if (down.length) notes.push("Some research sources were unavailable: " + down.join(", ") + ".");
+    if (none.length && !sources.some((x) => /^(openalex|pubmed|europepmc|arxiv)$/.test(x.via))) notes.push("No matching research papers were found on " + none.join(", ") + ".");
   }
   if (sources.length < 3) { try { (await wikidata(kw, fetchImpl)).forEach(add); } catch {} }
   return { sources, notes };

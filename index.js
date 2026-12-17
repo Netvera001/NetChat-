@@ -145,7 +145,7 @@ export async function handle(req, env, ctx = {}, deps = {}) {
         } catch (e) { await slot.release(); return send(req, env, 503, { error: "I couldn't generate an image right now (the image services are unavailable). Please try again later.", code: "unavailable" }); }
       } else {
         let sources = [], notes = [];
-        if (c.intent === "research") ({ sources, notes } = await gatherSources(message, env, fetchImpl));
+        if (c.intent === "research") ({ sources, notes } = await gatherSources(message, env, fetchImpl, db));
         const kbHits = c.wantsKB ? searchKB(message, 5) : [];
         const system = buildSystem({ kbHits, sources, notes });
         const history = (Array.isArray(b.history) ? b.history : []).filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }));
