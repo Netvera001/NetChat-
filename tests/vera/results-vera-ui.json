@@ -1,0 +1,192 @@
+[
+ {
+  "test": "opens full-screen with welcome + 6 starters",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "fills the phone screen, no sideways scroll",
+  "passed": true,
+  "note": "{'x': 0, 'y': 0, 'width': 390, 'height': 780}"
+ },
+ {
+  "test": "send disabled when empty",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "request carries Firebase ID token, no uid/role from client",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "answer rendered + follow-up chips",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no JS errors in basic flow",
+  "passed": true,
+  "note": "[]"
+ },
+ {
+  "test": "conversation survives reload (device storage)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "research: cite chips + source links (only returned sources)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "markdown list + code block rendered",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "XSS: HTML in AI reply is shown as text, not executed",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "limit: tells user when allowance resets (not an error style)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "server failure shows error + Try again",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "retry succeeds and removes the error bubble",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "txt attachment chip shown",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "txt sent as extracted text",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "docx text extracted in the browser (Photosynthesis notes / Plants use light & water)",
+  "passed": true,
+  "note": "Photosynthesis notes\nPlants use light & water"
+ },
+ {
+  "test": "photo downscaled to JPEG base64 and sent",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "unsupported file rejected with explanation",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "generated image displayed with Save button",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "action shows a confirmation card and has NOT changed anything yet",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "cancel: nothing changed",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "confirm: writes privacy.typing=false to Firestore via the user's own doc",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "success claimed only AFTER backend resolved",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "failed write: honest failure, no success claim",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "new chat clears the view",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "history lists both conversations",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "opening an old conversation restores it",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "delete removes a conversation",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "settings: usage meters per feature with 'Not available yet' for video",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "settings: no staff section for ordinary users",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "staff panel: providers, paid-off flag, limits and errors shown",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "staff panel saves config (paid provider opt-in sent explicitly)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "unconfigured backend: clear banner, sending explains setup, no fake reply",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "no request made when unconfigured",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "offline: honest message",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "mic without speech support: guides user instead of failing silently",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "desktop: centered column (<=640px)",
+  "passed": true,
+  "note": "640"
+ },
+ {
+  "test": "Escape closes Vera",
+  "passed": true,
+  "note": ""
+ }
+]

@@ -1,0 +1,1 @@
+{ "name": "vera-api", "private": true, "type": "module", "scripts": { "test": "node --test test/vera.test.mjs", "kb": "node tools/build-kb.mjs", "deploy": "wrangler deploy" }, "devDependencies": { "wrangler": "^4" } }

@@ -1,6 +1,5 @@
-/* NetChat Vera server configuration.
-   The Gemini API key stays in Netlify Environment Variables.
-   Vera uses the deployed Netlify backend so the app can call Vera
-   even when NetChat is opened from SPCK, GitHub Pages, or another host.
-*/
-window.NETCHAT_VERA_API_URL = "https://netvera-app.netlify.app/.netlify/functions/vera";
+/* NetChat Vera server configuration (NOT Netlify).
+   Vera's backend is a free Cloudflare Worker in /cloudflare-vera. After deploying it, paste its URL below.
+   Example: window.NETCHAT_VERA_API_URL = "https://vera-api.YOURNAME.workers.dev";
+   No API keys ever go in this file — provider keys are stored as Cloudflare Worker secrets. */
+window.NETCHAT_VERA_API_URL = "PASTE_YOUR_CLOUDFLARE_WORKER_URL_HERE";
