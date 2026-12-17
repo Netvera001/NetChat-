@@ -30,8 +30,6 @@ const DEAD_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token'
 ]);
 
-const PHOTO_RE = /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_.~\/%:@!$&'()*+,;=-]{1,500}$/;
-const photoUrl = (v) => (typeof v === 'string' && v.length <= 600 && PHOTO_RE.test(v) ? v : '');
 const sha256 = (s) => createHash('sha256').update(String(s)).digest('hex');
 const sameHash = (a, b) => {
   const x = Buffer.from(String(a), 'hex'), y = Buffer.from(String(b), 'hex');
@@ -221,20 +219,7 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     }
     if (!devices.length) return { status: 200, json: result };
 
-    const senderData = senderSnap.exists ? senderSnap.data() : {};
-    const senderName = String(senderData.userFullname || '').trim().slice(0, 60);
-    // The sender's profile picture is shown in the notification only to people who may see it in the app
-    // (the sender's own "profile photo" privacy setting: Everyone / Contacts / Nobody).
-    const pfpPrivacy = (senderData.privacy && senderData.privacy.pfp) || 'Everyone';
-    const senderPic = photoUrl(senderData.profileImage);
-    const photoFor = {};
-    if (senderPic && pfpPrivacy !== 'Nobody') {
-      if (pfpPrivacy === 'Contacts') {
-        const cs = await getAll(eligible.map((r) => db.doc(`user/${actor.uid}/contacts/${r}`)));
-        eligible.forEach((r, i) => { if (cs[i].exists) photoFor[r] = senderPic; });
-      } else eligible.forEach((r) => { photoFor[r] = senderPic; });
-    }
-    const groupPic = isGroup ? photoUrl(chat.groupImage) : '';
+    const senderName = String((senderSnap.exists && senderSnap.data().userFullname) || '').trim().slice(0, 60);
     const groupName = String(chat.groupName || chat.name || 'Group chat').trim().slice(0, 60);
     const preview = previewFor(m);
 
@@ -242,8 +227,6 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
       const data = { type: 'message', chatId, messageId, recipientUid: d.uid, isGroup: isGroup ? '1' : '0', ts: String(sentAt) };
       if (senderName) data.senderName = senderName;
       if (isGroup) data.groupName = groupName;
-      if (photoFor[d.uid]) data.senderPhoto = photoFor[d.uid];
-      if (groupPic) data.groupPhoto = groupPic;
       if (preview && showPreview[d.uid]) data.preview = preview;   // message text only if that user allows previews
       return { token: d.token, data, android: { priority: 'high', ttl: TTL_MS } };
     });
@@ -276,134 +259,6 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     return { status: 200, json: result };
   }
 
-
-  // ------------------------------------------------- shared: deliver a non-chat push to a list of accounts
-  async function deliver(uids, buildData, actorUid) {
-    const result = { ok: true, recipients: uids.length, eligible: 0, sent: 0, failed: 0, removed: 0 };
-    const getAllRefs = async (refs) => { const out = []; for (const c of chunk(refs, 100)) out.push(...(await db.getAll(...c))); return out; };
-    const eligible = [];
-    for (const c of chunk(uids, 100)) {
-      const [users, blocks] = await Promise.all([
-        getAllRefs(c.map((u) => db.doc(`user/${u}`))),
-        actorUid ? getAllRefs(c.map((u) => db.doc(`user/${u}/blockedUsers/${actorUid}`))) : Promise.resolve([])
-      ]);
-      c.forEach((u, i) => {
-        const settings = (users[i].exists && users[i].data().settings) || {};
-        if (settings.msgNotif === false) return;
-        if (blocks[i] && blocks[i].exists) return;
-        eligible.push({ uid: u, preview: settings.previews !== false });
-      });
-    }
-    result.eligible = eligible.length;
-    if (!eligible.length) return result;
-    const byUid = new Map(eligible.map((e) => [e.uid, e]));
-    let devices = [];
-    for (const c of chunk([...byUid.keys()], 30)) {
-      const q = await db.collection('pushDevices').where('uid', 'in', c).where('active', '==', true).get();
-      devices.push(...q.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })));
-    }
-    devices = devices.filter((d) => typeof d.token === 'string' && d.token.length > 0);
-    const t = now();
-    const messages = devices.map((d) => ({
-      token: d.token,
-      data: buildData(d.uid, byUid.get(d.uid).preview),
-      android: { priority: 'high', ttl: TTL_MS }
-    }));
-    let offset = 0;
-    for (const c of chunk(messages, 500)) {
-      const res = await messaging.sendEach(c);
-      for (let i = 0; i < c.length; i++) {
-        const r = res.responses[i], dev = devices[offset + i];
-        if (r.success) { result.sent++; continue; }
-        result.failed++;
-        if (DEAD_TOKEN_CODES.has(r.error && r.error.code)) { await dev.ref.set({ active: false, token: '', updatedAt: t }, { merge: true }); result.removed++; }
-        else log('FCM send failed', r.error && r.error.code);
-      }
-      offset += c.length;
-    }
-    return result;
-  }
-
-  // ----------------------------------------------------------- notifyChannel (a new post in a channel)
-  async function notifyChannel(body) {
-    const actor = await actorFrom(body.idToken);
-    const channelId = need(ID_RE, body.channelId, 'channel id');
-    const postId = need(ID_RE, body.postId, 'post id');
-    const chSnap = await db.doc(`channels/${channelId}`).get();
-    if (!chSnap.exists || chSnap.data().deleted === true) throw fail(404, 'Channel not found.');
-    const ch = chSnap.data();
-    const isStaff = ch.ownerId === actor.uid || (Array.isArray(ch.admins) && ch.admins.includes(actor.uid));
-    if (!isStaff) throw fail(403, 'Only the channel owner or an admin can announce a post.');
-    const postSnap = await db.doc(`channels/${channelId}/posts/${postId}`).get();
-    if (!postSnap.exists) throw fail(404, 'Post not found.');
-    const post = postSnap.data();
-    if (post.authorId !== actor.uid) throw fail(403, 'You did not publish this post.');
-    const sentAt = toMs(post.createdAt);
-    if (!sentAt) throw fail(404, 'Post is not committed yet.');
-    if (now() - sentAt > MAX_AGE_MS) return { status: 200, json: { ok: true, skipped: 'too-old' } };
-
-    const sentRef = db.doc(`pushSent/channel_${channelId}__${postId}`);
-    try { await sentRef.create({ at: now(), by: actor.uid }); }
-    catch (e) { if (isExists(e)) return { status: 200, json: { ok: true, duplicate: true } }; throw e; }
-
-    const followers = [];
-    let last = null;
-    for (let page = 0; page < 10; page++) {            // up to 5000 followers per post
-      let q = db.collection(`channels/${channelId}/followers`).orderBy('__name__').limit(500);
-      if (last) q = q.startAfter(last);
-      const snap = await q.get();
-      snap.docs.forEach((d) => { if (d.id !== actor.uid && ID_RE.test(d.id)) followers.push(d.id); });
-      if (snap.size < 500) break;
-      last = snap.docs[snap.docs.length - 1];
-    }
-    const name = String(ch.name || 'Channel').trim().slice(0, 60);
-    const preview = previewFor({ text: post.text, media: post.media, type: post.type, poll: post.poll });
-    const photo = photoUrl(ch.imageUrl);
-    const result = await deliver(followers, (uid, showPreview) => {
-      const data = { type: 'channel', channelId, postId, recipientUid: uid, senderName: name, ts: String(sentAt) };
-      if (photo) data.senderPhoto = photo;
-      if (preview && showPreview) data.preview = preview;
-      return data;
-    }, actor.uid);
-    return { status: 200, json: result };
-  }
-
-  // ------------------------------------------- notifyAnnouncement (official NetChat message from administration)
-  async function notifyAnnouncement(body) {
-    const actor = await actorFrom(body.idToken);
-    const broadcastId = need(ID_RE, body.broadcastId, 'broadcast id');
-    const bSnap = await db.doc(`broadcasts/${broadcastId}`).get();
-    if (!bSnap.exists) throw fail(404, 'Broadcast not found.');
-    const b = bSnap.data();
-    if (b.createdBy !== actor.uid) throw fail(403, 'You did not create this broadcast.');
-    const created = toMs(b.createdAt);
-    if (!created || now() - created > 6 * 60 * 60 * 1000) return { status: 200, json: { ok: true, skipped: 'too-old' } };
-
-    const sentRef = db.doc(`pushSent/announcement__${broadcastId}`);
-    try { await sentRef.create({ at: now(), by: actor.uid }); }
-    catch (e) { if (isExists(e)) return { status: 200, json: { ok: true, duplicate: true } }; throw e; }
-
-    const uids = [];
-    let last = null;
-    for (let page = 0; page < 10; page++) {            // up to 5000 delivered recipients per broadcast
-      let q = db.collection(`broadcasts/${broadcastId}/deliveries`).where('status', '==', 'sent').orderBy('__name__').limit(500);
-      if (last) q = q.startAfter(last);
-      const snap = await q.get();
-      snap.docs.forEach((d) => { if (ID_RE.test(d.id)) uids.push(d.id); });
-      if (snap.size < 500) break;
-      last = snap.docs[snap.docs.length - 1];
-    }
-    const title = String(b.title || 'NetChat').trim().slice(0, 80);
-    const text = String(b.body || '').replace(/\s+/g, ' ').trim();
-    const preview = text.length > 100 ? text.slice(0, 99) + '…' : text;
-    const result = await deliver(uids, (uid) => {
-      const data = { type: 'announcement', broadcastId, recipientUid: uid, senderName: 'NetChat', title, ts: String(created) };
-      if (preview) data.preview = preview;
-      return data;
-    }, '');
-    return { status: 200, json: result };
-  }
-
   async function handle(body) {
     try {
       if (!body || typeof body !== 'object') throw fail(400, 'Invalid request.');
@@ -411,8 +266,6 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
         case 'register': return await register(body);
         case 'unregister': return await unregister(body);
         case 'notify': return await notify(body);
-        case 'notifyChannel': return await notifyChannel(body);
-        case 'notifyAnnouncement': return await notifyAnnouncement(body);
         default: throw fail(400, 'Unknown action.');
       }
     } catch (e) {

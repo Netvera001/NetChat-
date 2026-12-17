@@ -6,23 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
-import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -160,129 +150,22 @@ object NetChatPush {
     }
 
     fun handleIncoming(ctx: Context, data: Map<String, String>) {
-        val type = data["type"]
-        if (type != "message" && type != "channel" && type != "announcement") return
+        if (data["type"] != "message") return
+        val chatId = data["chatId"]
+        val messageId = data["messageId"]
         val recipient = data["recipientUid"]
-        if (!isValidId(recipient)) return
+        if (!isValidId(chatId) || !isValidId(messageId) || !isValidId(recipient)) return
 
         // 1) Only for the account this device is currently signed in as (logout / account switching).
         val active = activeUid(ctx)
         if (active == null || active != recipient) return
+        // 2) The open app already shows the message itself: do not show a second, duplicate alert.
+        if (appInForeground) return
+        // 3) Same message twice (FCM retry, two sends) -> one notification.
+        if (alreadySeen(ctx, messageId!!)) return
+        if (!notificationsEnabled(ctx)) return
 
-        when (type) {
-            "message" -> {
-                val chatId = data["chatId"]
-                val messageId = data["messageId"]
-                if (!isValidId(chatId) || !isValidId(messageId)) return
-                // 2) The open app already shows the message itself: do not show a second, duplicate alert.
-                if (appInForeground) return
-                // 3) Same message twice (FCM retry, two sends) -> one notification.
-                if (alreadySeen(ctx, messageId!!)) return
-                if (!notificationsEnabled(ctx)) return
-                showMessage(ctx, chatId!!, data)
-            }
-            "channel" -> {
-                val channelId = data["channelId"]
-                val postId = data["postId"]
-                if (!isValidId(channelId) || !isValidId(postId)) return
-                if (appInForeground || alreadySeen(ctx, "ch_$postId") || !notificationsEnabled(ctx)) return
-                showBroadcast(ctx, "channel_$channelId", data["senderName"].orEmpty().ifBlank { "Channel" }, data)
-            }
-            "announcement" -> {
-                val broadcastId = data["broadcastId"]
-                if (!isValidId(broadcastId)) return
-                if (appInForeground || alreadySeen(ctx, "an_$broadcastId") || !notificationsEnabled(ctx)) return
-                showBroadcast(ctx, "announcement_$broadcastId", data["title"].orEmpty().ifBlank { "NetChat" }, data)
-            }
-        }
-    }
-
-    // ---- sender picture (downloaded on the push worker thread; strictly limited to our own media host) ----
-
-    private const val PHOTO_HOST = "res.cloudinary.com"
-    private const val PHOTO_MAX_BYTES = 1_500_000
-    private const val PHOTO_SIZE_PX = 192
-
-    /** Cloudinary: ask for a small square crop so the download is a few KB. */
-    private fun sizedUrl(url: String): String =
-        if (url.contains("/image/upload/") && !url.contains("/upload/w_"))
-            url.replaceFirst("/image/upload/", "/image/upload/w_$PHOTO_SIZE_PX,h_$PHOTO_SIZE_PX,c_fill,g_face,f_jpg/")
-        else url
-
-    private fun fetchAvatar(raw: String?): Bitmap? {
-        if (raw.isNullOrBlank() || raw.length > 600) return null
-        return try {
-            val u = URL(sizedUrl(raw))
-            if (u.protocol != "https" || !u.host.equals(PHOTO_HOST, ignoreCase = true)) return null
-            val conn = u.openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000
-            conn.readTimeout = 5000
-            conn.instanceFollowRedirects = false
-            try {
-                if (conn.responseCode != 200) return null
-                val len = conn.contentLength
-                if (len > PHOTO_MAX_BYTES) return null
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.isEmpty() || bytes.size > PHOTO_MAX_BYTES) return null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / PHOTO_SIZE_PX)
-                }
-                val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-                circle(src)
-            } finally {
-                conn.disconnect()
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    /** Centre-crop to a square and clip to a circle, so it looks like a normal contact picture. */
-    private fun circle(src: Bitmap): Bitmap {
-        val size = minOf(src.width, src.height)
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        val left = (src.width - size) / 2
-        val top = (src.height - size) / 2
-        canvas.drawBitmap(src, Rect(left, top, left + size, top + size), Rect(0, 0, size, size), paint)
-        return out
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun showBroadcast(ctx: Context, tag: String, title: String, data: Map<String, String>) {
-        ensureChannel(ctx)
-        val text = (data["preview"] ?: "").trim().take(200).ifBlank { "Tap to open NetChat." }
-        val avatar = fetchAvatar(data["senderPhoto"])
-        val open = Intent(ctx, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val pending = PendingIntent.getActivity(
-            ctx, tag.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val publicVersion = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_netchat)
-            .setContentTitle("New message")
-            .setContentText("You have received a new message.")
-            .build()
-        val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_netchat)
-            .setColor(0xFF00D9FF.toInt())
-            .setContentTitle(title.take(80))
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(publicVersion)
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-        if (avatar != null) builder.setLargeIcon(avatar)
-        NotificationManagerCompat.from(ctx).notify(tag, NOTIFICATION_ID, builder.build())
+        showMessage(ctx, chatId!!, data)
     }
 
     @SuppressLint("MissingPermission")
@@ -317,12 +200,7 @@ object NetChatPush {
             style.setConversationTitle(if (groupName.isNotEmpty()) groupName else "Group chat")
             style.setGroupConversation(true)
         }
-        // Pictures: the sender's profile picture (per-message icon) and, in groups, the group picture as the large icon.
-        val senderBitmap = fetchAvatar(data["senderPhoto"])
-        val groupBitmap = if (isGroup) fetchAvatar(data["groupPhoto"]) else null
-        val personBuilder = Person.Builder().setName(if (senderName.isNotEmpty()) senderName else "NetChat")
-        if (senderBitmap != null) personBuilder.setIcon(IconCompat.createWithBitmap(senderBitmap))
-        val person = personBuilder.build()
+        val person = Person.Builder().setName(if (senderName.isNotEmpty()) senderName else "NetChat").build()
         style.addMessage(text, whenMs, person)
 
         // What a locked screen may show: nothing private.
@@ -345,10 +223,8 @@ object NetChatPush {
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
+            .build()
 
-        val largeIcon = groupBitmap ?: senderBitmap
-        if (largeIcon != null) notification.setLargeIcon(largeIcon)
-
-        NotificationManagerCompat.from(ctx).notify(chatId, NOTIFICATION_ID, notification.build())
+        NotificationManagerCompat.from(ctx).notify(chatId, NOTIFICATION_ID, notification)
     }
 }

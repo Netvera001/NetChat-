@@ -4,7 +4,7 @@ let replyingToMessage = null;
 
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
 import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";
-import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js?v=20261217a";   // media selection / thumbnails / upload pool
+import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
@@ -77,33 +77,6 @@ function isChatMutedForUser(chatData, uid = window.netChatAuthUser?.uid) {
 }
 window.netChatIsChatMuted = isChatMutedForUser;
 
-
-// The chat list is drawn from the local cache straight away; this quietly fetches the server copy of each contact's
-// profile afterwards and updates the name / picture on the card only if something changed.
-const _profileRefreshed = new Map();
-function refreshChatCardProfile(chatId, otherUserId) {
-  if (!otherUserId || !navigator.onLine) return;
-  if (Date.now() - (_profileRefreshed.get(otherUserId) || 0) < 60000) return;
-  _profileRefreshed.set(otherUserId, Date.now());
-  setTimeout(async () => {
-    try {
-      const snap = await getDoc(doc(window.netChatDB, "user", otherUserId));
-      if (!snap.exists()) return;
-      const d = snap.data(), pfp = d.privacy?.pfp || "Everyone";
-      const cached = senderProfileCache.get(otherUserId);
-      const image = pfp === "Everyone" ? (d.profileImage || "") : (cached?.profileImage || "");
-      const name = d.userFullname || cached?.userFullname || "NetChat User";
-      if (cached) senderProfileCache.set(otherUserId, { ...cached, userFullname: name, profileImage: image });
-      document.querySelectorAll(`#chatList [data-conversation-id="${chatId}"]`).forEach((card) => {
-        const img = card.querySelector(":scope > img");
-        if (img && image && img.getAttribute("src") !== image && pfp === "Everyone") img.src = image;
-        const h3 = card.querySelector("h3");
-        if (h3 && h3.firstChild && h3.firstChild.nodeType === 3 && h3.firstChild.nodeValue !== name) h3.firstChild.nodeValue = name;
-      });
-    } catch (_) { /* offline or no permission: keep what is on screen */ }
-  }, 800);
-}
-
 async function getSenderProfile(uid) {
   if (!uid) return { uid: "", userFullname: "NetChat User", profileImage: "" };
   if (senderProfileCache.has(uid)) return senderProfileCache.get(uid);
@@ -129,7 +102,7 @@ async function getSenderProfile(uid) {
     const photoPrivacy = safeProfile.privacy?.pfp || "Everyone";
     if (photoPrivacy === "Nobody") safeProfile.profileImage = "";
     if (photoPrivacy === "Contacts") {
-      const contact = await fastDoc(doc(window.netChatDB, "user", uid, "contacts", window.netChatAuthUser?.uid || "")).catch(() => null);
+      const contact = await getDoc(doc(window.netChatDB, "user", uid, "contacts", window.netChatAuthUser?.uid || "")).catch(() => null);
       if (!contact?.exists()) safeProfile.profileImage = "";
     }
   }
@@ -1455,14 +1428,13 @@ window.netChatUserReady.then(() => {
       if (!otherUserId) return null;
 
       const otherUserRef = doc(window.netChatDB, "user", otherUserId);
-      const otherUserSnapshot = await fastDoc(otherUserRef);   // cache first: the chat list must not wait for the network
+      const otherUserSnapshot = await getDoc(otherUserRef);
       if (!otherUserSnapshot.exists()) return null;
       const otherUserData = { ...otherUserSnapshot.data(), ...(await getSenderProfile(otherUserId)), uid: otherUserId, isGroup: false };
       // A user who blocked the signed-in account must not expose their profile photo in this chat list.
       const blockedMe = await fastDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
       if (blockedMe?.exists()) otherUserData.profileImage = "default-avatar.png";
 
-      refreshChatCardProfile(chatDoc.id, otherUserId);
       return { chatId: chatDoc.id, chatData, otherUserData };
     });
 
@@ -5478,10 +5450,6 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); window.netChatDeferredInstallPrompt = event; });
   window.addEventListener("appinstalled", () => { window.netChatDeferredInstallPrompt = null; toast("NetChat installed successfully"); });
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    if (navigator.serviceWorker.controller) {   // an update replaced the old worker: reload ONCE so the new files are used straight away
-      let reloaded = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => { if (reloaded || sessionStorage.getItem("nc:swReloaded")) return; reloaded = true; try { sessionStorage.setItem("nc:swReloaded", "1"); } catch (_) {} location.reload(); });
-    }
     window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(error => console.warn("NetChat service worker registration failed:", error)));
   }
 }
