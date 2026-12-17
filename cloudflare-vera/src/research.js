@@ -30,7 +30,14 @@ export async function jinaRead(url, key, fetchImpl = fetch) {
 }
 const clean = (t) => String(t || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
 export const ACADEMIC = /\b(paper|papers|study|studies|journal|research|clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|algorithm|theorem|proof|quantum|neural|arxiv|pubmed|literature|peer[- ]reviewed|scientific)\b/i;
-export const MEDICAL = /\b(clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|patient|health|cancer|diabetes|vaccine|pubmed)\b/i;
+export const MEDICAL = /\b(clinical|trial|trials|medical|medicine|disease|drug|treatment|therapy|syndrome|patient|patients|health|cancer|diabetes|vaccine|pubmed|sleep|brain|memory|psycholog\w*|mental|anxiety|depression|nutrition|diet|exercise|disorder|symptoms?|infection|dementia|alzheimer\w*)\b/i;
+export const TECHNICAL = /\b(algorithm|algorithms|theorem|proof|quantum|neural|machine learning|deep learning|physics|mathematics|math|computer|software|cryptograph\w*|arxiv|model|models)\b/i;
+const FILLER = new Set("research researching recent latest newest new studies study papers paper find tell show give explain me about on of with sources source cite citation citations reference references please the a an and or for to in is are what how does do can you i my some any literature scientific peer reviewed review summary summarize summarise look up search evidence".split(" "));
+/** Turns "research recent studies on sleep and memory with sources" into "sleep memory". */
+export function keywords(q) {
+  const w = String(q).toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((x) => x && !FILLER.has(x));
+  return w.length >= 1 ? w.slice(0, 8).join(" ") : String(q).slice(0, 120);
+}
 
 export async function arxiv(query, fetchImpl = fetch) {
   const r = await withTimeout((signal) => fetchImpl(`https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&max_results=2&sortBy=relevance`, { signal, headers: UA }), 9000);
@@ -83,12 +90,13 @@ export async function gatherSources(query, env, fetchImpl = fetch) {
       hits.slice(0, 3).forEach((h, i) => add({ title: h.title, url: h.url, text: pages[i] || h.snippet, via: pages[i] ? "brave+jina" : "brave-snippet" }));
     } catch (e) { notes.push("Web search was unavailable."); }
   } else notes.push("Live web search is not configured, so only encyclopedia sources were used.");
-  try { (await wikipedia(query, fetchImpl)).forEach(add); } catch { notes.push("Wikipedia could not be reached."); }
+  const kw = keywords(query);
+  try { (await wikipedia(kw, fetchImpl)).forEach(add); } catch { notes.push("Wikipedia could not be reached."); }
   if (ACADEMIC.test(query)) {
-    const jobs = [["OpenAlex", openalex], ["arXiv", arxiv], ...(MEDICAL.test(query) ? [["PubMed", pubmed]] : [])];
-    const res = await Promise.allSettled(jobs.map(([, f]) => f(query, fetchImpl)));
+    const jobs = [["OpenAlex", openalex], ...(MEDICAL.test(query) ? [["PubMed", pubmed]] : []), ...(TECHNICAL.test(query) ? [["arXiv", arxiv]] : [])];
+    const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl)));
     res.forEach((r, i) => { if (r.status === "fulfilled") r.value.forEach(add); else notes.push(jobs[i][0] + " could not be reached."); });
   }
-  if (sources.length < 3) { try { (await wikidata(query, fetchImpl)).forEach(add); } catch {} }
+  if (sources.length < 3) { try { (await wikidata(kw, fetchImpl)).forEach(add); } catch {} }
   return { sources, notes };
 }

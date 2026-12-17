@@ -37,7 +37,7 @@ You cannot generate video, send messages for the user, or change anything except
 ACTION_HELP];
   if (kbHits?.length) parts.push("NetChat knowledge (from the real app; answer from this, and say if it does not cover the question):\n" + kbHits.map((e, i) => `[K${i + 1}] ${e.title}: ${e.text}`).join("\n"));
   else parts.push("If asked about a NetChat feature you have no verified knowledge of, say you are not sure instead of guessing.");
-  if (sources?.length) parts.push("Retrieved sources. Cite as [1], [2] ONLY for these; state uncertainty or disagreement between them; do not cite anything else:\n" + sources.map((s) => `[${s.n}] ${s.title} (${s.url})\n${s.text}`).join("\n\n"));
+  if (sources?.length) parts.push("Retrieved sources. Every factual claim must come from these sources and be cited as [1], [2] etc. Do NOT add studies, journals, authors, dates or numbers that are not written in the sources below. If a source is irrelevant, ignore it. If the sources do not answer the question, say so plainly and offer general background clearly marked as not from the sources. State uncertainty or disagreement between sources:\n" + sources.map((s) => `[${s.n}] ${s.title} (${s.url})\n${s.text}`).join("\n\n"));
   if (notes?.length) parts.push("Research limitations to mention briefly: " + notes.join(" "));
   return parts.join("\n\n");
 }
