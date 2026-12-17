@@ -58,7 +58,7 @@ export async function runWithFallback({ env, db, admin, system, messages, attach
       return { ...r, tried };
     } catch (err) {
       const st = err.status || 0, quota = st === 429 || /quota|rate.?limit|exhaust/i.test(err.message);
-      const cd = quota ? Math.max(60, err.retryAfter || 0, /daily|per day|quota/i.test(err.message) ? 3600 : 0) * 1000 : st === 401 || st === 403 ? 600000 : 30000;
+      const cd = st === 404 || /no longer available|deprecated|not found/i.test(err.message) ? 3600000 : quota ? Math.max(60, err.retryAfter || 0, /daily|per day|quota/i.test(err.message) ? 3600 : 0) * 1000 : st === 401 || st === 403 ? 600000 : 30000;
       await recordResult(db, id, false, err.message, now, cd);
       tried.push(id);
     }

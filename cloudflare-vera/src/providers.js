@@ -1,9 +1,9 @@
 // Central provider registry. A provider is "available" only if (a) its key/binding exists, (b) an admin has not disabled it,
 // and (c) paid providers have been explicitly enabled by an admin. Nothing is called unless it is actually configured.
 export const PROVIDERS = {
-  gemini:     { label: "Google Gemini",       kind: "gemini",  key: "GEMINI_API_KEY",     cost: "free-tier", vision: true, pdf: true, models: { fast: "gemini-2.5-flash-lite", strong: "gemini-2.5-flash", code: "gemini-2.5-flash" } },
+  gemini:     { label: "Google Gemini",       kind: "gemini",  key: "GEMINI_API_KEY",     cost: "free-tier", vision: true, pdf: true, models: { fast: "gemini-3.5-flash-lite", strong: "gemini-3.5-flash-lite", code: "gemini-3.5-flash-lite" } },
   groq:       { label: "Groq",                kind: "openai",  key: "GROQ_API_KEY",       cost: "free-tier", base: "https://api.groq.com/openai/v1", vision: false, models: { fast: "llama-3.1-8b-instant", strong: "llama-3.3-70b-versatile", code: "llama-3.3-70b-versatile" } },
-  cloudflare: { label: "Cloudflare Workers AI", kind: "workers", binding: "AI",            cost: "free-tier", vision: true,  models: { fast: "@cf/meta/llama-3.1-8b-instruct", strong: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", code: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", vision: "@cf/meta/llama-3.2-11b-vision-instruct" } },
+  cloudflare: { label: "Cloudflare Workers AI", kind: "workers", binding: "AI",            cost: "free-tier", vision: true,  models: { fast: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", strong: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", code: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", vision: "@cf/meta/llama-3.2-11b-vision-instruct" } },
   openrouter: { label: "OpenRouter (free models)", kind: "openai", key: "OPENROUTER_API_KEY", cost: "free-tier", base: "https://openrouter.ai/api/v1", vision: false, models: { fast: "meta-llama/llama-3.3-70b-instruct:free", strong: "deepseek/deepseek-r1:free", code: "meta-llama/llama-3.3-70b-instruct:free" } },
   mistral:    { label: "Mistral AI",          kind: "openai",  key: "MISTRAL_API_KEY",    cost: "free-tier", base: "https://api.mistral.ai/v1", vision: false, models: { fast: "mistral-small-latest", strong: "mistral-large-latest", code: "codestral-latest" } },
   nvidia:     { label: "NVIDIA NIM",          kind: "openai",  key: "NVIDIA_API_KEY",     cost: "free-tier", base: "https://integrate.api.nvidia.com/v1", vision: false, models: { fast: "meta/llama-3.1-8b-instruct", strong: "meta/llama-3.3-70b-instruct", code: "meta/llama-3.3-70b-instruct" } },
@@ -60,7 +60,8 @@ const withTimeout = async (fn, ms) => { const ctl = new AbortController(); const
 /** messages: [{role:'user'|'assistant', content:string}] ; attachment: {mimeType,data(base64)} (user's last turn) */
 export async function callProvider(id, env, { tier = "fast", system, messages, attachment, fetchImpl = fetch, timeoutMs = 25000 }) {
   const p = PROVIDERS[id];
-  const model = (attachment && p.models.vision) ? p.models.vision : (p.models[tier] || p.models.fast);
+  const ov = (t) => env[`${id.toUpperCase()}_MODEL_${t.toUpperCase()}`];
+  const model = (attachment && (ov("vision") || p.models.vision)) ? (ov("vision") || p.models.vision) : (ov(tier) || p.models[tier] || ov("fast") || p.models.fast);
   const isImg = attachment && /^image\//.test(attachment.mimeType || "");
   const bad = async (r) => { const t = (await r.text().catch(() => "")).slice(0, 300); throw new ProviderError(`${id} HTTP ${r.status}: ${t}`, r.status, Number(r.headers.get("retry-after")) || 0); };
   try {
