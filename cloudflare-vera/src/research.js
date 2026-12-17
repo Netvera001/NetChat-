@@ -62,15 +62,29 @@ export async function pubmed(query, fetchImpl = fetch) {
   }
   return out;
 }
-export async function openalex(query, fetchImpl = fetch) {
-  const r = await withTimeout((signal) => fetchImpl(`https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index`, { signal, headers: UA }), 9000);
-  if (!r.ok) throw new Error("HTTP " + r.status);
+export async function openalex(query, fetchImpl = fetch, env = {}) {
+  const extra = (env.OPENALEX_API_KEY ? `&api_key=${encodeURIComponent(env.OPENALEX_API_KEY)}` : "") + (env.OPENALEX_EMAIL ? `&mailto=${encodeURIComponent(env.OPENALEX_EMAIL)}` : "");
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=3&select=id,doi,title,publication_year,abstract_inverted_index${extra}`;
+  let r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000);
+  if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 700)); r = await withTimeout((signal) => fetchImpl(url, { signal, headers: UA }), 9000); }
+  if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 429 ? ", busy — add OPENALEX_EMAIL" : ""));
   const out = [];
   for (const w of (await r.json()).results || []) {
     const inv = w.abstract_inverted_index; if (!inv || !w.title) continue;
     const words = []; for (const [word, pos] of Object.entries(inv)) for (const i of pos) words[i] = word;
-    const url = safeHttpUrl(w.doi || w.id); if (!url) continue;
-    out.push({ title: `${w.title}${w.publication_year ? " (" + w.publication_year + ")" : ""} (OpenAlex)`, url, text: words.filter(Boolean).join(" ").slice(0, 2500), via: "openalex" });
+    const u = safeHttpUrl(w.doi || w.id); if (!u) continue;
+    out.push({ title: `${w.title}${w.publication_year ? " (" + w.publication_year + ")" : ""} (OpenAlex)`, url: u, text: words.filter(Boolean).join(" ").slice(0, 2500), via: "openalex" });
+  }
+  return out;
+}
+/** Europe PMC: free, keyless life-science papers with abstracts. */
+export async function europepmc(query, fetchImpl = fetch) {
+  const r = await withTimeout((signal) => fetchImpl(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=3&sort=RELEVANCE`, { signal, headers: UA }), 9000);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const out = [];
+  for (const a of (await r.json()).resultList?.result || []) {
+    const text = clean(a.abstractText); if (!a.title || text.length < 120 || !/^[A-Z0-9]+$/i.test(String(a.source)) || !/^[A-Za-z0-9]+$/.test(String(a.id))) continue;
+    out.push({ title: `${clean(a.title)}${a.pubYear ? " (" + a.pubYear + ")" : ""} (Europe PMC)`, url: `https://europepmc.org/article/${a.source}/${a.id}`, text: text.slice(0, 2500), via: "europepmc" });
   }
   return out;
 }
@@ -93,8 +107,8 @@ export async function gatherSources(query, env, fetchImpl = fetch) {
   const kw = keywords(query);
   try { (await wikipedia(kw, fetchImpl)).forEach(add); } catch { notes.push("Wikipedia could not be reached."); }
   if (ACADEMIC.test(query)) {
-    const jobs = [["OpenAlex", openalex], ...(MEDICAL.test(query) ? [["PubMed", pubmed]] : []), ...(TECHNICAL.test(query) ? [["arXiv", arxiv]] : [])];
-    const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl)));
+    const jobs = [["OpenAlex", openalex], ...(MEDICAL.test(query) ? [["Europe PMC", europepmc], ["PubMed", pubmed]] : []), ...(TECHNICAL.test(query) ? [["arXiv", arxiv]] : [])];
+    const res = await Promise.allSettled(jobs.map(([, f]) => f(kw, fetchImpl, env)));
     res.forEach((r, i) => {
       if (r.status === "fulfilled") { r.value.forEach(add); if (!r.value.length) notes.push(jobs[i][0] + " found no papers with readable summaries for this topic."); }
       else notes.push(`${jobs[i][0]} could not be used (${String(r.reason?.message || "unreachable").slice(0, 60)}).`);
