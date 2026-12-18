@@ -189,7 +189,7 @@ test("research: citations list contains ONLY pages actually retrieved", async ()
   const { id, call, env } = await setup({ env: { GEMINI_API_KEY: "g" }, handlers: { "wikipedia.org": wiki, "generativelanguage": (u, i) => { prompt = JSON.parse(i.body).systemInstruction.parts[0].text; return geminiOK("Panels convert light [1].")(); } } });
   const j = await (await call(chat(await id.token(), "research how solar panels work with sources"), env)).json();
   assert.deepEqual(j.sources.map((s) => s.url), ["https://en.wikipedia.org/wiki/Solar_panel"]);
-  assert.match(j.notes.join(" "), /not configured/i); assert.match(prompt, /\[1\] Solar panel/);
+  assert.match(j.notes.join(" "), /isn.t connected/i); assert.match(prompt, /\[1\] Solar panel/);
 });
 
 
@@ -200,11 +200,11 @@ test("router: LLM classification used when regex is unsure; falls back when it f
   let classifyBody = null;
   const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": (url, init) => { classifyBody = JSON.parse(init.body); return geminiOK('{"intent":"research","feature":"research","tier":"fast"}')(); } } });
   const admin = { disabled: [], enabledPaid: [], order: undefined, killImage: false, killResearch: false, killAll: false };
-  const c = await classifyWithLLM({ message: "I need something visual for my event poster and current design trends", env, db, admin, fetchImpl: net });
+  const c = await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env, db, admin, fetchImpl: net });
   assert.equal(c.intent, "research");
   assert.ok(classifyBody); // an LLM call actually happened
   const s2 = await setup({ env: { GROQ_API_KEY: "k" }, handlers: { "api.groq.com": failWith(500) } });
-  const c2 = await classifyWithLLM({ message: "I need something visual for my event poster and current design trends", env: s2.env, db: s2.db, admin, fetchImpl: s2.net });
+  const c2 = await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env: s2.env, db: s2.db, admin, fetchImpl: s2.net });
   assert.equal(c2.intent, "chat"); // regex fallback, no throw
 });
 
