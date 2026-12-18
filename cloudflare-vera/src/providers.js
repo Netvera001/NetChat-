@@ -10,15 +10,19 @@ export const PROVIDERS = {
   sambanova:  { label: "SambaNova",           kind: "openai",  key: "SAMBANOVA_API_KEY",  cost: "free-tier", base: "https://api.sambanova.ai/v1", vision: false, models: { fast: "Meta-Llama-3.1-8B-Instruct", strong: "Meta-Llama-3.3-70B-Instruct", code: "Meta-Llama-3.3-70B-Instruct" } },
   huggingface:{ label: "Hugging Face",        kind: "openai",  key: "HF_API_KEY",         cost: "free-tier", base: "https://router.huggingface.co/v1", vision: false, models: { fast: "meta-llama/Llama-3.1-8B-Instruct", strong: "meta-llama/Llama-3.3-70B-Instruct", code: "Qwen/Qwen2.5-Coder-32B-Instruct" } },
   zai:        { label: "Z.ai (GLM)",          kind: "openai",  key: "ZAI_API_KEY",        cost: "free-tier", base: "https://api.z.ai/api/paas/v4", vision: false, models: { fast: "glm-4.5-flash", strong: "glm-4.5-flash", code: "glm-4.5-flash" } },
+  ollama:     { label: "Ollama Cloud",        kind: "openai",  key: "OLLAMA_API_KEY",     cost: "free-tier", base: "https://ollama.com/v1", vision: false, models: { fast: "gemma4:31b", strong: "gemma4:31b", code: "gemma4:31b" } },
+  ovh:        { label: "OVHcloud AI Endpoints (keyless)", kind: "openai", key: "OVH_AI_ENDPOINTS_ACCESS_TOKEN", keyless: true, cost: "free-tier", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", vision: false, models: { fast: "Qwen3-32B", strong: "Qwen3-32B", code: "Qwen3-32B" } },
+  llm7:       { label: "LLM7 (keyless)",      kind: "openai",  key: "LLM7_API_KEY",       keyless: true, cost: "free-tier", base: "https://api.llm7.io/v1", vision: false, models: { fast: "default", strong: "default", code: "default" } },
   cohere:     { label: "Cohere (trial keys are non-commercial)", kind: "openai", key: "COHERE_API_KEY", cost: "paid", base: "https://api.cohere.ai/compatibility/v1", vision: false, models: { fast: "command-r7b-12-2024", strong: "command-a-03-2025", code: "command-a-03-2025" } },
   deepseek:   { label: "DeepSeek",            kind: "openai",  key: "DEEPSEEK_API_KEY",   cost: "paid", base: "https://api.deepseek.com/v1", vision: false, models: { fast: "deepseek-chat", strong: "deepseek-reasoner", code: "deepseek-chat" } },
   openai:     { label: "OpenAI",              kind: "openai",  key: "OPENAI_API_KEY",     cost: "paid", base: "https://api.openai.com/v1", vision: true, models: { fast: "gpt-4o-mini", strong: "gpt-4o", code: "gpt-4o" } },
   anthropic:  { label: "Anthropic (Claude)",  kind: "anthropic", key: "ANTHROPIC_API_KEY", cost: "paid", vision: true, pdf: true, models: { fast: "claude-haiku-4-5", strong: "claude-sonnet-4-5", code: "claude-sonnet-4-5" } }
 };
-export const DEFAULT_ORDER = ["gemini", "groq", "cloudflare", "openrouter", "mistral", "nvidia", "sambanova", "huggingface", "zai", "cohere", "deepseek", "openai", "anthropic"];
+export const DEFAULT_ORDER = ["gemini", "groq", "cloudflare", "openrouter", "mistral", "nvidia", "sambanova", "huggingface", "zai", "ollama", "ovh", "llm7", "cohere", "deepseek", "openai", "anthropic"];
 
 export function isConfigured(id, env) {
   const p = PROVIDERS[id]; if (!p) return false;
+  if (p.keyless) return true;
   return p.binding ? Boolean(env[p.binding]) : Boolean(env[p.key]);
 }
 export async function loadAdminState(db) {
@@ -70,9 +74,10 @@ export async function callProvider(id, env, { tier = "fast", system, messages, a
     if (p.kind === "openai") {
       const msgs = [{ role: "system", content: system }, ...messages.map((m) => ({ ...m }))];
       if (isImg && p.vision) { const last = msgs[msgs.length - 1]; last.content = [{ type: "text", text: last.content }, { type: "image_url", image_url: { url: `data:${attachment.mimeType};base64,${attachment.data}` } }]; }
-      const r = await withTimeout((signal) => fetchImpl(p.base + "/chat/completions", { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: "Bearer " + env[p.key] }, body: JSON.stringify({ model, messages: msgs, temperature: 0.5, max_tokens: 2048 }) }), timeoutMs);
+      const r = await withTimeout((signal) => fetchImpl(p.base + "/chat/completions", { method: "POST", signal, headers: { "Content-Type": "application/json", ...(env[p.key] ? { Authorization: "Bearer " + env[p.key] } : {}) }, body: JSON.stringify({ model, messages: msgs, temperature: 0.5, max_tokens: 2048 }) }), timeoutMs);
       if (!r.ok) await bad(r);
-      return { text: (await r.json()).choices?.[0]?.message?.content || "", provider: id, model };
+      const raw = (await r.json()).choices?.[0]?.message?.content || "";
+      return { text: raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim(), provider: id, model };
     }
     if (p.kind === "gemini") {
       const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));

@@ -51,7 +51,7 @@ export async function handle(req, env, ctx = {}, deps = {}) {
     if (path === "/v1/admin/state" && req.method === "GET") {
       const admin = await loadAdminState(db);
       const st = Object.fromEntries(((await db.prepare("SELECT * FROM provider_state").all()).results || []).map((r) => [r.id, r]));
-      const providers = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, cost: p.cost, configured: isConfigured(id, env), enabled: !admin.disabled.includes(id) && (p.cost !== "paid" || admin.enabledPaid.includes(id)), cooldownUntil: st[id]?.cooldown_until > now ? st[id].cooldown_until : 0, ok: st[id]?.ok || 0, fail: st[id]?.fail || 0, lastError: st[id]?.last_error || "" }));
+      const providers = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, cost: p.cost, configured: isConfigured(id, env), keyless: !!p.keyless, enabled: !admin.disabled.includes(id) && (p.cost !== "paid" || admin.enabledPaid.includes(id)), cooldownUntil: st[id]?.cooldown_until > now ? st[id].cooldown_until : 0, ok: st[id]?.ok || 0, fail: st[id]?.fail || 0, lastError: st[id]?.last_error || "" }));
       const errors = ((await db.prepare("SELECT at, provider, message FROM errors ORDER BY id DESC LIMIT 25").all()).results) || [];
       return send(req, env, 200, { providers, order: admin.order, limits, flags: { killImage: admin.killImage, killResearch: admin.killResearch, killAll: admin.killAll }, errors, kb: { built: KB_BUILT, entries: KB_SIZE }, optional: { BRAVE_API_KEY: !!env.BRAVE_API_KEY, JINA_API_KEY: !!env.JINA_API_KEY, imageAI: !!env.AI } });
     }
@@ -77,6 +77,28 @@ export async function handle(req, env, ctx = {}, deps = {}) {
       return send(req, env, 200, { ok: true });
     }
     return send(req, env, 404, { error: "Not found." });
+  }
+
+  /* ---------------- speech to text (Whisper on Workers AI) ---------------- */
+  if (path === "/v1/transcribe" && req.method === "POST") {
+    const maxBytes = Math.ceil(Math.min(limits.upload_mb, 4) * 1.4 * 1048576) + 50000;
+    let b; try { const raw = await req.text(); if (raw.length > maxBytes) return send(req, env, 413, { error: "That recording is too long." }); b = JSON.parse(raw); } catch { return send(req, env, 400, { error: "Invalid request." }); }
+    if (typeof b.audio !== "string" || !/^[A-Za-z0-9+/=]+$/.test(b.audio) || b.audio.length < 200) return send(req, env, 400, { error: "I didn't catch any audio." });
+    if (!env.AI) return send(req, env, 503, { error: "Voice typing isn't set up on the server yet.", code: "unavailable" });
+    if (!(await rateLimit(db, user.uid, limits.per_minute, now))) return send(req, env, 429, { error: "You're sending requests too quickly. Please wait a minute.", code: "rate" });
+    const admin = await loadAdminState(db); if (admin.killAll) return send(req, env, 503, { error: "Vera is paused by NetChat staff for now.", code: "paused" });
+    const slot = await reserve(db, user.uid, "voice", limits, now);
+    if (!slot.ok) return send(req, env, 429, { error: slot.reason === "disabled" ? "Voice typing isn't available yet." : `You've used today's voice typing allowance. It resets ${friendlyReset(slot.resetAt)}.`, code: "limit", feature: "voice", resetAt: slot.resetAt, usage: await getUsage(db, user.uid, now) });
+    try {
+      const out = await env.AI.run(env.WHISPER_MODEL || "@cf/openai/whisper-large-v3-turbo", { audio: b.audio });
+      const text = String(out?.text || "").trim();
+      if (!text) { await slot.release(); return send(req, env, 200, { text: "", empty: true, usage: await getUsage(db, user.uid, now) }); }
+      return send(req, env, 200, { text: text.slice(0, 4000), usage: await getUsage(db, user.uid, now) });
+    } catch (e) {
+      await slot.release();
+      try { await db.prepare("INSERT INTO errors (at,provider,kind,message) VALUES (?,?,?,?)").bind(now, "whisper", "transcribe", String(e.message || e).slice(0, 300)).run(); } catch {}
+      return send(req, env, 503, { error: "I couldn't turn that recording into text right now. Please try again, or use your keyboard's microphone.", code: "unavailable" });
+    }
   }
 
   /* ---------------- chat ---------------- */
@@ -123,7 +145,7 @@ export async function handle(req, env, ctx = {}, deps = {}) {
         } catch (e) { await slot.release(); return send(req, env, 503, { error: "I couldn't generate an image right now (the image services are unavailable). Please try again later.", code: "unavailable" }); }
       } else {
         let sources = [], notes = [];
-        if (c.intent === "research") ({ sources, notes } = await gatherSources(message, env, fetchImpl));
+        if (c.intent === "research") ({ sources, notes } = await gatherSources(message, env, fetchImpl, db));
         const kbHits = c.wantsKB ? searchKB(message, 5) : [];
         const system = buildSystem({ kbHits, sources, notes });
         const history = (Array.isArray(b.history) ? b.history : []).filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }));

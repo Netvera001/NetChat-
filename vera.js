@@ -5,7 +5,6 @@
    ============================================================ */
 (() => {
   "use strict";
-  const FB = "12.19.0";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,8 +47,6 @@
     let t = String(text || "").replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => { blocks.push({ lang: lang.toLowerCase(), code: code.replace(/\n$/, "") }); return `\u0000B${blocks.length - 1}\u0000`; });
     t = esc(t);
     t = t.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
-    t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    t = t.replace(/(?:^\|.*\|[ \t]*(?:\n|$)){2,}/gm, (m) => { const rows = m.trim().split("\n").filter((r) => !/^[|:\-\s]+$/.test(r)).map((r) => r.trim().slice(1, -1).split("|")); return `<div class="vera-table"><table>${rows.map((r, i) => `<tr>${r.map((x) => i ? `<td>${x.trim()}</td>` : `<th>${x.trim()}</th>`).join("")}</tr>`).join("")}</table></div>`; });
     t = t.replace(/^#{1,3} +(.+)$/gm, "<h4>$1</h4>");
     t = t.replace(/\[(\d)\]/g, (m, n) => (sources || []).some((s) => s.n === Number(n)) ? `<a class="vera-cite" href="#" data-cite="${n}">${n}</a>` : m);
     t = t.replace(/^(?:[-*] .+(?:\n|$))+/gm, (m) => "<ul>" + m.trim().split("\n").map((l) => `<li>${l.replace(/^[-*] /, "")}</li>`).join("") + "</ul>");
@@ -130,31 +127,19 @@
   window.netChatOpenVera = open;
 
   /* ---------------- rendering ---------------- */
-  const TOPICS = ["how vaccines train the immune system","why the sky changes colour at sunset","compound interest","how earthquakes happen","fractions with real examples","how the internet moves a message","the water cycle","supply and demand","how aeroplanes stay up","black holes"];
-  const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  function starters() {
-    const p = window.netChatUserData?.privacy || {};
-    const setting = [p.typing !== false ? "Turn off my typing indicator" : "Turn on my typing indicator", p.readReceipts !== false ? "Turn off my read receipts" : "Turn on my read receipts"];
-    const pools = [
-      ["school", "Learn something", pick(TOPICS), (t) => `Explain ${t} simply, then ask me one question.`],
-      ["edit_note", "Write", pick(["a polite message to a teacher", "a birthday wish for a friend", "a short speech opening", "a group announcement"]), (t) => `Help me write ${t}. Ask me for any details you need.`],
-      ["tune", "NetChat setting", pick(setting), (t) => t + "."],
-      ["help", "NetChat help", pick(["create a group", "find my starred messages", "schedule a message", "add a contact"]), (t) => `How do I ${t} in NetChat?`],
-      ["image", "Create an image", pick(["a quiet lakeside cabin at dawn", "a friendly robot librarian", "a paper-cut style city"]), (t) => `Generate an image of ${t}.`],
-      ["code", "Code", pick(["a countdown timer in JavaScript", "a to-do list in HTML", "sorting a list in Python"]), (t) => `Show me how to build ${t}, step by step.`]
-    ].sort(() => Math.random() - .5).slice(0, 3);
-    const out = pools.map(([i, k, t, f]) => ({ i, k, t: t[0].toUpperCase() + t.slice(1), p: f(t) }));
-    out.push({ i: "upload_file", k: "Your files", t: "Summarise a document or photo", attach: true });
-    const last = S.convs.find((c) => c.id !== S.cur && c.messages.length);
-    if (last) out.unshift({ i: "forum", k: "Continue where you left off", t: last.title, resume: last.id });
-    return out;
-  }
+  const STARTERS = [
+    ["school", "Explain a school topic", "Explain photosynthesis in simple words, then quiz me."],
+    ["photo_camera", "Summarise my notes", "I'll upload photos of my notes. Please summarise them and make flashcards."],
+    ["image", "Create an image", "Generate an image of a futuristic city at sunset."],
+    ["settings", "Change a NetChat setting", "Turn off my typing indicator."],
+    ["help", "How do I use NetChat?", "How do I create a group in NetChat?"],
+    ["travel_explore", "Research a topic", "Research the latest news about renewable energy and cite sources."]
+  ];
   function renderAll() {
     const body = $("#veraBody"); body.innerHTML = ""; const c = conv();
     if (!c || !c.messages.length) {
-      const list = starters(), name = String(window.netChatUserData?.userFullname || "").split(" ")[0];
-      body.innerHTML = `<div class="vera-welcome"><div class="vera-big-logo"><img src="vera-logo.png" alt=""></div><h2>${name ? `Hi ${esc(name)}, what` : "What"} can I do for you?</h2></div><div class="vera-starters">${list.map((x, n) => `<button type="button" class="vera-starter" data-n="${n}">${icon(x.i)}<span><small>${esc(x.k)}</small>${esc(x.t)}</span></button>`).join("")}</div>`;
-      $$(".vera-starter", body).forEach((b) => b.onclick = () => { const x = list[b.dataset.n]; if (x.resume) { S.cur = x.resume; return renderAll(); } if (x.attach) return $("#veraFile").click(); $("#veraInput").value = x.p; submit(); });
+      body.innerHTML = `<div class="vera-welcome"><div class="vera-big-logo"><img src="vera-logo.png" alt=""></div><h2>How can I help?</h2><p>Ask anything, upload schoolwork or a photo of your notes, create images, or ask me to change supported NetChat settings.</p></div><div class="vera-starters">${STARTERS.map(([i, t, p]) => `<button type="button" class="vera-starter" data-prompt="${esc(p)}">${icon(i)}<span>${esc(t)}</span></button>`).join("")}</div>`;
+      $$(".vera-starter", body).forEach((b) => b.onclick = () => { $("#veraInput").value = b.dataset.prompt; $("#veraInput").dispatchEvent(new Event("input")); submit(); });
     } else c.messages.forEach((m) => body.appendChild(msgEl(m)));
     $("#veraSub").textContent = c?.messages.length ? titleFrom(c.title) : "Your NetChat assistant";
     syncSend(); renderAtt(); scrollEnd();
@@ -178,12 +163,6 @@
     const g = a.args;
     if (a.type === "set_privacy") { const L = { typing: "Typing indicator", readReceipts: "Read receipts", lastSeen: "Last seen", pfp: "Profile photo", grpInv: "Group invitations" }[g.key]; return typeof g.value === "boolean" ? `Turn ${L} ${g.value ? "on" : "off"}` : `Set ${L} to “${g.value}”`; }
     if (a.type === "set_local_setting") { const L = { msgNotif: "Message notifications", grpNotif: "Group message sounds", previews: "Chat-list previews", vibrate: "Vibration" }[g.key]; return typeof g.value === "boolean" ? `Turn ${L} ${g.value ? "on" : "off"} on this device` : `Set ${L} to “${g.value}” on this device`; }
-    if (a.type === "set_about") return `Set your About to “${g.text}”`;
-    if (a.type === "set_theme") return `Apply the ${g.id} theme`;
-    if (a.type === "set_font_size") return `Set font size to ${g.size}`;
-    if (a.type === "create_group") return `Start a group called “${g.name}”`;
-    if (a.type === "list_blocked") return "Show your blocked users";
-    if (a.type === "unblock") return `Unblock ${g.name}`;
     if (a.type === "open_settings") return `Open ${g.page[0].toUpperCase() + g.page.slice(1)} settings`;
     return `Open ${g.screen.replace("_", " ")}`;
   };
@@ -200,13 +179,6 @@
     $("#veraSub").textContent = titleFrom(c.title); scrollEnd(true); persist(); return m;
   }
   function replaceMsgEl(m) { const old = $(`[data-id="${m.id}"]`); const n = msgEl(m); old ? old.replaceWith(n) : $("#veraBody").appendChild(n); }
-  function reveal(m) {
-    const el = $(`[data-id="${m.id}"] .vera-bubble`), body = $("#veraBody");
-    if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const t0 = performance.now(), dur = Math.min(2400, 300 + m.text.length * 4);
-    const step = (now) => { if (!el.isConnected) return; const k = Math.min(1, (now - t0) / dur), near = body.scrollHeight - body.scrollTop - body.clientHeight < 80; el.innerHTML = md(m.text.slice(0, Math.ceil(m.text.length * k)), m.sources); if (near) scrollEnd(); if (k < 1) requestAnimationFrame(step); };
-    el.innerHTML = ""; requestAnimationFrame(step);
-  }
   function status(text) { $("#veraBusy")?.remove(); if (!text) return; const d = document.createElement("div"); d.id = "veraBusy"; d.className = "vera-status"; d.innerHTML = `<span class="vera-dots"><i></i><i></i><i></i></span><span>${esc(text)}</span>`; $("#veraBody").appendChild(d); scrollEnd(true); }
 
   /* ---------------- body clicks: copy/run/speak/retry/actions/cite ---------------- */
@@ -244,34 +216,12 @@
         localStorage.setItem("nx:" + g.key, JSON.stringify(g.value));
         if (JSON.parse(localStorage.getItem("nx:" + g.key)) !== g.value) throw new Error("This device couldn't save the setting.");
         if (g.key === "previews") document.documentElement.classList.toggle("hide-chat-previews", g.value === false);
-      } else if (a.type === "set_about") {
-        if (!window.netChatUpdateDoc || !window.netChatDoc) throw new Error("NetChat isn't ready yet.");
-        await window.netChatUpdateDoc(window.netChatDoc(window.netChatDB, "user", uid()), { about: g.text });
-        window.netChatUserData = { ...(window.netChatUserData || {}), about: g.text };
-      } else if (a.type === "set_theme" || a.type === "set_font_size") {
-        const p = window.netChatPrefs; if (!p) throw new Error("Settings isn't ready yet.");
-        const ok = await p.set(a.type === "set_theme" ? "theme" : "fontSize", g.id || g.size);
-        if (!ok) return done(m, "Applied on this device, but it couldn't be saved to your account.", true);
-      } else if (a.type === "create_group") {
-        if (!window.netChatOpenFeature) throw new Error("That screen isn't ready yet.");
-        close(); await window.netChatOpenFeature("newGroup");
-        const inp = $('#groupName, #newGroupName, input[placeholder*="roup name" i]'); if (inp) { inp.value = g.name; inp.dispatchEvent(new Event("input", { bubbles: true })); }
-        return done(m, "I opened the new group form. The group isn't created until you choose members and tap Create.");
-      } else if (a.type === "list_blocked" || a.type === "unblock") {
-        const F = await import("https://www.gstatic.com/firebasejs/" + FB + "/firebase-firestore.js");
-        const list = (await F.getDocs(F.collection(window.netChatDB, "user", uid(), "blockedUsers"))).docs;
-        const nameOf = (d) => String(d.data().userFullname || "NetChat User");
-        if (a.type === "list_blocked") return done(m, list.length ? "Blocked: " + list.map(nameOf).join(", ") : "You haven't blocked anyone.");
-        const hit = list.filter((d) => nameOf(d).toLowerCase() === g.name.toLowerCase());
-        if (hit.length !== 1) throw new Error(hit.length ? "more than one blocked user has that name, so please use Privacy settings" : "no blocked user has exactly that name");
-        await F.deleteDoc(hit[0].ref);
       } else if (a.type === "open_settings") {
         if (!window.netChatOpenSettings) throw new Error("Settings isn't ready yet.");
         close(); window.netChatOpenSettings(); setTimeout(() => $(`#settingsPage [data-sub="${g.page}"]`)?.click(), 80);
         return done(m, null);
       } else if (a.type === "open_screen") {
-        if (g.screen === "new_group") { close(); window.netChatOpenFeature?.("newGroup"); return done(m, null); }
-        const map = { add_contact: "#btnAddContact", communities: "#communitiesNavBtn" };
+        const map = { new_group: '[data-act="newGroup"]', add_contact: "#btnAddContact", communities: "#communitiesNavBtn" };
         const sel = map[g.screen];
         if (g.screen === "channels") { close(); const b = $$("button,.nav-item").find((x) => /channels/i.test(x.textContent) && x.offsetParent); if (!b) throw new Error("I couldn't find the Channels button."); b.click(); return done(m, null); }
         if (g.screen === "starred" || g.screen === "scheduled") { close(); if (!window.netChatOpenFeature) throw new Error("That screen isn't ready yet."); window.netChatOpenFeature(g.screen); return done(m, null); }
@@ -313,7 +263,6 @@
         else addMsg({ role: "ai", error: r.status >= 500 || r.status === 429, text: j.error || `Vera hit a problem (${r.status}).` });
       } else {
         const m = addMsg({ role: "ai", text: j.text || "I couldn't produce a response this time.", image: j.kind === "image" ? j.image : undefined, sources: j.sources, notes: j.notes, action: j.action || undefined });
-        reveal(m);
         if (suggestionsOn() && j.kind !== "image") followups(m.text);
         if (speakOn() || S.voiceMode) speak(m.text);
       }
@@ -467,12 +416,9 @@ parent.postMessage({ ready: true }, '*');</script>`;
   const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? "Just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : new Date(t).toLocaleDateString(); };
   function openHistory() {
     const list = S.convs.filter((c) => c.messages.length);
-    const p = openPanel("#veraHistory", `${phead("Conversations", "Stored on this device")}<div class="vera-pbody"><button type="button" class="vera-primary" data-new>New chat</button><input type="search" class="vera-search" placeholder="Search conversations" aria-label="Search conversations">${list.length ? list.map((c) => `<div class="vera-conv ${c.id === S.cur ? "cur" : ""}" data-id="${c.id}"><button type="button" class="vera-conv-open"><b>${esc(c.title)}</b><small>${ago(c.updated)} · ${c.messages.length} messages</small></button><button type="button" class="vera-ib" data-ren aria-label="Rename conversation">${icon("edit")}</button><button type="button" class="vera-ib" data-del aria-label="Delete conversation">${icon("delete")}</button></div>`).join("") : `<p class="vera-muted center">No conversations yet.</p>`}</div>`);
+    const p = openPanel("#veraHistory", `${phead("Conversations", "Stored on this device")}<div class="vera-pbody">${list.length ? list.map((c) => `<div class="vera-conv ${c.id === S.cur ? "cur" : ""}" data-id="${c.id}"><button type="button" class="vera-conv-open"><b>${esc(c.title)}</b><small>${ago(c.updated)} · ${c.messages.length} messages</small></button><button type="button" class="vera-ib" data-del aria-label="Delete conversation">${icon("delete")}</button></div>`).join("") : `<p class="vera-muted center">No conversations yet.</p>`}</div>`);
     $("[data-back]", p).onclick = () => closePanel(p);
-    $("[data-new]", p).onclick = () => { if (S.busy) return; closePanel(p); newConv(); renderAll(); };
-    $(".vera-search", p).oninput = (e) => { const q = e.target.value.trim().toLowerCase(); $$(".vera-conv", p).forEach((r) => { const c = S.convs.find((x) => x.id === r.dataset.id); r.hidden = !!q && !(c.title + " " + c.messages.map((m) => m.text).join(" ")).toLowerCase().includes(q); }); };
-    $$(".vera-conv", p).forEach((row) => {
-      $("[data-ren]", row).onclick = () => { const c = S.convs.find((x) => x.id === row.dataset.id), v = prompt("Rename conversation", c.title)?.trim(); if (!v) return; c.title = v.slice(0, 48); persist(); renderAll(); openHistory(); }; $(".vera-conv-open", row).onclick = () => { S.cur = row.dataset.id; closePanel(p); renderAll(); }; $("[data-del]", row).onclick = () => { if (!confirm("Delete this conversation?")) return; S.convs = S.convs.filter((c) => c.id !== row.dataset.id); if (S.cur === row.dataset.id) { S.cur = null; newConv(); renderAll(); } persist(); openHistory(); }; });
+    $$(".vera-conv", p).forEach((row) => { $(".vera-conv-open", row).onclick = () => { S.cur = row.dataset.id; closePanel(p); renderAll(); }; $("[data-del]", row).onclick = () => { if (!confirm("Delete this conversation?")) return; S.convs = S.convs.filter((c) => c.id !== row.dataset.id); if (S.cur === row.dataset.id) { S.cur = null; newConv(); renderAll(); } persist(); openHistory(); }; });
   }
   function openSettings() {
     refreshMe().then(() => { const el = $("#veraSettings .vera-usage"); if (el) el.innerHTML = usageHTML(); });
@@ -505,7 +451,7 @@ parent.postMessage({ ready: true }, '*');</script>`;
     const p = openPanel("#veraAdmin", `${phead("Vera control panel", "Staff only")}<div class="vera-pbody"><p class="vera-muted center">Loading…</p></div>`); $("[data-back]", p).onclick = () => closePanel(p);
     try {
       const s = await adminCall("/v1/admin/state");
-      const prov = s.providers.map((x) => `<div class="vera-prov"><div><b>${esc(x.label)}</b><small>${x.cost === "paid" ? "Paid — off unless you enable it" : "Free tier"} · ${x.configured ? "key set" : "no key"}${x.cooldownUntil ? " · cooling down" : ""} · ok ${x.ok} / failed ${x.fail}</small>${x.lastError ? `<small class="bad">${esc(x.lastError)}</small>` : ""}</div><label class="vera-switch"><input type="checkbox" data-prov="${x.id}" data-paid="${x.cost === "paid"}" ${x.enabled ? "checked" : ""} ${x.configured ? "" : "disabled"}><i></i></label></div>`).join("");
+      const prov = s.providers.map((x) => `<div class="vera-prov"><div><b>${esc(x.label)}</b><small>${x.cost === "paid" ? "Paid — off unless you enable it" : "Free tier"} · ${x.keyless ? "no key needed" : x.configured ? "key set" : "no key"}${x.cooldownUntil ? " · cooling down" : ""} · ok ${x.ok} / failed ${x.fail}</small>${x.lastError ? `<small class="bad">${esc(x.lastError)}</small>` : ""}</div><label class="vera-switch"><input type="checkbox" data-prov="${x.id}" data-paid="${x.cost === "paid"}" ${x.enabled ? "checked" : ""} ${x.configured ? "" : "disabled"}><i></i></label></div>`).join("");
       const lim = Object.keys(FEATURE_LABEL).map((f) => `<div class="vera-lim"><span>${FEATURE_LABEL[f]}</span><input type="number" min="0" data-lim="${f}" data-k="day" value="${s.limits[f].day}" aria-label="${FEATURE_LABEL[f]} per day"><input type="number" min="0" data-lim="${f}" data-k="month" value="${s.limits[f].month}" aria-label="${FEATURE_LABEL[f]} per month"></div>`).join("");
       $(".vera-pbody", p).innerHTML = `<div class="vera-sec">Providers</div>${prov}<p class="vera-muted">API keys are stored as Cloudflare Worker secrets (never in this app). Add or change them with <code>wrangler secret put NAME</code>.</p>
         <div class="vera-sec">Safety switches</div>
