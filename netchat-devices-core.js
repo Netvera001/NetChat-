@@ -118,7 +118,7 @@ export function parseLinkPayload(text) {
   const t = String(text || "").trim();
   if (REQUEST_ID_RE.test(t)) return t;
   try {
-    const u = new URL(t); if (u.origin !== location.origin) return "";
+    const u = new URL(t); if (u.protocol !== "https:" && u.protocol !== "http:") return "";
     const id = u.searchParams.get("link") || ""; return REQUEST_ID_RE.test(id) ? id : "";
   } catch (_) { return ""; }
 }
@@ -145,26 +145,33 @@ export function describeLinkError(e) {
 
 /* ------------------------------------------------------------------ QR scanner (camera + picture + paste) */
 let jsQRp = null;
-const loadJsQR = () => jsQRp || (jsQRp = new Promise((res, rej) => {
-  if (window.jsQR) return res(window.jsQR);
-  const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js";
-  s.onload = () => (window.jsQR ? res(window.jsQR) : rej(new Error("jsQR missing"))); s.onerror = () => rej(new Error("jsQR failed to load"));
-  document.head.appendChild(s);
-}).catch((e) => { jsQRp = null; throw e; }));
+const loadScript = (src) => new Promise((res, rej) => {
+  const el = document.createElement("script"); el.src = src;
+  el.onload = () => (window.jsQR ? res(window.jsQR) : rej(new Error("jsQR missing"))); el.onerror = () => rej(new Error("jsQR failed to load"));
+  document.head.appendChild(el);
+});
+const loadJsQR = () => jsQRp || (jsQRp = (window.jsQR ? Promise.resolve(window.jsQR) : loadScript(new URL("jsQR.js?v=1", import.meta.url).href).catch(() => loadScript("https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"))).catch((e) => { jsQRp = null; throw e; }));
 
 /** Starts the camera inside `view`. Returns { stop, decodeFile }. onValue(text) may be called many times. */
 export function createScanner(view, video, say, onValue) {
-  let stream = null, raf = 0, alive = true, detector = null, canvas = null, last = 0, busy = false;
+  let stream = null, raf = 0, alive = true, detector = null, canvas = null, last = 0, busy = false, misses = 0;
   const stop = () => { alive = false; cancelAnimationFrame(raf); try { stream?.getTracks().forEach((t) => t.stop()); } catch (_) {} stream = null; video.srcObject = null; };
   async function initDetector() {
     if ("BarcodeDetector" in window) {
-      try { const f = await BarcodeDetector.getSupportedFormats?.(); if (!f || f.includes("qr_code")) { detector = new BarcodeDetector({ formats: ["qr_code"] }); return true; } } catch (_) {}
+      try {
+        const f = await BarcodeDetector.getSupportedFormats?.();
+        if (!f || f.includes("qr_code")) { const d = new BarcodeDetector({ formats: ["qr_code"] }); const probe = document.createElement("canvas"); probe.width = probe.height = 32; await d.detect(probe); detector = d; }   // the probe throws when the browser's detector service is missing
+      } catch (_) { detector = null; }
     }
-    try { await loadJsQR(); return true; } catch (_) { return false; }
+    try { await loadJsQR(); return true; } catch (_) { return !!detector; }
   }
-  async function decode(src) {
-    if (detector) { try { const r = await detector.detect(src); return r[0]?.rawValue || ""; } catch (_) { return ""; } }
-    const jq = await loadJsQR();
+  async function decode(src, thorough) {
+    if (detector) {
+      try { const r = await detector.detect(src); if (r[0]?.rawValue) return r[0].rawValue; }
+      catch (_) { detector = null; }                   // built-in detector is broken on this device: use jsQR from now on
+      if (detector && !thorough && ++misses % 2) return "";   // detector works but saw nothing: let jsQR double-check every other frame
+    }
+    let jq; try { jq = await loadJsQR(); } catch (_) { return ""; }
     const w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height; if (!w || !h) return "";
     const sc = Math.min(1, 640 / Math.max(w, h)); canvas = canvas || document.createElement("canvas");
     canvas.width = Math.round(w * sc); canvas.height = Math.round(h * sc);
@@ -196,7 +203,7 @@ export function createScanner(view, video, say, onValue) {
   async function decodeFile(file) {
     if (!detector && !(await initDetector())) throw new Error("QR decoding isn’t available right now.");
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
-    const v = await decode(img); URL.revokeObjectURL(img.src); return v;
+    const v = await decode(img, true); URL.revokeObjectURL(img.src); return v;
   }
   start();
   return { stop, decodeFile };

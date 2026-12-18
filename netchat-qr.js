@@ -17,7 +17,7 @@ export function parsePayload(text) {
   if (ID_RE.test(t.toUpperCase())) return t.toUpperCase();
   try {
     const u = new URL(t);
-    if (u.origin !== location.origin) return "";
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
     const id = (u.searchParams.get("nc") || "").toUpperCase();
     return ID_RE.test(id) ? id : "";
   } catch { return ""; }
@@ -32,11 +32,16 @@ function overlay(title, cls) {
 }
 
 /* ================= My QR Code ================= */
+const roundRectPath = (g, x, y, w, h, r) => {
+  g.beginPath();
+  if (typeof g.roundRect === "function") { g.roundRect(x, y, w, h, r); return; }
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+};
 async function cardCanvas(id, name, imgUrl) {
   const W = 720, H = 960, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
   const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, "#0b0f17"); bg.addColorStop(1, "#1a1033"); g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  g.fillStyle = "#fff"; const r = 36, x = 60, y = 250, w = W - 120, h = w; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill();
-  const q = drawQR(document.createElement("canvas"), linkFor(id), 520); g.drawImage(q, x + (w - 520) / 2, y + (h - 520) / 2, 520, 520);
+  g.fillStyle = "#fff"; const r = 36, x = 60, y = 250, w = W - 120, h = w; roundRectPath(g, x, y, w, h, r); g.fill();
+  const q = drawQR(document.createElement("canvas"), linkFor(id), 520); g.imageSmoothingEnabled = false; g.drawImage(q, x + (w - q.width) / 2, y + (h - q.height) / 2);
   g.textAlign = "center"; g.fillStyle = "#fff"; g.font = "700 44px -apple-system,Segoe UI,Roboto,sans-serif"; g.fillText(name.slice(0, 26), W / 2, 205);
   g.fillStyle = "#00f0ff"; g.font = "600 34px -apple-system,Segoe UI,Roboto,sans-serif"; g.fillText(id, W / 2, y + h + 70);
   g.fillStyle = "#94a3b8"; g.font = "500 26px -apple-system,Segoe UI,Roboto,sans-serif"; g.fillText("Scan with NetChat to connect", W / 2, y + h + 120);
@@ -48,6 +53,18 @@ async function cardCanvas(id, name, imgUrl) {
   return c;
 }
 const toBlob = (c) => new Promise((res) => c.toBlob(res, "image/png"));
+/** Saves the QR card image. Inside the Android app the WebView cannot download blob: files, so the app's native bridge is used. */
+async function saveCardImage(id, name, img) {
+  const canvas = await cardCanvas(id, name, img), fileName = `netchat-qr-${id}.png`;
+  if (window.NetChatNative && typeof window.NetChatNative.saveImage === "function") {
+    const ok = window.NetChatNative.saveImage(fileName, canvas.toDataURL("image/png").split(",")[1], "image/png");
+    if (!ok) throw new Error("native save failed");
+    return;
+  }
+  const blob = await toBlob(canvas); if (!blob) throw new Error("no blob");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fileName; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 
 function openMyQR() {
   const d = myData(), id = d.netChatID;
@@ -70,9 +87,8 @@ function openMyQR() {
     if (e.target.closest("[data-copy]")) { try { await navigator.clipboard.writeText(id); toast("NetChat ID copied"); } catch { toast("Could not copy. Your ID is " + id); } }
     else if (e.target.closest("[data-save]")) {
       const b = e.target.closest("[data-save]"); b.disabled = true;
-      try { const blob = await toBlob(await cardCanvas(id, name, img)); if (!blob) throw new Error("no blob");
-        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `netchat-qr-${id}.png`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast("QR code saved"); }
-      catch (err) { console.warn(err); toast("Could not save the image on this device."); }
+      try { await saveCardImage(id, name, img); toast("QR code saved"); }
+      catch (err) { console.warn(err); toast(window.NetChatNative && typeof window.NetChatNative.saveImage !== "function" ? "Please update the NetChat app to save the QR image." : "Could not save the image on this device."); }
       b.disabled = false;
     } else if (e.target.closest("[data-share]")) {
       const b = e.target.closest("[data-share]"); b.disabled = true;
@@ -89,7 +105,8 @@ function openMyQR() {
 
 /* ================= Scan QR Code ================= */
 let jsQRp = null;
-const loadJsQR = () => jsQRp || (jsQRp = new Promise((res, rej) => { if (window.jsQR) return res(window.jsQR); const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"; s.onload = () => (window.jsQR ? res(window.jsQR) : rej(new Error("jsQR missing"))); s.onerror = () => rej(new Error("jsQR failed to load")); document.head.appendChild(s); }).catch((e) => { jsQRp = null; throw e; }));
+const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = () => (window.jsQR ? res(window.jsQR) : rej(new Error("jsQR missing"))); s.onerror = () => rej(new Error("jsQR failed to load")); document.head.appendChild(s); });
+const loadJsQR = () => jsQRp || (jsQRp = (window.jsQR ? Promise.resolve(window.jsQR) : loadScript(new URL("jsQR.js?v=1", import.meta.url).href).catch(() => loadScript("https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"))).catch((e) => { jsQRp = null; throw e; }));
 
 function openScan() {
   if ($(".nq-overlay.scan")) return;
@@ -99,7 +116,7 @@ function openScan() {
       <form id="nqForm" autocomplete="off"><input id="nqId" type="text" inputmode="text" placeholder="NetChat ID (NC…)" maxlength="13" autocapitalize="characters" aria-label="NetChat ID"><button type="submit" class="nq-btn primary">${icon("search")}<span>Find</span></button></form>
       <label class="nq-btn ghost nq-pic">${icon("image")}<span>Choose QR picture</span><input type="file" accept="image/*" id="nqPic" hidden></label></div>`;
   const video = $("#nqVideo", o), msg = $("#nqMsg", o), view = $("#nqView", o);
-  let stream = null, raf = 0, alive = true, handling = false, detector = null, canvas = null, last = 0;
+  let stream = null, raf = 0, alive = true, handling = false, detector = null, canvas = null, last = 0, misses = 0;
   const say = (t, err) => { msg.textContent = t; msg.classList.toggle("err", !!err); msg.hidden = !t; };
   const stop = () => { alive = false; cancelAnimationFrame(raf); try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ } stream = null; video.srcObject = null; };
   const close = () => { stop(); o.remove(); };
@@ -118,17 +135,26 @@ function openScan() {
     } catch (e) { console.warn(e); toast("Could not open that profile. Check your connection and try again."); handling = false; if (!document.body.contains(o)) openScan(); }
   }
 
-  async function decodeSource(src) {
-    if (detector) { try { const r = await detector.detect(src); return r[0]?.rawValue || ""; } catch { return ""; } }
-    const jq = await loadJsQR();
+  async function decodeSource(src, thorough) {
+    if (detector) {
+      try { const r = await detector.detect(src); if (r[0]?.rawValue) return r[0].rawValue; }
+      catch { detector = null; }                       // the built-in detector is broken on this device: use jsQR from now on
+      if (detector && !thorough && ++misses % 2) return "";         // detector works but saw nothing: let jsQR double-check every other frame
+    }
+    let jq; try { jq = await loadJsQR(); } catch { return ""; }
     const w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height; if (!w || !h) return "";
     const sc = Math.min(1, 640 / Math.max(w, h)); canvas = canvas || document.createElement("canvas"); canvas.width = Math.round(w * sc); canvas.height = Math.round(h * sc);
     const g = canvas.getContext("2d", { willReadFrequently: true }); g.drawImage(src, 0, 0, canvas.width, canvas.height);
     const px = g.getImageData(0, 0, canvas.width, canvas.height); const r = jq(px.data, px.width, px.height, { inversionAttempts: "attemptBoth" }); return r ? r.data : "";
   }
   async function initDetector() {
-    if ("BarcodeDetector" in window) { try { const fm = await BarcodeDetector.getSupportedFormats?.(); if (!fm || fm.includes("qr_code")) { detector = new BarcodeDetector({ formats: ["qr_code"] }); return true; } } catch { /* fall through */ } }
-    try { await loadJsQR(); return true; } catch { return false; }
+    if ("BarcodeDetector" in window) {
+      try {
+        const fm = await BarcodeDetector.getSupportedFormats?.();
+        if (!fm || fm.includes("qr_code")) { const d = new BarcodeDetector({ formats: ["qr_code"] }); const probe = document.createElement("canvas"); probe.width = probe.height = 32; await d.detect(probe); detector = d; }   // the probe throws when the browser's detector service is missing
+      } catch { detector = null; }
+    }
+    try { await loadJsQR(); return true; } catch { return !!detector; }
   }
   async function loop(t) {
     if (!alive) return;
@@ -151,7 +177,7 @@ function openScan() {
     try {
       if (!detector && !(await initDetector())) return say("QR decoding isn’t available right now.", true);
       const bmp = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
-      const v = await decodeSource(bmp); URL.revokeObjectURL(bmp.src);
+      const v = await decodeSource(bmp, true); URL.revokeObjectURL(bmp.src);
       if (!v) return say("No QR code was found in that picture.", true); handle(v);
     } catch (err) { console.warn(err); say("That picture could not be read.", true); }
   });

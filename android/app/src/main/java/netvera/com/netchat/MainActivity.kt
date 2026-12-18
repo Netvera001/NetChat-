@@ -688,6 +688,50 @@ class MainActivity : ComponentActivity() {
     // NATIVE SHARE SHEET
     inner class ShareBridge {
 
+        // Saves an image (e.g. the "My QR code" card) into Pictures/NetChat. The WebView cannot download
+        // blob: files, so the page hands the PNG over as base64. Returns true when the file was saved.
+        @JavascriptInterface
+        fun saveImage(
+            fileName: String?,
+            base64: String?,
+            mime: String?
+        ): Boolean {
+
+            if (!trustedPage || base64.isNullOrBlank()) return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+
+            return try {
+
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                val name = (fileName ?: "netchat-image.png")
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .take(80)
+                val type = mime?.takeIf { it.startsWith("image/") } ?: "image/png"
+
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, type)
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/NetChat"
+                    )
+                }
+
+                val uri = contentResolver.insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: return false
+
+                val out = contentResolver.openOutputStream(uri) ?: return false
+                out.use { it.write(bytes) }
+
+                true
+
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         @JavascriptInterface
         fun share(
             title: String?,
