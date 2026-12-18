@@ -22,6 +22,13 @@ export function parsePayload(text) {
     return ID_RE.test(id) ? id : "";
   } catch { return ""; }
 }
+const LINK_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/** A device-link code (the QR shown under Settings › Linked devices › Link a device): the link itself or just its code. */
+export function linkIdFrom(text) {
+  const t = String(text || "").trim();
+  try { const u = new URL(t); const v = u.searchParams.get("link"); if (v && LINK_RE.test(v)) return v; } catch { /* not a link */ }
+  return LINK_RE.test(t) ? t : "";
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function overlay(title, cls) {
@@ -81,10 +88,11 @@ function openMyQR() {
       <div class="nq-qrbox"><canvas id="nqCanvas" aria-label="Your NetChat QR code"></canvas></div>
       <button type="button" class="nq-id" data-copy aria-label="Copy NetChat ID">${esc(id)}${icon("content_copy")}</button>
       <p class="nq-sub">Anyone can scan this to open your profile and send a contact request. It never logs anyone in and doesn’t bypass your privacy settings.</p></div>
-    <div class="nq-actions"><button type="button" class="nq-btn primary" data-share>${icon("share")}<span>Share</span></button><button type="button" class="nq-btn" data-save>${icon("download")}<span>Save</span></button></div>`;
+    <div class="nq-actions"><button type="button" class="nq-btn primary" data-share>${icon("share")}<span>Share</span></button><button type="button" class="nq-btn" data-save>${icon("download")}<span>Save</span></button><button type="button" class="nq-btn" data-copylink>${icon("link")}<span>Copy link</span></button></div>`;
   try { drawQR($("#nqCanvas", o), linkFor(id), 300); } catch (e) { body.innerHTML = `<div class="nq-state">${icon("error")}<p>The QR code could not be created.</p></div>`; console.warn(e); return; }
   body.addEventListener("click", async (e) => {
     if (e.target.closest("[data-copy]")) { try { await navigator.clipboard.writeText(id); toast("NetChat ID copied"); } catch { toast("Could not copy. Your ID is " + id); } }
+    else if (e.target.closest("[data-copylink]")) { try { await navigator.clipboard.writeText(linkFor(id)); toast("Profile link copied"); } catch { toast("Could not copy. Your link is " + linkFor(id)); } }
     else if (e.target.closest("[data-save]")) {
       const b = e.target.closest("[data-save]"); b.disabled = true;
       try { await saveCardImage(id, name, img); toast("QR code saved"); }
@@ -112,8 +120,8 @@ function openScan() {
   if ($(".nq-overlay.scan")) return;
   const o = overlay("Scan QR Code", "scan"), body = $(".nq-body", o);
   body.innerHTML = `<div class="nq-view" id="nqView"><video id="nqVideo" playsinline muted></video><div class="nq-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="nq-msg" id="nqMsg" role="status"></div></div>
-    <div class="nq-manual"><p>Can’t scan? Enter a NetChat ID or choose a picture of a QR code.</p>
-      <form id="nqForm" autocomplete="off"><input id="nqId" type="text" inputmode="text" placeholder="NetChat ID (NC…)" maxlength="13" autocapitalize="characters" aria-label="NetChat ID"><button type="submit" class="nq-btn primary">${icon("search")}<span>Find</span></button></form>
+    <div class="nq-manual"><p>Can’t scan? Type or paste a NetChat ID, a NetChat link or a device-link code, or choose a picture of a QR code.</p>
+      <form id="nqForm" autocomplete="off"><input id="nqId" type="text" inputmode="text" placeholder="NetChat ID, link or code" maxlength="400" autocapitalize="none" spellcheck="false" aria-label="NetChat ID, link or code"><button type="submit" class="nq-btn primary">${icon("search")}<span>Find</span></button></form>
       <label class="nq-btn ghost nq-pic">${icon("image")}<span>Choose QR picture</span><input type="file" accept="image/*" id="nqPic" hidden></label></div>`;
   const video = $("#nqVideo", o), msg = $("#nqMsg", o), view = $("#nqView", o);
   let stream = null, raf = 0, alive = true, handling = false, detector = null, canvas = null, last = 0, misses = 0;
@@ -124,7 +132,15 @@ function openScan() {
 
   async function handle(text) {
     if (handling) return; const id = parsePayload(text);
-    if (!id) { say("That isn’t a NetChat QR code.", true); setTimeout(() => alive && say("Point the camera at a NetChat QR code"), 2200); return; }
+    if (!id) {
+      const linkId = linkIdFrom(text);
+      if (linkId) {   // a device-link code: continue in the "add this device" screen
+        handling = true; say("Opening device link…");
+        try { const core = await import("./netchat-devices-core.js"); stop(); o.remove(); core.openLinkClaimUI({ prefillId: linkId }); }
+        catch (e) { console.warn(e); handling = false; say("Device linking isn’t available right now. Reload NetChat and try again.", true); }
+        return;
+      }
+      say("That isn’t a NetChat QR code.", true); setTimeout(() => alive && say("Point the camera at a NetChat QR code"), 2200); return; }
     handling = true; say("Opening profile…");
     if (id === myData().netChatID) { handling = false; say("That’s your own QR code.", true); setTimeout(() => alive && say("Point the camera at a NetChat QR code"), 2200); return; }
     try {
@@ -171,7 +187,7 @@ function openScan() {
     if (!(await initDetector())) { say("QR decoding isn’t available right now. Enter the NetChat ID below instead.", true); return; }
     say("Point the camera at a NetChat QR code"); raf = requestAnimationFrame(loop);
   }
-  $("#nqForm", o).addEventListener("submit", (e) => { e.preventDefault(); const v = $("#nqId", o).value; if (!parsePayload(v)) return say("Enter a valid NetChat ID (NC followed by 11 digits).", true); handle(v); });
+  $("#nqForm", o).addEventListener("submit", (e) => { e.preventDefault(); const v = $("#nqId", o).value; if (!parsePayload(v) && !linkIdFrom(v)) return say("Enter a NetChat ID (NC followed by 11 digits), a NetChat link or a device-link code.", true); handle(v); });
   $("#nqPic", o).addEventListener("change", async (e) => {
     const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; say("Reading picture…");
     try {

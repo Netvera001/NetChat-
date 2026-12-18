@@ -4926,7 +4926,7 @@ document.addEventListener("keydown", (e) => {
       if (id === "newGroup") return await renderNewGroup();
       if (id === "broadcast") return await renderBroadcast();
       if (id === "starred") return await renderStarred();
-      if (id === "linkedDevices") return renderLinkedDevices();
+      if (id === "linkedDevices") return await renderLinkedDevicesSafe();
       if (id === "archived") return await renderArchived();
       if (id === "blocked") return await renderBlocked();
       featureBody.innerHTML = empty("Feature unavailable", "This section has no connected implementation in the supplied project.");
@@ -5248,6 +5248,20 @@ document.addEventListener("keydown", (e) => {
     const {user,db}=await userAndDb(); let chats=[]; try{const snap=await getDocs(query(collection(db,"chats"),where("participants","array-contains",user.uid)));chats=snap.docs.map(d=>({id:d.id,...d.data()})).filter(c=>c.groupDeleted!==true);}catch(e){}
     let messages=[]; for(const chat of chats){try{const snap=await getDocs(collection(db,"chats",chat.id,"messages"));snap.docs.forEach(d=>{const m=d.data();if(m.starred===true||m.starredBy?.includes?.(user.uid)||(m.stars?.[user.uid]===true))messages.push({id:d.id,chatId:chat.id,...m});});}catch(e){}}
     featureBody.innerHTML=`<div class="nc-hero"><div class="nc-hero-icon">${icon("star")}</div><div><h3>Saved messages</h3><p>Messages you have starred for quick access.</p></div></div><div class="nc-list">${messages.length?messages.map(m=>`<article class="nc-list-card"><div class="nc-avatar">${icon("star")}</div><div class="nc-list-copy"><b>${safe(m.senderId===user.uid?"You":"Message")}</b><p>${safe(m.text||"Media message")}</p><small>${safe(m.timestamp?.toDate?m.timestamp.toDate().toLocaleString():"Saved message")}</small></div></article>`).join(""):empty("No starred messages found","Starred-message support depends on your current message schema and rules.")}</div>`;
+  }
+  /* The real screen lives in netchat-devices.js. If it did not register (file missing, or an old cached copy), try to
+     load it now; if that fails show the real reason and a one-tap repair instead of the old "not configured" placeholder. */
+  async function renderLinkedDevicesSafe() {
+    let err = null;
+    if (!window.netChatFeatureRenderers?.linkedDevices) { try { await import("./netchat-devices.js"); } catch (e) { err = e; console.error("Linked devices module failed to load:", e); } }
+    const r = window.netChatFeatureRenderers?.linkedDevices;
+    if (r) return await r(featureBody, { icon, empty, safe, toast: featureToast, reopen: () => renderFeature("linkedDevices") });
+    featureBody.innerHTML = `<div class="nc-error">${icon("error")}<h3>Linked devices could not load</h3><p>${safe(err?.message || "The linked-devices file did not load. This usually means an old saved copy of the app is being used.")}</p><button class="nc-btn" data-repair>Repair and reload</button></div>`;
+    featureBody.querySelector("[data-repair]")?.addEventListener("click", async () => {
+      try { const regs = await navigator.serviceWorker?.getRegistrations?.(); for (const g of regs || []) await g.unregister(); } catch (_) {}
+      try { for (const k of await caches.keys()) await caches.delete(k); } catch (_) {}
+      location.reload();
+    });
   }
   function renderLinkedDevices(){featureBody.innerHTML=`<div class="nc-hero"><div class="nc-hero-icon">${icon("devices")}</div><div><h3>Linked devices</h3><p>Review the devices you have connected to NetChat.</p></div></div>${empty("No linked devices recorded","Device pairing is not configured yet. This screen is ready, but secure QR pairing requires a backend/session design.")}<div class="nc-note">For your security, this page does not invent or display fake sessions.</div>`;}
   async function renderBlocked() {

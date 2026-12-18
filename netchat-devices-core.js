@@ -209,6 +209,12 @@ export function createScanner(view, video, say, onValue) {
   return { stop, decodeFile };
 }
 
+const profileIdFrom = (text) => {
+  const t = String(text || "").trim();
+  if (/^NC[0-9]{11}$/i.test(t)) return t.toUpperCase();
+  try { const id = (new URL(t).searchParams.get("nc") || "").toUpperCase(); return /^NC[0-9]{11}$/.test(id) ? id : ""; } catch (_) { return ""; }
+};
+
 /* ------------------------------------------------------------------ the "scan and link this device" flow */
 let claimOpen = false;
 /**
@@ -251,11 +257,14 @@ export function openLinkClaimUI(opts = {}) {
     const say = (t, err) => { msg.textContent = t; msg.classList.toggle("err", !!err); msg.hidden = !t; };
     const take = async (text) => {
       if (handing) return; const id = parseLinkPayload(text);
-      if (!id) { say("That isn’t a NetChat device-link code.", true); setTimeout(() => !closed && say("Point the camera at the QR code on the other device"), 2400); return; }
+      if (!id) {
+        const pid = profileIdFrom(text);
+        if (pid && window.netChatOpenProfileByID) { handing = true; await close(); window.netChatOpenProfileByID(pid).catch(() => toast("Could not open that profile.")); return; }   // a contact (profile) QR code: open that profile instead
+        say(pid ? "That is a profile QR code. To add a contact, use Scan QR Code in NetChat’s menu." : "That isn’t a NetChat device-link code.", true); setTimeout(() => !closed && say("Point the camera at the QR code on the other device"), 2400); return; }
       handing = true; try { scanner?.stop(); } catch (_) {} await review(id); handing = false;
     };
     scanner = createScanner(view, video, say, take);
-    body.querySelector("#ncdManual").addEventListener("submit", (e) => { e.preventDefault(); const v = body.querySelector("#ncdCode").value; if (!parseLinkPayload(v)) return say("That isn’t a valid link or code.", true); take(v); });
+    body.querySelector("#ncdManual").addEventListener("submit", (e) => { e.preventDefault(); const v = body.querySelector("#ncdCode").value; if (!parseLinkPayload(v) && !profileIdFrom(v)) return say("That isn’t a valid link or code.", true); take(v); });
     body.querySelector("#ncdPic").addEventListener("change", async (e) => {
       const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; say("Reading picture…");
       try { const v = await scanner.decodeFile(f); if (!v) return say("No QR code was found in that picture.", true); take(v); } catch (_) { say("That picture could not be read.", true); }
