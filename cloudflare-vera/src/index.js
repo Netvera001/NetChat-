@@ -2,7 +2,10 @@
 import { verifyFirebaseToken, getStaffRole } from "./auth.js";
 import { getLimits, getUsage, reserve, rateLimit, DEFAULT_LIMITS, FEATURES } from "./usage.js";
 import { loadAdminState, PROVIDERS, isConfigured, DEFAULT_ORDER } from "./providers.js";
-import { classify, buildSystem, runWithFallback, friendlyReset, extractAction } from "./router.js";
+
+import { classifyWithLLM, buildSystem, runWithFallback, friendlyReset, extractAction } from "./router.js";
+
+
 import { searchKB, KB_BUILT, KB_SIZE } from "./kb.js";
 import { gatherSources } from "./research.js";
 import { generateImage } from "./media.js";
@@ -16,6 +19,12 @@ function cors(req, env) {
   const allow = ok.includes(origin) ? origin : "";
   return { ...(allow ? { "Access-Control-Allow-Origin": allow } : {}), Vary: "Origin", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600", "Cache-Control": "no-store" };
 }
+
+
+
+
+
+
 const send = (req, env, status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors(req, env) } });
 
 async function authenticate(req, env, fetchImpl) {
@@ -43,6 +52,17 @@ export async function handle(req, env, ctx = {}, deps = {}) {
     const role = await getStaffRole(user.token, user.uid, env.FIREBASE_PROJECT_ID, fetchImpl);
     return send(req, env, 200, { usage: await getUsage(db, user.uid, now), limits, staff: ["owner", "admin"].includes(role) });
   }
+
+  /* ---------------- feedback (thumbs up/down from Vera's UI) ---------------- */
+  if (path === "/v1/feedback" && req.method === "POST") {
+    let b; try { b = await req.json(); } catch { return send(req, env, 400, { error: "Invalid JSON." }); }
+    const ok = b.vote === "up" ? 1 : b.vote === "down" ? 0 : null;
+    if (ok === null) return send(req, env, 400, { error: "vote must be 'up' or 'down'." });
+    logConv(ctx, db, { at: now, uid: user.uid, message: b.message, reply: b.reply, feature: "feedback", ok, error: ok ? null : (b.text || "thumbs-down") });
+    return send(req, env, 200, { ok: true });
+  }
+
+
 
   /* ---------------- admin (server-verified role; never trusted from client) ---------------- */
   if (path.startsWith("/v1/admin/")) {
@@ -127,9 +147,16 @@ export async function handle(req, env, ctx = {}, deps = {}) {
 
     const admin = await loadAdminState(db);
     if (admin.killAll) return send(req, env, 503, { error: "Vera is paused by NetChat staff for now.", code: "paused" });
-    const c = classify({ message, attachment: attachment || (fileText ? { mimeType: "text/plain" } : null) });
-    if (c.intent === "video") return send(req, env, 200, { text: "Video generation isn't connected to Vera yet, so I can't make videos right now. I can write a script or storyboard, or generate an image instead.", kind: "text", usage: await getUsage(db, user.uid, now) });
-    if ((c.intent === "image" && admin.killImage) || (c.intent === "research" && admin.killResearch)) return send(req, env, 503, { error: "That feature is switched off by NetChat staff right now.", code: "feature_off" });
+        const c = await classifyWithLLM({ message, attachment: attachment || (fileText ? { mimeType: "text/plain" } : null), env, db, admin, fetchImpl });
+
+    if (c.intent === "video") {
+  logConv(ctx, db, { at: now, uid: user.uid, message, reply: "video-unavailable", intent: c.intent, feature: c.feature, tier: c.tier, provider: "canned", ok: 1 });
+  return send(req, env, 200, { text: "Video generation isn't connected to Vera yet, so I can't make videos right now. I can write a script or storyboard, or generate an image instead.", kind: "text", usage: await getUsage(db, user.uid, now) });
+}
+    if ((c.intent === "image" && admin.killImage) || (c.intent === "research" && admin.killResearch)) {
+  logConv(ctx, db, { at: now, uid: user.uid, message, intent: c.intent, feature: c.feature, tier: c.tier, ok: 0, error: "feature_off" });
+  return send(req, env, 503, { error: "That feature is switched off by NetChat staff right now.", code: "feature_off" });
+}
 
     const slot = await reserve(db, user.uid, c.feature, limits, now);
     if (!slot.ok) {
@@ -142,6 +169,8 @@ export async function handle(req, env, ctx = {}, deps = {}) {
         try {
           const img = await generateImage(message, env, fetchImpl);
           reply = { text: "Here's your image.", kind: "image", image: img.dataUrl };
+          
+          logConv(ctx, db, { at: now, uid: user.uid, message, reply: "[image generated]", intent: c.intent, feature: c.feature, tier: c.tier, provider: "image", ok: 1 });
         } catch (e) { await slot.release(); return send(req, env, 503, { error: "I couldn't generate an image right now (the image services are unavailable). Please try again later.", code: "unavailable" }); }
       } else {
         let sources = [], notes = [];
@@ -157,7 +186,20 @@ export async function handle(req, env, ctx = {}, deps = {}) {
       return send(req, env, 200, { ...reply, feature: c.feature, usage: await getUsage(db, user.uid, now) });
     } catch (e) {
       await slot.release();
+      
+      logConv(ctx, db, {
+        at: now,
+        uid: user.uid,
+        message,
+        intent: c.intent,
+        feature: c.feature,
+        tier: c.tier,
+        ok: 0,
+        error: e.code || e.message
+      });
+      
       const msg = e.code === "none_available" ? "Vera's AI services aren't available right now. Please try again in a little while." : "I couldn't get an answer from the AI services right now. Please try again shortly — this didn't use your allowance.";
+      
       return send(req, env, 503, { error: msg, code: e.code || "error" });
     }
   }

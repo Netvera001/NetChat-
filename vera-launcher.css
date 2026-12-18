@@ -1,0 +1,4 @@
+/* Vera AI entry button in the NetChat header (opens veraai.html). Moved here from the old vera.css. */
+.vera-header-btn{position:relative}
+.vera-mini-logo{width:28px;height:28px;border-radius:9px;overflow:hidden;background:#fff;display:grid;place-items:center;box-shadow:0 0 14px rgba(157,78,221,.35)}
+.vera-mini-logo img{width:100%;height:100%;object-fit:cover;display:block}

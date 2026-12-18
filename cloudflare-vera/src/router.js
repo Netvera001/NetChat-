@@ -66,3 +66,59 @@ export async function runWithFallback({ env, db, admin, system, messages, attach
   const e = new Error("all_failed"); e.code = "all_failed"; throw e;
 }
 export { extractAction };
+
+
+
+/* ---------------- LLM-assisted intent classification ----------------
+   Regexes alone cannot survive real user phrasing. When the regex router is
+   unsure (chat + substantive message), ask the cheapest configured model to
+   classify, with a short timeout and a safe fallback to the regex result.
+   Set CLASSIFY_LLM=off to disable. */
+const CLASSIFY_SYSTEM = `You are the intent router for Vera, an AI assistant inside a messaging app. Classify the user's message. Reply with ONLY one JSON object, no markdown and no explanation:
+{"intent":"image|video|research|chat","feature":"image|video|research|code|reasoning|chat","tier":"fast|strong"}
+
+Definitions:
+- image: the user wants an image, picture, logo, poster, illustration, flyer, wallpaper or icon GENERATED.
+- video: the user wants a video or animation GENERATED.
+- research: needs current/recent facts, news, or verified external sources (prices, weather, "latest", "look up", "with sources/citations").
+- code: programming, debugging, or writing code.
+- reasoning: math, step-by-step solving, essays, reports, plans, deep analysis, quiz/flashcards/exam prep.
+- chat: everything else (casual talk, explanations, advice, general writing).
+tier: "strong" only for code/reasoning-level difficulty, otherwise "fast".
+When unsure output {"intent":"chat","feature":"chat","tier":"fast"}.`;
+
+const inList = (v, ok, d) => ok.includes(v) ? v : d;
+const parseIntentJson = (raw) => {
+  try {
+    const s = String(raw || "").replace(/```(?:json)?/gi, "").trim();
+    const m = /\{[\s\S]*\}/.exec(s); if (!m) return null;
+    const j = JSON.parse(m[0]);
+    const intent = inList(j.intent, ["image", "video", "research", "chat"], null);
+    if (!intent) return null;
+    const feature = intent !== "chat" ? intent : inList(j.feature, ["code", "reasoning", "chat"], "chat");
+    const tier = inList(j.tier, ["fast", "strong"], feature === "chat" ? "fast" : "strong");
+    return { intent, feature, tier };
+  } catch { return null; }
+};
+
+export async function classifyWithLLM({ message, attachment, env, db, admin, fetchImpl }) {
+  const base = classify({ message, attachment });
+  try {
+    if (String(env.CLASSIFY_LLM).toLowerCase() === "off") return base;
+    if (attachment) return base;              // attachment = already certain
+    if (base.intent !== "chat") return base;  // regex matched something specific — trust it (free)
+    const m = String(message || "").trim();
+    if (m.length < 30) return base;           // short casual line — not worth an extra call
+    const id = availableProviders(env, admin, {})[0];
+    if (!id) return base;
+    const r = await callProvider(id, env, {
+      tier: "fast",
+      system: CLASSIFY_SYSTEM,
+      messages: [{ role: "user", content: m.slice(0, 2000) }],
+      fetchImpl, timeoutMs: 6000,
+    });
+    const parsed = parseIntentJson(r.text);
+    if (!parsed) return base;
+    return { ...base, ...parsed, wantsKB: base.wantsKB, needsVision: base.needsVision, needsPdf: base.needsPdf };
+  } catch { return base; }
+}

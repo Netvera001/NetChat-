@@ -9,3 +9,21 @@ CREATE TABLE IF NOT EXISTS provider_state (
 );
 CREATE TABLE IF NOT EXISTS errors (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, provider TEXT, kind TEXT, message TEXT);
 CREATE TABLE IF NOT EXISTS rate (uid TEXT NOT NULL, bucket INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (uid, bucket));
+
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  uid TEXT NOT NULL,
+  message TEXT,
+  reply TEXT,
+  intent TEXT,
+  feature TEXT,
+  tier TEXT,
+  provider TEXT,
+  model TEXT,
+  ok INTEGER NOT NULL DEFAULT 1,
+  error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversations_at ON conversations(at);

@@ -1,0 +1,157 @@
+[
+ {
+  "test": "index.html: no Vera UI/logic left (only the launcher css/js)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "old vera.js / vera.css removed (no duplicate implementation)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "veraai.html: every referenced file exists",
+  "passed": true,
+  "note": "[]"
+ },
+ {
+  "test": "service worker caches the Vera page files and none of them is missing",
+  "passed": true,
+  "note": "[]"
+ },
+ {
+  "test": "veraai.js: no leftover dependency on NetChat DOM entry points (header button / script.js globals)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "signed-in user: Vera opens on its own page",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "auth gate released (page visible, gate element removed)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "session globals Vera relies on are published",
+  "passed": true,
+  "note": "{'u': 'u1', 'd': True, 'r': True, 'n': 'NC12345678901', 'doc': 'function', 'up': 'function'}"
+ },
+ {
+  "test": "exactly one Vera interface; no duplicate listeners after extra open() calls",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "one send = exactly one request, carrying the Firebase ID token",
+  "passed": true,
+  "note": "1"
+ },
+ {
+  "test": "all local files load (no 404 / failed requests)",
+  "passed": true,
+  "note": "[]"
+ },
+ {
+  "test": "no console errors / page errors",
+  "passed": true,
+  "note": "[]"
+ },
+ {
+  "test": "signed out: sent to auth.html, Vera never shown",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "unverified e-mail: sent to auth.html?pending=1",
+  "passed": true,
+  "note": "http://127.0.0.1:42347/auth.html?pending=1"
+ },
+ {
+  "test": "e-mail verified meanwhile (reload says verified): Vera opens",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "incomplete registration (no profile): sent to auth.html?complete=1",
+  "passed": true,
+  "note": "http://127.0.0.1:42347/auth.html?complete=1"
+ },
+ {
+  "test": "banned account: the same account-guard notice covers Vera",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "linked device: runs as the owner account, request uses the device's token",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "linked device that was revoked: Vera is NOT opened",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "NetChat header has the Vera button (injected by vera-launcher.js)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Vera button opens veraai.html and Vera loads",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Back arrow returns to NetChat via browser history (WebView goBack-compatible)",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Vera opened directly (refresh/shortcut): back arrow still lands on NetChat, replacing the page",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "Escape (keyboard back) also returns to NetChat",
+  "passed": true,
+  "note": ""
+ },
+ {
+  "test": "action open_settings: NetChat opens Settings > privacy",
+  "passed": true,
+  "note": "['settings', 'click:privacy'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action open new group: NetChat opens it",
+  "passed": true,
+  "note": "['click:newGroup'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action add contact: NetChat opens it",
+  "passed": true,
+  "note": "['click:btnAddContact'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action communities: NetChat opens it",
+  "passed": true,
+  "note": "['click:communitiesNavBtn'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action channels: NetChat opens it",
+  "passed": true,
+  "note": "['click:fakeChannels'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action starred messages: NetChat opens it",
+  "passed": true,
+  "note": "['feature:starred'] http://127.0.0.1:42347/index.html"
+ },
+ {
+  "test": "action scheduled messages: NetChat opens it",
+  "passed": true,
+  "note": "['feature:scheduled'] http://127.0.0.1:42347/index.html"
+ }
+]

@@ -4,7 +4,8 @@ import { handle } from "../src/index.js";
 import { verifyFirebaseToken, _resetJwksCache } from "../src/auth.js";
 import { extractAction } from "../src/tools.js";
 import { searchKB } from "../src/kb.js";
-import { classify } from "../src/router.js";
+import { classify, classifyWithLLM } from "../src/router.js";
+import { PROVIDERS } from "../src/providers.js";
 import { makeDB, makeIdentity, makeNet, req, PROJECT, geminiOK, openaiOK, failWith } from "./harness.js";
 
 const baseEnv = (db, extra = {}) => ({ DB: db, FIREBASE_PROJECT_ID: PROJECT, ALLOWED_ORIGINS: "https://netvera001.github.io", ...extra });
@@ -189,4 +190,59 @@ test("research: citations list contains ONLY pages actually retrieved", async ()
   const j = await (await call(chat(await id.token(), "research how solar panels work with sources"), env)).json();
   assert.deepEqual(j.sources.map((s) => s.url), ["https://en.wikipedia.org/wiki/Solar_panel"]);
   assert.match(j.notes.join(" "), /not configured/i); assert.match(prompt, /\[1\] Solar panel/);
+});
+
+
+
+
+
+test("router: LLM classification used when regex is unsure; falls back when it fails", async () => {
+  let classifyBody = null;
+  const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": (url, init) => { classifyBody = JSON.parse(init.body); return geminiOK('{"intent":"research","feature":"research","tier":"fast"}')(); } } });
+  const admin = { disabled: [], enabledPaid: [], order: undefined, killImage: false, killResearch: false, killAll: false };
+  const c = await classifyWithLLM({ message: "I need something visual for my event poster and current design trends", env, db, admin, fetchImpl: net });
+  assert.equal(c.intent, "research");
+  assert.ok(classifyBody); // an LLM call actually happened
+  const s2 = await setup({ env: { GROQ_API_KEY: "k" }, handlers: { "api.groq.com": failWith(500) } });
+  const c2 = await classifyWithLLM({ message: "I need something visual for my event poster and current design trends", env: s2.env, db: s2.db, admin, fetchImpl: s2.net });
+  assert.equal(c2.intent, "chat"); // regex fallback, no throw
+});
+
+test("router: a clear regex match never spends an extra LLM call", async () => {
+  const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": geminiOK('{"intent":"image"}') } });
+  const before = net.calls.length;
+  const c = await classifyWithLLM({ message: "draw a picture of a sunset logo", env, db, admin: { disabled: [], enabledPaid: [], order: undefined }, fetchImpl: net });
+  assert.equal(c.intent, "image");
+  assert.equal(net.calls.length, before);
+});
+
+test("providers: strong tier maps to a genuinely stronger model", () => {
+  assert.notEqual(PROVIDERS.gemini.models.strong, PROVIDERS.gemini.models.fast);
+  assert.notEqual(PROVIDERS.cloudflare.models.strong, PROVIDERS.cloudflare.models.fast);
+  assert.notEqual(PROVIDERS.zai.models.strong, PROVIDERS.zai.models.fast);
+});
+
+test("chat: conversations are logged on success and on failure", async () => {
+  const gem = (url, init) => JSON.parse(init.body).contents ? geminiOK("hello")() : geminiOK('{"intent":"chat","feature":"chat","tier":"fast"}')();
+  const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": gem } });
+  const t = await id.token();
+  assert.equal((await call(chat(t, "tell me something interesting about the ocean please"), env)).status, 200);
+  let rows = db._sql.prepare("SELECT * FROM conversations WHERE feature != 'feedback'").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].ok, 1);
+  assert.equal(rows[0].provider, "gemini");
+  const s2 = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": failWith(500) } });
+  const t2 = await s2.id.token();
+  assert.equal((await s2.call(chat(t2, "tell me something interesting about the ocean please"), s2.env)).status, 503);
+  rows = s2.db._sql.prepare("SELECT * FROM conversations").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].ok, 0);
+});
+
+test("feedback: up/down votes are stored", async () => {
+  const { id, call, env, db } = await setup();
+  const t = await id.token();
+  assert.equal((await call(req("/v1/feedback", { method: "POST", token: t, body: { vote: "down", message: "q", reply: "bad" } }), env)).status, 200);
+  const row = db._sql.prepare("SELECT * FROM conversations WHERE feature='feedback'").get();
+  assert.equal(row.ok, 0);
 });
