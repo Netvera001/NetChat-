@@ -37,8 +37,9 @@ export const PROVIDERS = {
   },
   nvidia: {
     label: "NVIDIA NIM", kind: "openai", key: "NVIDIA_API_KEY", cost: "free-tier", base: "https://integrate.api.nvidia.com/v1", vision: false,
-    // meta/llama-3.3-70b-instruct is deprecated (HTTP 410). gpt-oss-120b is listed with a free endpoint on build.nvidia.com.
-    models: { fast: "openai/gpt-oss-20b", strong: "openai/gpt-oss-120b", code: "openai/gpt-oss-120b" },
+    // Llama 3.3 and gpt-oss are both gone from NVIDIA's hosted API (HTTP 410). These two appear in the model list returned for the
+    // owner's key (admin "Check model names", 2026-12-19). Not yet live-tested: run "Test providers now" after deploying.
+    models: { fast: "nvidia/nemotron-3.5-lightning-30b-a3b", strong: "qwen/qwen4-35b-a3b", code: "qwen/qwen4-35b-a3b" },
     list: { url: "https://integrate.api.nvidia.com/v1/models", style: "openai" }
   },
   sambanova: {
@@ -73,7 +74,8 @@ export const PROVIDERS = {
   },
   ovh: {
     label: "OVHcloud AI Endpoints (keyless)", kind: "openai", key: "OVH_AI_ENDPOINTS_ACCESS_TOKEN", keyless: true, cost: "free-tier", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", vision: false,
-    models: { fast: "Qwen3-32B", strong: "Qwen3-32B", code: "Qwen3-32B" },
+    // Qwen3-32B no longer exists there; both gpt-oss models are in the model list returned for the owner on 2026-12-19.
+    models: { fast: "gpt-oss-20b", strong: "gpt-oss-120b", code: "gpt-oss-120b" },
     list: { url: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models", style: "openai" }
   },
   llm7: {
