@@ -1,4 +1,4 @@
-import { availableProviders, callProvider, loadCooldowns, recordResult, ProviderError } from "./providers.js";
+import { PROVIDERS, availableProviders, callProvider, classifyError, loadCooldowns, recordOutcomes, resolveModel, TRANSIENT, redact } from "./providers.js";
 import { searchKB } from "./kb.js";
 import { ACTION_HELP, extractAction } from "./tools.js";
 
@@ -44,26 +44,92 @@ ACTION_HELP];
 
 export const friendlyReset = (ms) => { if (!ms) return ""; const d = new Date(ms); return d.toUTCString().replace(" GMT", " UTC"); };
 
-/** Tries suitable providers in priority order. Throws {code:'none_available'|'all_failed'} honestly. */
-export async function runWithFallback({ env, db, admin, system, messages, attachment, tier, need, fetchImpl, now = Date.now(), maxAttempts = 4 }) {
-  const cool = await loadCooldowns(db, now);
-  const ids = availableProviders(env, admin, need).filter((id) => !(cool[id] > now));
-  if (!ids.length) { const e = new Error("none_available"); e.code = "none_available"; throw e; }
-  const tried = [];
-  for (const id of ids.slice(0, maxAttempts)) {
-    try {
-      const r = await callProvider(id, env, { tier, system, messages, attachment, fetchImpl });
-      if (!r.text?.trim()) throw new ProviderError(id + " empty response", 502, 0);
-      await recordResult(db, id, true, null, now);
-      return { ...r, tried };
-    } catch (err) {
-      const st = err.status || 0, quota = st === 429 || /quota|rate.?limit|exhaust/i.test(err.message);
-      const cd = st === 404 || /no longer available|deprecated|not found/i.test(err.message) ? 3600000 : quota ? Math.max(60, err.retryAfter || 0, /daily|per day|quota/i.test(err.message) ? 3600 : 0) * 1000 : st === 401 || st === 403 ? 600000 : 30000;
-      await recordResult(db, id, false, err.message, now, cd);
-      tried.push(id);
+const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Ordered (provider, model) attempts. A provider whose model is benched is skipped; a "strong" request whose strong model is benched
+ *  may still use that provider's "fast" model, but only after every provider has had a chance with its strong model. */
+export function buildCandidates({ env, admin, need = {}, tier, cool = {}, now, ignoreTransient = false }) {
+  const benched = (key) => { const c = cool[key]; return !!c && c.until > now && !(ignoreTransient && TRANSIENT.has(c.cat)); };
+  const ids = availableProviders(env, admin, need).filter((id) => !benched(id));
+  const primary = [], second = [];
+  for (const id of ids) {
+    const model = resolveModel(id, env, tier, { vision: !!need.vision });
+    if (!benched(`${id}|${model}`)) primary.push({ id, model });
+    if (!need.vision && tier !== "fast") {
+      const fastModel = resolveModel(id, env, "fast");
+      if (fastModel !== model && !benched(`${id}|${fastModel}`)) second.push({ id, model: fastModel, degraded: true });
     }
   }
-  const e = new Error("all_failed"); e.code = "all_failed"; throw e;
+  return [...primary, ...second];
+}
+
+/** Runs attempts in order. If an attempt is still running after `hedgeMs`, the next provider is started alongside it (at most
+ *  `maxInflight` at once) and the first good answer wins, so one slow provider can never hold the request hostage. */
+async function race(cands, run, { hedgeMs, maxInflight, deadlineAt }) {
+  const failures = []; let next = 0; const inflight = new Map(), owner = new Map();
+  const launch = () => {
+    const c = cands[next++], ctl = new AbortController();
+    const p = run(c, ctl.signal).then((result) => ({ ok: true, c, result }), (err) => ({ ok: false, c, err }));
+    inflight.set(p, ctl); owner.set(c, p); return p;
+  };
+  for (;;) {
+    if (!inflight.size) { if (next >= cands.length || deadlineAt - Date.now() < 1500) break; launch(); }
+    let timer, hedge = null;
+    if (inflight.size < maxInflight && next < cands.length) hedge = new Promise((r) => { timer = setTimeout(() => r("hedge"), hedgeMs); });
+    const first = await Promise.race(hedge ? [...inflight.keys(), hedge] : [...inflight.keys()]);
+    clearTimeout(timer);
+    if (first === "hedge") { if (deadlineAt - Date.now() >= 1500) launch(); continue; }
+    inflight.delete(owner.get(first.c));
+    if (first.ok) { for (const ctl of inflight.values()) ctl.abort(); return { winner: first, failures }; }
+    failures.push(first);
+  }
+  for (const ctl of inflight.values()) ctl.abort();
+  return { winner: null, failures };
+}
+
+/** Tries suitable providers in priority order and falls back automatically. Throws {code:'none_available'|'all_failed', summary} honestly.
+ *  Nothing here touches the user's allowance: the caller reserves one unit and releases it if this throws. */
+export async function runWithFallback({ env, db, admin, system, messages, attachment, tier, need, fetchImpl, now = Date.now(), maxCandidates = 7 }) {
+  const cool = await loadCooldowns(db, now);
+  let cands = buildCandidates({ env, admin, need, tier, cool, now });
+  let lastChance = false;
+  if (!cands.length) { // everything is cooling down: self-heal by retrying providers whose problem was only temporary
+    cands = buildCandidates({ env, admin, need, tier, cool, now, ignoreTransient: true }); lastChance = cands.length > 0;
+  }
+  if (!cands.length) {
+    const why = Object.entries(cool).filter(([k]) => !k.includes("|")).map(([k, v]) => `${k}:${v.cat}`).join(", ");
+    const e = new Error("none_available"); e.code = "none_available"; e.summary = `none_available${why ? " (" + why + ")" : ""}`; throw e;
+  }
+  cands = cands.slice(0, lastChance ? 3 : maxCandidates);
+
+  const attemptMs = attachment ? 25000 : tier === "fast" ? 12000 : 20000;
+  const timeoutMs = num(env.VERA_TIMEOUT_MS, attemptMs), budgetMs = num(env.VERA_BUDGET_MS, 45000);
+  const hedgeMs = num(env.VERA_HEDGE_MS, tier === "fast" ? 5000 : 8000);
+  const deadlineAt = Date.now() + budgetMs;
+
+  const run = async (c, signal) => {
+    for (let n = 1; ; n++) {
+      const t = Math.max(1000, Math.min(timeoutMs, deadlineAt - Date.now()));
+      try { return await callProvider(c.id, env, { tier, model: c.model, system, messages, attachment, fetchImpl, timeoutMs: t, signal }); }
+      catch (err) {
+        const cls = classifyError(err);
+        // one controlled retry for brief hiccups (network / 502 / 503 / 504) when there is plenty of time left
+        if (cls.retryable && n < 2 && !signal.aborted && deadlineAt - Date.now() > 8000) { await sleep(300 + Math.random() * 300); continue; }
+        err.cls = cls; throw err;
+      }
+    }
+  };
+
+  const { winner, failures } = await race(cands, run, { hedgeMs, maxInflight: 2, deadlineAt });
+  const failed = failures.map((f) => ({ provider: f.c.id, model: f.c.model, err: f.err, cls: f.err.cls || classifyError(f.err) }));
+  const servedBy = winner ? { provider: winner.result.provider, model: winner.result.model } : null;
+  await recordOutcomes(db, env, { now, successes: servedBy ? [servedBy] : [], failures: failed, servedBy });
+  const tried = failed.filter((f) => !f.cls.silent).map((f) => ({ provider: f.provider, model: f.model, category: f.cls.category, status: f.err?.status || 0 }));
+  if (winner) return { ...winner.result, tried };
+  const e = new Error("all_failed"); e.code = "all_failed";
+  e.summary = "all_failed: " + (tried.map((t) => `${t.provider}/${t.model} ${t.category}${t.status ? " " + t.status : ""}`).join("; ") || "no attempt finished in time");
+  throw e;
 }
 export { extractAction };
 
@@ -109,13 +175,15 @@ export async function classifyWithLLM({ message, attachment, env, db, admin, fet
     if (base.intent !== "chat") return base;  // regex matched something specific — trust it (free)
     const m = String(message || "").trim();
     if (m.length < 30) return base;           // short casual line — not worth an extra call
-    const id = availableProviders(env, admin, {})[0];
-    if (!id) return base;
-    const r = await callProvider(id, env, {
-      tier: "fast",
+    const now = Date.now(), cool = await loadCooldowns(db, now);
+    // use the first provider that is not cooling down; never wait on a broken one (this call is optional)
+    const pick = availableProviders(env, admin, {}).map((id) => ({ id, model: resolveModel(id, env, "fast") })).find((c) => !(cool[c.id]?.until > now) && !(cool[`${c.id}|${c.model}`]?.until > now));
+    if (!pick) return base;
+    const r = await callProvider(pick.id, env, {
+      tier: "fast", model: pick.model,
       system: CLASSIFY_SYSTEM,
       messages: [{ role: "user", content: m.slice(0, 2000) }],
-      fetchImpl, timeoutMs: 6000,
+      fetchImpl, timeoutMs: 5000, maxTokens: 800,
     });
     const parsed = parseIntentJson(r.text);
     if (!parsed) return base;

@@ -284,6 +284,7 @@ if (m.role === "ai") h += `<div class="vera-acts"><button type="button" data-act
     status(att ? "Reading your file…" : "Vera is thinking…");
     const c = conv(); const history = c.messages.slice(0, -1).filter((m) => (m.role === "user" || m.role === "ai") && m.text && !m.error).slice(-12).map((m) => ({ role: m.role === "ai" ? "assistant" : "user", content: m.text }));
     S.ctl = new AbortController();
+    let timedOut = false; const tmo = setTimeout(() => { timedOut = true; S.ctl?.abort(); }, 90000);
     try {
       const idt = await token();
       const body = { message: text, history, requestId: rid(), suggestions: suggestionsOn() };
@@ -303,9 +304,10 @@ if (m.role === "ai") h += `<div class="vera-acts"><button type="button" data-act
       }
     } catch (err) {
       status("");
-      if (err.name === "AbortError") addMsg({ role: "system", text: "Stopped." });
+      if (err.name === "AbortError" && timedOut) addMsg({ role: "ai", error: true, text: "Vera took too long to answer. Nothing was used from your allowance — please try again." });
+      else if (err.name === "AbortError") addMsg({ role: "system", text: "Stopped." });
       else addMsg({ role: "ai", error: true, text: err.code === "auth" ? err.message : "I couldn't reach Vera's server. Check your connection and try again." });
-    } finally { S.busy = false; S.ctl = null; syncSend(); }
+    } finally { clearTimeout(tmo); S.busy = false; S.ctl = null; syncSend(); }
   }
   function stop() { S.ctl?.abort(); }
   function retry() { if (S.busy || !S.lastSend) return; const c = conv(); const last = c.messages[c.messages.length - 1]; if (last?.role === "ai" && last.error) { c.messages.pop(); $(`[data-id="${last.id}"]`)?.remove(); } send(S.lastSend.text, S.lastSend.att); }
@@ -486,9 +488,10 @@ parent.postMessage({ ready: true }, '*');</script>`;
     const p = openPanel("#veraAdmin", `${phead("Vera control panel", "Staff only")}<div class="vera-pbody"><p class="vera-muted center">Loading…</p></div>`); $("[data-back]", p).onclick = () => closePanel(p);
     try {
       const s = await adminCall("/v1/admin/state");
-      const prov = s.providers.map((x) => `<div class="vera-prov"><div><b>${esc(x.label)}</b><small>${x.cost === "paid" ? "Paid — off unless you enable it" : "Free tier"} · ${x.keyless ? "no key needed" : x.configured ? "key set" : "no key"}${x.cooldownUntil ? " · cooling down" : ""} · ok ${x.ok} / failed ${x.fail}</small>${x.lastError ? `<small class="bad">${esc(x.lastError)}</small>` : ""}</div><label class="vera-switch"><input type="checkbox" data-prov="${x.id}" data-paid="${x.cost === "paid"}" ${x.enabled ? "checked" : ""} ${x.configured ? "" : "disabled"}><i></i></label></div>`).join("");
+      const prov = s.providers.map((x) => `<div class="vera-prov"><div><b>${esc(x.label)}</b><small>${x.cost === "paid" ? "Paid — off unless you enable it" : "Free tier"} · ${x.keyless ? "no key needed" : x.configured ? "key set" : "no key"}${x.cooldownUntil ? " · cooling down" : ""} · ok ${x.ok} / failed ${x.fail}</small>${(x.models || []).filter((m) => m.cooldownUntil).map((m) => `<small class="bad">${esc(m.model)} benched until ${new Date(m.cooldownUntil).toLocaleString()}</small>`).join("")}${x.lastError ? `<small class="bad">${esc(x.lastError)}</small>` : ""}</div><label class="vera-switch"><input type="checkbox" data-prov="${x.id}" data-paid="${x.cost === "paid"}" ${x.enabled ? "checked" : ""} ${x.configured ? "" : "disabled"}><i></i></label></div>`).join("");
       const lim = Object.keys(FEATURE_LABEL).map((f) => `<div class="vera-lim"><span>${FEATURE_LABEL[f]}</span><input type="number" min="0" data-lim="${f}" data-k="day" value="${s.limits[f].day}" aria-label="${FEATURE_LABEL[f]} per day"><input type="number" min="0" data-lim="${f}" data-k="month" value="${s.limits[f].month}" aria-label="${FEATURE_LABEL[f]} per month"></div>`).join("");
-      $(".vera-pbody", p).innerHTML = `<div class="vera-sec">Providers</div>${prov}<p class="vera-muted">API keys are stored as Cloudflare Worker secrets (never in this app). Add or change them with <code>wrangler secret put NAME</code>.</p>
+      $(".vera-pbody", p).innerHTML = `<div class="vera-sec">Providers</div>${prov}<p class="vera-muted">API keys are stored as Cloudflare Worker secrets (never in this app). Add or change them in the Cloudflare dashboard (Worker → Settings → Variables and Secrets).</p>
+        <div class="vera-sec">Provider tests</div><p class="vera-muted">Sends a tiny real request to each configured model (uses no user allowance) and updates provider health.</p><button class="vera-primary" id="admTest">Test providers now</button> <button class="vera-primary" id="admModels">Check model names</button><div id="admTestOut" class="vera-muted"></div>
         <div class="vera-sec">Safety switches</div>
         <label class="vera-row"><span class="vera-rt"><b>Pause Vera for everyone</b></span><span class="vera-switch"><input type="checkbox" id="kAll" ${s.flags.killAll ? "checked" : ""}><i></i></span></label>
         <label class="vera-row"><span class="vera-rt"><b>Turn off image creation</b></span><span class="vera-switch"><input type="checkbox" id="kImg" ${s.flags.killImage ? "checked" : ""}><i></i></span></label>
@@ -499,6 +502,8 @@ parent.postMessage({ ready: true }, '*');</script>`;
         <button class="vera-primary" id="admSave">Save changes</button><div id="admMsg" class="vera-muted center"></div>
         <div class="vera-sec">Recent errors</div>${s.errors.length ? s.errors.map((e) => `<div class="vera-err"><b>${esc(e.provider || "")}</b> ${esc(e.message)}<small>${new Date(e.at).toLocaleString()}</small></div>`).join("") : `<p class="vera-muted">None.</p>`}
         <div class="vera-sec">Knowledge base</div><p class="vera-muted">${s.kb.entries} entries · built ${esc(s.kb.built)}. Rebuild with <code>node tools/build-kb.mjs</code> and redeploy.</p>`;
+      const runTest = (mode) => async () => { const out = $("#admTestOut"); out.textContent = "Testing… this can take up to 20 seconds."; try { const r = await adminCall("/v1/admin/test", { mode }); out.innerHTML = r.results.map((x) => mode === "probe" ? `<div class="vera-err"><b>${esc(x.provider)}</b> ${esc(x.model)} — ${x.ok ? "✓ " + x.ms + " ms" : "✗ " + esc(x.category) + (x.status ? " HTTP " + x.status : "")}</div>` : `<div class="vera-err"><b>${esc(x.label)}</b> ${esc(x.status)}${x.note ? " · " + esc(x.note) : ""}${x.models.map((m) => `<small>${esc(m.model)}: ${m.listed === null ? "not checkable" : m.listed ? "listed" : "NOT listed"}</small>`).join("")}</div>`).join(""); } catch (e) { out.textContent = e.message; } };
+      $("#admTest").onclick = runTest("probe"); $("#admModels").onclick = runTest("models");
       $("#admSave").onclick = async () => {
         const limits = {}; $$("[data-lim]", p).forEach((i) => { (limits[i.dataset.lim] ||= {})[i.dataset.k] = Number(i.value); }); limits.upload_mb = Number($("#limMB").value); limits.per_minute = Number($("#limRPM").value);
         const disabled = $$("[data-prov]", p).filter((i) => !i.checked && !i.disabled).map((i) => i.dataset.prov), enabledPaid = $$("[data-prov][data-paid='true']", p).filter((i) => i.checked).map((i) => i.dataset.prov);

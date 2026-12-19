@@ -10,7 +10,7 @@ export function makeDB() {
     first: async () => sql.prepare(q).get(...args) ?? null,
     all: async () => ({ results: sql.prepare(q).all(...args) })
   });
-  return { prepare: (q) => wrap(q), _sql: sql };
+  return { prepare: (q) => wrap(q), batch: async (stmts) => { for (const st of stmts) await st.run(); return []; }, _sql: sql };
 }
 const b64u = (buf) => Buffer.from(buf).toString("base64url");
 export async function makeIdentity() {

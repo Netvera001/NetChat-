@@ -9,6 +9,7 @@ import { classifyWithLLM, buildSystem, runWithFallback, friendlyReset, extractAc
 import { searchKB, KB_BUILT, KB_SIZE } from "./kb.js";
 import { gatherSources } from "./research.js";
 import { generateImage } from "./media.js";
+import { checkModelLists, probeProviders } from "./diagnostics.js";
 
 const ATTACH_TYPES = /^(image\/(png|jpe?g|webp|gif)|application\/pdf)$/;
 const recent = new Map(); // per-isolate duplicate-request guard
@@ -98,9 +99,16 @@ export async function handle(req, env, ctx = {}, deps = {}) {
     if (path === "/v1/admin/state" && req.method === "GET") {
       const admin = await loadAdminState(db);
       const st = Object.fromEntries(((await db.prepare("SELECT * FROM provider_state").all()).results || []).map((r) => [r.id, r]));
-      const providers = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, cost: p.cost, configured: isConfigured(id, env), keyless: !!p.keyless, enabled: !admin.disabled.includes(id) && (p.cost !== "paid" || admin.enabledPaid.includes(id)), cooldownUntil: st[id]?.cooldown_until > now ? st[id].cooldown_until : 0, ok: st[id]?.ok || 0, fail: st[id]?.fail || 0, lastError: st[id]?.last_error || "" }));
-      const errors = ((await db.prepare("SELECT at, provider, message FROM errors ORDER BY id DESC LIMIT 25").all()).results) || [];
+      const providers = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, cost: p.cost, configured: isConfigured(id, env), keyless: !!p.keyless, enabled: !admin.disabled.includes(id) && (p.cost !== "paid" || admin.enabledPaid.includes(id)), cooldownUntil: st[id]?.cooldown_until > now ? st[id].cooldown_until : 0, ok: st[id]?.ok || 0, fail: st[id]?.fail || 0, lastError: st[id]?.last_error || "", models: Object.values(st).filter((r) => r.id.startsWith(id + "|")).map((r) => ({ model: r.id.slice(id.length + 1), ok: r.ok, fail: r.fail, cooldownUntil: r.cooldown_until > now ? r.cooldown_until : 0, lastError: r.last_error || "" })) }));
+      const errors = ((await db.prepare("SELECT at, provider, kind, message FROM errors ORDER BY id DESC LIMIT 25").all()).results) || [];
       return send(req, env, 200, { providers, order: admin.order, limits, flags: { killImage: admin.killImage, killResearch: admin.killResearch, killAll: admin.killAll }, errors, kb: { built: KB_BUILT, entries: KB_SIZE }, optional: { BRAVE_API_KEY: !!env.BRAVE_API_KEY, JINA_API_KEY: !!env.JINA_API_KEY, imageAI: !!env.AI } });
+    }
+    if (path === "/v1/admin/test" && req.method === "POST") {
+      let b = {}; try { b = await req.json(); } catch { /* default */ }
+      if (!(await rateLimit(db, "diag:" + user.uid, 3, now))) return send(req, env, 429, { error: "Please wait a minute before testing again.", code: "rate" });
+      const admin = await loadAdminState(db);
+      if (b.mode === "models") return send(req, env, 200, { mode: "models", results: await checkModelLists(env, admin, fetchImpl) });
+      return send(req, env, 200, { mode: "probe", results: await probeProviders(env, admin, db, fetchImpl, now) });
     }
     if (path === "/v1/admin/config" && req.method === "POST") {
       let b; try { b = await req.json(); } catch { return send(req, env, 400, { error: "Invalid JSON." }); }
@@ -117,7 +125,7 @@ export async function handle(req, env, ctx = {}, deps = {}) {
         const next = { ...cur };
         if (Array.isArray(p.disabled)) next.disabled = p.disabled.filter((x) => ids.includes(x));
         if (Array.isArray(p.enabledPaid)) next.enabledPaid = p.enabledPaid.filter((x) => ids.includes(x) && PROVIDERS[x].cost === "paid");
-        if (Array.isArray(p.order)) next.order = [...new Set([...p.order.filter((x) => ids.includes(x)), ...DEFAULT_ORDER])];
+        if (Array.isArray(p.order)) { next.order = [...new Set([...p.order.filter((x) => ids.includes(x)), ...DEFAULT_ORDER])]; next.orderCustom = true; }
         for (const k of ["killImage", "killResearch", "killAll"]) if (typeof p[k] === "boolean") next[k] = p[k];
         await db.prepare("INSERT INTO config (k,v,updated_at) VALUES ('providers',?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at").bind(JSON.stringify(next), ts).run();
       }
@@ -223,7 +231,7 @@ export async function handle(req, env, ctx = {}, deps = {}) {
         feature: c.feature,
         tier: c.tier,
         ok: 0,
-        error: e.code || e.message
+        error: String(e.summary || e.code || e.message).slice(0, 480)
       });
       
       const msg = e.code === "none_available" ? "Vera's AI services aren't available right now. Please try again in a little while." : "I couldn't get an answer from the AI services right now. Please try again shortly — this didn't use your allowance.";

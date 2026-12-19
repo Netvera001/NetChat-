@@ -20,10 +20,14 @@
 8. Sign in as the owner → Vera → settings → **Vera control panel** (appears only for owner/admin in NetChat's `adminRoles`).
 
 ## Files
-`src/index.js` routes · `auth.js` Firebase token check · `usage.js` limits · `providers.js` registry/adapters · `router.js` intent + fallback · `tools.js` action allowlist · `research.js` · `media.js` · `kb.json` NetChat knowledge (rebuild: `node tools/build-kb.mjs`) · `test/` (`npm test`).
+`src/diagnostics.js` admin model-list check + live probe · `src/index.js` routes · `auth.js` Firebase token check · `usage.js` limits · `providers.js` registry/adapters · `router.js` intent + fallback · `tools.js` action allowlist · `research.js` · `media.js` · `kb.json` NetChat knowledge (rebuild: `node tools/build-kb.mjs`) · `test/` (`npm test`).
 
 ## Security model
 - Every request must carry a valid Firebase ID token (verified with Google's public keys; e-mail must be verified).
 - Role (owner/admin) is read from NetChat's own `adminRoles/{uid}` using the *user's own token*, so Firestore rules decide. The client can't claim a role.
 - Vera can only *propose* actions from a fixed allowlist; the app asks the user to confirm and performs it with the user's own permissions.
 - CORS only allows the origins in `ALLOWED_ORIGINS` (wrangler.toml). Add your domain if it changes.
+
+
+## Updating after code changes
+Worker code is NOT deployed by GitHub Pages. If the Worker was created with "Import a repository", pushing to GitHub redeploys it (check Worker → Deployments). Otherwise run `cd cloudflare-vera && npx wrangler deploy`. Secrets and D1 data are untouched by a deploy. See ../PROVIDER-REPAIR-NOTES.md.
