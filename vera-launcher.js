@@ -1,13 +1,11 @@
 /* NetChat — Vera AI launcher (runs on index.html).
- * Vera AI is its own page now (veraai.html). This file is the only Vera code left in NetChat:
- *   1. adds the Vera button to the header, which opens veraai.html;
- *   2. when Vera hands an action back ("open settings", "new group"…) it arrives as ?vera_open=… on index.html —
- *      this opens that screen once NetChat is ready, using the same buttons/functions Vera used before. */
+ * Vera is an in-page overlay (veraai.js): the header button just opens it, so there is no page load.
+ * This file also lets Vera drive NetChat: window.netChatVeraNavigate({type:"settings"|"screen", ...}) opens a settings page or screen
+ * using the same buttons and functions people tap themselves (Vera closes first, then calls this). */
 (() => {
   "use strict";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const VERA_URL = "veraai.html";
 
   function addButton() {
     const header = $(".header-actions");
@@ -15,30 +13,19 @@
     const b = document.createElement("button");
     b.id = "veraHeaderBtn"; b.className = "icon-btn vera-header-btn"; b.setAttribute("aria-label", "Open Vera AI"); b.title = "Vera AI";
     b.innerHTML = `<span class="vera-mini-logo"><img src="vera-logo.png" alt=""></span>`;
-    b.addEventListener("click", () => { location.href = VERA_URL; });
+    b.addEventListener("click", () => { if (window.netChatOpenVera) window.netChatOpenVera(); else (window.netChatToast || console.log)("Vera is still loading. Try again in a moment."); });
     header.insertBefore(b, header.firstChild);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addButton); else addButton();
-
-  /* ---- actions handed back from Vera ---- */
-  let intent = null;
-  try {
-    const url = new URL(location.href), raw = url.searchParams.get("vera_open");
-    if (raw) {
-      intent = JSON.parse(raw);
-      url.searchParams.delete("vera_open");   // one-shot: a refresh must not repeat it
-      history.replaceState(history.state, "", url.pathname + (url.search || "") + url.hash);
-    }
-  } catch { intent = null; }
-  if (!intent || typeof intent !== "object") return;
 
   const waitFor = (test, ms = 8000) => new Promise((resolve) => {
     const t0 = Date.now(); const tick = () => { const v = test(); if (v) return resolve(v); if (Date.now() - t0 > ms) return resolve(null); setTimeout(tick, 100); }; tick();
   });
   const toast = (m) => { try { (window.netChatToast || console.log)(m); } catch {} };
 
-  async function run() {
-    try { await (await waitFor(() => window.netChatUserReady)); } catch {}   // NetChat finished signing in
+  window.netChatVeraNavigate = async function (intent) {
+    if (!intent || typeof intent !== "object") return;
+    try { await window.netChatUserReady; } catch {}
     if (intent.type === "settings") {
       if (!(await waitFor(() => window.netChatOpenSettings))) return toast("Settings isn't ready yet.");
       window.netChatOpenSettings();
@@ -57,9 +44,11 @@
       return b ? b.click() : toast("I couldn't find the Channels button.");
     }
     const map = { new_group: '[data-act="newGroup"]', add_contact: "#btnAddContact", communities: "#communitiesNavBtn" };
-    const sel = map[screen];
-    const el = sel && (await waitFor(() => $(sel)));
-    el ? el.click() : toast("I couldn't find that button on this screen.");
-  }
-  run();
+    const sel = map[screen], el = sel && (await waitFor(() => $(sel)));
+    if (!el) return toast("I couldn't find that button on this screen.");
+    el.click();
+    if (screen === "new_group" && intent.name) {   // best effort: pre-fill the group name field if the form shows one
+      setTimeout(() => { const f = $$('input[type="text"]').find((i) => i.offsetParent && /group|name|subject/i.test((i.placeholder || "") + (i.id || "") + (i.name || ""))); if (f && !f.value) { f.value = intent.name; f.dispatchEvent(new Event("input", { bubbles: true })); } }, 350);
+    }
+  };
 })();

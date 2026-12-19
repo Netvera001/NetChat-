@@ -1,21 +1,24 @@
-# Vera AI (rebuilt December 2026)
-Frontend: its own page, `veraai.html` (+ `veraai.css`, `veraai.js`, `veraai-session.js`, `vera-config.js`). Backend: `cloudflare-vera/` (free Cloudflare Worker) — see `cloudflare-vera/README.md`.
-The old Netlify/Firebase-Functions Vera backends are no longer used. `netlify/` and `netlify.toml` were left untouched (the push-notification function still lives there).
-Originals kept for reference: `vera.js.pre-rebuild`, `vera.css.pre-rebuild`.
+# Vera AI (inside NetChat)
 
-## Vera AI is its own page (veraai.html)
-Vera used to be a full-screen overlay that `vera.js` built inside `index.html`. It now lives on a separate page:
+Frontend: an overlay built into `index.html` (no separate page, no page load). Backend: `cloudflare-vera/` (Cloudflare Worker + D1). Staff controls: the **Vera AI** section of `admin.html`.
 
-| File | What it is |
+| File | Role |
 |---|---|
-| `veraai.html` | The page. Loads the files below; stays hidden until the signed-in session is confirmed. |
-| `veraai.css` | Vera's styles (the old `vera.css`, unchanged) plus the few base styles it used to inherit from `style.css`. |
-| `veraai.js` | Vera's logic (the old `vera.js`). Opens itself once the session is ready. |
-| `veraai-session.js` | Signs the page in with the SAME Firebase login (`firebase-core.js`, linked devices via `netchat-devices-core.js`) and publishes the globals Vera reads (`netChatAuthUser`, `netChatDB`, `netChatUserData`…). |
-| `vera-config.js` | Worker URL (unchanged). |
-| `vera-launcher.js` / `vera-launcher.css` | The only Vera code left on `index.html`: the header button that opens `veraai.html`, and the hand-back of "open settings / new group / …" actions. |
+| `veraai.js` / `veraai.css` | The Vera interface: chat, left drawer (tune icon or swipe right: chat history, My images, Settings, your profile), edit / retry, image gallery (IndexedDB, on-device), dynamic suggestions, confirmed NetChat actions. |
+| `veraai-render.js` | Renders answers: Markdown, tables, code, LaTeX maths and chemistry (`$2H_2+O_2\rightarrow2H_2O$`, `\ce{}`), with no external library. Currency such as "$5 and $10" is left alone. |
+| `vera-launcher.js` / `.css` | Header button that opens Vera; `netChatVeraNavigate()` opens NetChat settings pages / screens when Vera asks. |
+| `vera-config.js` | The Worker URL. |
+| `veraai.html` | Only a redirect to `index.html?vera=1` for old bookmarks. |
+| `admin-vera.js` | Vera control panel inside the admin dashboard (providers, tests, limits, safety switches, errors). |
 
-* NetChat -> Vera: the header button goes to `veraai.html`. Vera -> NetChat: the back arrow / Escape uses browser history (Android WebView back works the same), or replaces the page with `index.html` if Vera was opened directly.
-* Confirmed actions that open a NetChat screen (settings page, new group, add contact, communities, channels, starred, scheduled) navigate to `index.html?vera_open=…`; `vera-launcher.js` performs it once NetChat is ready and removes the parameter. Privacy/local-setting actions still run inside Vera exactly as before.
-* `netchat-account-guard.js` is also loaded on `veraai.html`, so a suspended/banned account sees the same notice there.
-* Tests: `tests/vera/run_veraai_page.py` (the full original Vera UI suite, through the real page) and `tests/vera/run_veraai_integration.py` (sign-in gates, linked devices, navigation, hand-back).
+## What Vera can do in NetChat (always after the person taps Confirm)
+Change any NetChat preference (theme, accent, font size, wallpaper, bubble style, ticks, Enter-to-send, notifications, sounds, vibration, auto-download, data mode), privacy (typing, read receipts, last seen, profile photo, group invites), profile (name, About, signature), list / unblock blocked users, open any settings page or screen, start the new-group form. Vera knows the person's own name and NetChat ID (sent by the app with each message) and current settings.
+It cannot read or send messages, change passwords/email/photo (it opens the right page), or touch other users or admin data. Actions are validated by the Worker against an allowlist (`cloudflare-vera/src/tools.js`) and executed in the browser with the person's own permissions.
+
+## Deploying
+* Frontend (GitHub Pages): commit/push the repository.
+* Worker: separate. If it was created with "Import a repository" it redeploys on push; otherwise `cd cloudflare-vera && npx wrangler deploy`. Secrets and D1 data are untouched.
+* After deploying open **Admin → Vera AI → Test providers now**. See `PROVIDER-REPAIR-NOTES.md`.
+
+## Tests
+`cd cloudflare-vera && npm test` (Worker, mocked providers) · `node --test tests/vera/render.test.js` (renderer) · `python3 tests/vera/run_vera_overlay.py` (real Chromium against the real index.html, Firebase and Worker faked).

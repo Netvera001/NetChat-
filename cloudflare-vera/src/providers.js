@@ -11,6 +11,7 @@ export const PROVIDERS = {
   gemini: {
     label: "Google Gemini", kind: "gemini", key: "GEMINI_API_KEY", cost: "free-tier", vision: true, pdf: true,
     models: { fast: "gemini-3.5-flash-lite", strong: "gemini-3.6-flash", code: "gemini-3.6-flash" },
+    visionModels: ["gemini-3.5-flash-lite"], visionRank: 0, // both Gemini models read images; Flash-Lite is the quick second attempt for photos
     // Gemini 3.x models "think" before answering; the default (medium) is what made requests time out. Keep thinking short.
     thinking: { fast: "low", strong: "medium", code: "medium" },
     list: { url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", style: "gemini" }
@@ -23,7 +24,7 @@ export const PROVIDERS = {
     list: { url: "https://api.groq.com/openai/v1/models", style: "openai" }
   },
   cloudflare: {
-    label: "Cloudflare Workers AI", kind: "workers", binding: "AI", cost: "free-tier", vision: true,
+    label: "Cloudflare Workers AI", kind: "workers", binding: "AI", cost: "free-tier", vision: true, visionRank: 1,
     // Only the "-fast" 70B variant exists any more (plain "-fp8" gives error 5007). Llama 3.1 8B non-fast variants were deprecated 30 May 2026.
     models: { fast: "@cf/meta/llama-3.1-8b-instruct-fast", strong: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", code: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", vision: "@cf/meta/llama-3.2-11b-vision-instruct" },
     maxInputChars: 60000 // the 70B fp8-fast model has a 24k-token context window
@@ -89,7 +90,8 @@ export const PROVIDERS = {
 };
 
 // Order = priority. Providers that serve a real, named model come first; OpenRouter's random "free" router is a late resort.
-export const DEFAULT_ORDER = ["gemini", "groq", "cloudflare", "sambanova", "nvidia", "mistral", "huggingface", "zai", "openrouter", "ollama", "ovh", "llm7", "cohere", "deepseek", "openai", "anthropic"];
+// Fastest reliable first (Groq answers in well under a second); Gemini follows because it also reads photos and PDFs.
+export const DEFAULT_ORDER = ["groq", "cloudflare", "gemini", "nvidia", "zai", "openrouter", "ovh", "mistral", "sambanova", "huggingface", "ollama", "llm7", "cohere", "deepseek", "openai", "anthropic"];
 
 export function isConfigured(id, env) {
   const p = PROVIDERS[id]; if (!p) return false;

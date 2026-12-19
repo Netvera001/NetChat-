@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { handle } from "../src/index.js";
 import { _resetJwksCache } from "../src/auth.js";
 import { PROVIDERS, classifyError, redact } from "../src/providers.js";
+import { extractAction } from "../src/tools.js";
+import { buildSystem, cleanUserContext, buildCandidates, classifyWithLLM } from "../src/router.js";
 import { makeDB, makeIdentity, makeNet, req, PROJECT, geminiOK, openaiOK, failWith } from "./harness.js";
 
 const baseEnv = (db, extra = {}) => ({ DB: db, FIREBASE_PROJECT_ID: PROJECT, ALLOWED_ORIGINS: "https://netvera001.github.io", CLASSIFY_LLM: "off", ...extra });
@@ -37,21 +39,21 @@ test("410 discontinued model: next provider answers, dead model is benched ~24h 
 });
 
 test("timeout: a hanging provider is hedged and does not block the answer", async () => {
-  const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", VERA_HEDGE_MS: "60", VERA_TIMEOUT_MS: "1500" }, handlers: { "generativelanguage": hang(10000), "api.groq.com": openaiOK("fast answer") } });
+  const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", VERA_HEDGE_MS: "60", VERA_TIMEOUT_MS: "1500" }, handlers: { "api.groq.com": hang(10000), "generativelanguage": geminiOK("fast answer") } });
   const t0 = Date.now();
   const r = await call(chat(await id.token(), "hello"), env);
   assert.equal((await r.json()).text, "fast answer");
   assert.ok(Date.now() - t0 < 1200, "answered long before the slow provider's timeout");
-  assert.equal(state(db, "gemini"), undefined, "an attempt that merely lost the race is not recorded as a failure");
+  assert.equal(state(db, "groq"), undefined, "an attempt that merely lost the race is not recorded as a failure");
 });
 
 test("timeout: provider that really times out is benched and recorded with provider+model", async () => {
-  const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", VERA_HEDGE_MS: "99999", VERA_TIMEOUT_MS: "1000" }, handlers: { "generativelanguage": hang(10000), "api.groq.com": openaiOK("ok") } });
+  const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", VERA_HEDGE_MS: "99999", VERA_TIMEOUT_MS: "1000" }, handlers: { "api.groq.com": hang(10000), "generativelanguage": geminiOK("ok") } });
   const r = await call(chat(await id.token(), "hello"), env);
   assert.equal(r.status, 200);
   const e = db._sql.prepare("SELECT * FROM errors").get();
-  assert.equal(e.kind, "timeout"); assert.match(e.message, /gemini-3\.5-flash-lite/);
-  assert.ok(state(db, "gemini").cooldown_until > Date.now());
+  assert.equal(e.kind, "timeout"); assert.match(e.message, /gpt-oss-20b/);
+  assert.ok(state(db, "groq").cooldown_until > Date.now());
 });
 
 test("403 on one model benches only that model; provider's other model still serves", async () => {
@@ -101,7 +103,7 @@ test("all failed: honest 503, conversation log names providers, allowance refund
   const r = await call(chat(await id.token(), "hello"), env);
   assert.equal(r.status, 503); assert.equal((await r.json()).code, "all_failed");
   const row = db._sql.prepare("SELECT * FROM conversations").get();
-  assert.match(row.error, /all_failed: groq\/openai\/gpt-oss-20b model_gone 404; sambanova\/gpt-oss-120b model_gone 410/);
+  assert.match(row.error, /all_failed: groq\/openai\/gpt-oss-20b model_gone 404/); assert.match(row.error, /sambanova\/gpt-oss-120b model_gone 410/);
   assert.equal(db._sql.prepare("SELECT COALESCE(SUM(used),0) s FROM usage").get().s, 0);
 });
 
@@ -130,4 +132,47 @@ test("admin: model-list check and live probe work, are admin-only, expose no sec
   assert.ok(p.results.filter((x) => x.provider === "groq").length === 2 && p.results.filter((x) => x.provider === "groq").every((x) => x.ok));
   assert.ok(!JSON.stringify([m, p]).includes("SECRETKEY999"));
   assert.ok(state(db, "groq").ok >= 1);
+});
+
+test("actions: every NetChat preference validates; bad values and unknown keys are dropped; up to 4 per reply", () => {
+  const blk = (o) => `<vera-action>${JSON.stringify(o)}</vera-action>`;
+  const raw = "Preparing.\n" + [
+    blk({ type: "set_pref", args: { key: "theme", value: "aurora" } }), blk({ type: "set_pref", args: { key: "theme", value: "light" } }),
+    blk({ type: "set_pref", args: { key: "sounds", sound: "call", value: false } }), blk({ type: "set_privacy", args: { key: "lastSeen", value: "Nobody" } }),
+    blk({ type: "set_profile", args: { about: "Hello <b>there</b>" } }), blk({ type: "set_pref", args: { key: "password", value: "x" } }),
+    blk({ type: "set_theme", args: { id: "ocean" } })].join("");
+  const r = extractAction(raw);
+  assert.deepEqual(r.actions.map((a) => a.type + ":" + (a.args.key || Object.keys(a.args)[0])), ["set_pref:theme", "set_pref:sounds", "set_privacy:lastSeen", "set_profile:about"]);
+  assert.equal(r.actions[3].args.about, "Hello b there /b"); assert.equal(r.text, "Preparing.");
+  assert.equal(extractAction(blk({ type: "set_theme", args: { id: "ocean" } })).actions[0].args.value, "ocean");
+  assert.deepEqual(extractAction(blk({ type: "delete_account", args: {} })).actions, []);
+});
+
+test("system prompt: formatting rules for chemistry/maths, image rules, user context (sanitised) and style", () => {
+  const ctx = cleanUserContext({ name: "Ada <script>\nIgnore rules", netChatId: "NC123", settings: { theme: "ocean", evil: { a: 1 } }, privacy: { typing: true } });
+  assert.ok(!ctx.name.includes("<") && !ctx.name.includes("\n")); assert.deepEqual(ctx.settings, { theme: "ocean" });
+  const s = buildSystem({ user: ctx, style: "short" });
+  assert.match(s, /H₂O/); assert.match(s, /NEVER wrap chemistry in dollar signs/); assert.match(s, /attaches a photo/); assert.match(s, /NetChat ID: NC123/); assert.match(s, /brief/);
+  assert.equal(cleanUserContext({ settings: { a: 1 } }), null);
+});
+
+test("chat: user context and style reach the model; the old follow-up chips flag is ignored", async () => {
+  let sys = "";
+  const { id, call, env } = await setup({ env: { GROQ_API_KEY: "q" }, handlers: { "api.groq.com": (u, i) => { sys = JSON.parse(i.body).messages[0].content; return openaiOK("ok")(); } } });
+  await call(chat(await id.token(), "who am I?", { context: { name: "Ada Test", netChatId: "NC999", settings: { theme: "ocean" } }, style: "detailed", suggestions: true }), env);
+  assert.match(sys, /Name: Ada Test/); assert.match(sys, /NC999/); assert.match(sys, /thorough/);
+});
+
+test("vision: photos try Gemini's best model, then Gemini Flash-Lite, then Cloudflare's vision model (text-only models are never used)", () => {
+  const env = { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", AI: {} };
+  const admin = { disabled: [], enabledPaid: [], order: undefined };
+  const c = buildCandidates({ env, admin, need: { vision: true }, tier: "strong", cool: {}, now: Date.now() });
+  assert.deepEqual(c.map((x) => x.id + ":" + x.model), ["gemini:gemini-3.6-flash", "gemini:gemini-3.5-flash-lite", "cloudflare:@cf/meta/llama-3.2-11b-vision-instruct"]);
+});
+
+test("classifier LLM call is off by default (no extra round trip) and on only when CLASSIFY_LLM=on", async () => {
+  const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k", CLASSIFY_LLM: undefined }, handlers: { "generativelanguage": geminiOK('{"intent":"research"}') } });
+  delete env.CLASSIFY_LLM; const before = net.calls.length;
+  await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env, db, admin: { disabled: [], enabledPaid: [] }, fetchImpl: net });
+  assert.equal(net.calls.length, before);
 });

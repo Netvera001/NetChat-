@@ -1,22 +1,6 @@
 <!DOCTYPE html>
-<html lang="en" class="nc-auth-pending">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Vera AI · NetChat</title>
-  <meta name="theme-color" content="#071923">
-  <!-- Auth gate (same as index.html): the page stays invisible until veraai-session.js confirms a signed-in user
-       whose email Firebase reports as verified. If the scripts fail to load, the page stays blank (fail closed). -->
-  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/material-icons.css">
-  <link rel="stylesheet" href="veraai.css?v=20261218a">
-</head>
-<body>
-  <!-- Vera AI builds its own interface (#veraModal) inside <body> — see veraai.js. -->
-  <script src="vera-config.js?v=20261216b"></script>
-  <script type="module" src="veraai-session.js?v=20261218a"></script>
-  <script type="module" src="netchat-account-guard.js?v=1"></script>
-  <script type="module" src="veraai.js?v=20261218a"></script>
-</body>
-</html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vera AI · NetChat</title><meta name="theme-color" content="#071923">
+<script>location.replace("index.html?vera=1");</script>
+<noscript><meta http-equiv="refresh" content="0; url=index.html"></noscript></head>
+<body style="background:#0b0f17;color:#fff;font-family:sans-serif"><p style="padding:24px">Vera AI now opens inside NetChat. <a style="color:#00f0ff" href="index.html?vera=1">Continue</a></p></body></html>

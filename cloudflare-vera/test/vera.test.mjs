@@ -60,12 +60,12 @@ test("chat: real provider response is returned with usage; paid providers stay o
   assert.equal(paidCalled, false);
 });
 test("fallback: 429 from first provider switches to next, and the failed one is skipped (cooldown) afterwards", async () => {
-  let geminiHits = 0;
-  const { id, call, env } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q" }, handlers: { "generativelanguage": () => { geminiHits++; return failWith(429, "quota", { "retry-after": "120" })(); }, "api.groq.com": openaiOK("Groq answer") } });
+  let groqHits = 0;
+  const { id, call, env } = await setup({ env: { GEMINI_API_KEY: "g", GROQ_API_KEY: "q" }, handlers: { "api.groq.com": () => { groqHits++; return failWith(429, "quota", { "retry-after": "120" })(); }, "generativelanguage": geminiOK("Gemini answer") } });
   const t = await id.token();
-  assert.equal((await (await call(chat(t, "hello"), env)).json()).text, "Groq answer");
-  assert.equal((await (await call(chat(t, "hello again"), env)).json()).text, "Groq answer");
-  assert.equal(geminiHits, 1, "Gemini must not be re-hit while cooling down");
+  assert.equal((await (await call(chat(t, "hello"), env)).json()).text, "Gemini answer");
+  assert.equal((await (await call(chat(t, "hello again"), env)).json()).text, "Gemini answer");
+  assert.equal(groqHits, 1, "Groq must not be re-hit while cooling down");
 });
 test("all providers down => honest 503 and the allowance is NOT consumed", async () => {
   const { id, call, env, db } = await setup({ env: { GEMINI_API_KEY: "g" }, handlers: { "generativelanguage": failWith(500, "boom") } });
@@ -198,12 +198,12 @@ test("research: citations list contains ONLY pages actually retrieved", async ()
 
 test("router: LLM classification used when regex is unsure; falls back when it fails", async () => {
   let classifyBody = null;
-  const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k" }, handlers: { "generativelanguage": (url, init) => { classifyBody = JSON.parse(init.body); return geminiOK('{"intent":"research","feature":"research","tier":"fast"}')(); } } });
+  const { env, db, net } = await setup({ env: { GEMINI_API_KEY: "k", CLASSIFY_LLM: "on" }, handlers: { "generativelanguage": (url, init) => { classifyBody = JSON.parse(init.body); return geminiOK('{"intent":"research","feature":"research","tier":"fast"}')(); } } });
   const admin = { disabled: [], enabledPaid: [], order: undefined, killImage: false, killResearch: false, killAll: false };
   const c = await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env, db, admin, fetchImpl: net });
   assert.equal(c.intent, "research");
   assert.ok(classifyBody); // an LLM call actually happened
-  const s2 = await setup({ env: { GROQ_API_KEY: "k" }, handlers: { "api.groq.com": failWith(500) } });
+  const s2 = await setup({ env: { GROQ_API_KEY: "k", CLASSIFY_LLM: "on" }, handlers: { "api.groq.com": failWith(500) } });
   const c2 = await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env: s2.env, db: s2.db, admin, fetchImpl: s2.net });
   assert.equal(c2.intent, "chat"); // regex fallback, no throw
 });

@@ -28,3 +28,12 @@ Any ID can be overridden without redeploying: add a plain-text Worker variable `
 * Health: no schema change. `provider_state` keeps provider rows (`groq`) and adds model rows (`groq|openai/gpt-oss-120b`). `errors` rows now read `model | HTTP status | category | detail | answered by X / no fallback succeeded`. Keys are redacted. Old errors are pruned after 14 days.
 * Old saved provider order in D1 is ignored unless staff deliberately set one, so the corrected order applies.
 * Usage/billing code untouched: one unit reserved per request, released if all providers fail; fallbacks never count extra.
+
+## Vera redesign (2026-12-19)
+* Vera is an in-page overlay in `index.html` (pre-built, opens instantly). `veraai.html` just redirects. Left drawer, history, image gallery, edit/retry, settings; "follow-up suggestions" removed; welcome ideas are generated fresh each time (pool + the person's own settings/last chat).
+* Answers: new renderer (tables, lists, code, maths and chemistry). The system prompt now tells the model to write chemistry in Unicode (H₂O, →) and maths in `$…$`.
+* Speed: the optional extra "classifier" AI call is OFF by default (set `CLASSIFY_LLM=on` to re-enable); Groq (sub-second) and Cloudflare now come before Gemini.
+* Photos: Gemini first (3.6 Flash, then 3.5 Flash-Lite), then Cloudflare's vision model. Photos are downscaled to 1600 px before upload.
+* NetChat control: `set_pref` covers every `netChatPrefs` key; plus privacy, profile, blocked list, screens. The previous build accepted several actions on the server that the browser silently ignored; all are implemented now.
+* Admin: Vera control panel moved to Admin → Vera AI (`admin-vera.js`); removed from the Vera app.
+* Removed unused: `veraai-session.js`, `vera.js`, `vera.css`.
