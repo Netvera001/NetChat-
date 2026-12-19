@@ -20,6 +20,7 @@ export async function checkModelLists(env, admin, fetchImpl = fetch) {
       for (const m of (p.list.style === "gemini" ? j.models : j.data) || []) { ids2.add(norm(m.name || m.id)); if (m.id) ids2.add(norm(m.id)); for (const a of m.aliases || []) ids2.add(norm(a)); }
       for (const m of entry.models) m.listed = ids2.has(norm(m.model));
       entry.status = entry.models.every((m) => m.listed) ? "listed" : "not_listed";
+      if (entry.status === "not_listed") entry.available = [...ids2].filter((x) => !/embed|rerank|whisper|tts|guard|moderat|image|vision-only/i.test(x)).slice(0, 80);
     } catch (e) { entry.status = "error"; entry.note = redact(e?.name === "AbortError" ? "timeout" : e?.message || "error", env); }
     finally { clearTimeout(t); }
     return entry;
