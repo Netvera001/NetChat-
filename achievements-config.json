@@ -1,0 +1,658 @@
+{
+ "version": 1,
+ "levels": [
+  "bronze",
+  "silver",
+  "gold",
+  "diamond"
+ ],
+ "achievements": [
+  {
+   "id": "profile",
+   "category": "Getting Started",
+   "name": "Make It Yours",
+   "desc": "Complete your profile: name, photo and about",
+   "icon": "account_circle",
+   "metric": "profileSteps",
+   "unit": "steps",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 2
+    },
+    {
+     "level": "gold",
+     "goal": 3
+    }
+   ]
+  },
+  {
+   "id": "messages",
+   "category": "Messaging",
+   "name": "Wordsmith",
+   "desc": "Send messages in NetChat",
+   "icon": "forum",
+   "metric": "messagesSent",
+   "unit": "messages",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 100
+    },
+    {
+     "level": "gold",
+     "goal": 1000
+    },
+    {
+     "level": "diamond",
+     "goal": 10000
+    }
+   ]
+  },
+  {
+   "id": "replies",
+   "category": "Messaging",
+   "name": "In Reply To",
+   "desc": "Reply to messages",
+   "icon": "reply",
+   "metric": "repliesSent",
+   "unit": "replies",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 5
+    },
+    {
+     "level": "silver",
+     "goal": 50
+    },
+    {
+     "level": "gold",
+     "goal": 250
+    },
+    {
+     "level": "diamond",
+     "goal": 1000
+    }
+   ]
+  },
+  {
+   "id": "reactions",
+   "category": "Messaging",
+   "name": "Reactor",
+   "desc": "React to different messages",
+   "icon": "add_reaction",
+   "metric": "reactionsGiven",
+   "unit": "reactions",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 3
+    },
+    {
+     "level": "silver",
+     "goal": 40
+    },
+    {
+     "level": "gold",
+     "goal": 200
+    },
+    {
+     "level": "diamond",
+     "goal": 1000
+    }
+   ]
+  },
+  {
+   "id": "photos",
+   "category": "Media",
+   "name": "Snapshot",
+   "desc": "Send photos",
+   "icon": "photo_camera",
+   "metric": "mediaPhotos",
+   "unit": "photos",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 25
+    },
+    {
+     "level": "gold",
+     "goal": 150
+    },
+    {
+     "level": "diamond",
+     "goal": 750
+    }
+   ]
+  },
+  {
+   "id": "videos",
+   "category": "Media",
+   "name": "Director",
+   "desc": "Send videos",
+   "icon": "videocam",
+   "metric": "mediaVideos",
+   "unit": "videos",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 50
+    },
+    {
+     "level": "diamond",
+     "goal": 250
+    }
+   ]
+  },
+  {
+   "id": "voice",
+   "category": "Media",
+   "name": "Voice of Reason",
+   "desc": "Send voice messages",
+   "icon": "mic",
+   "metric": "mediaVoice",
+   "unit": "voice messages",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 15
+    },
+    {
+     "level": "gold",
+     "goal": 75
+    },
+    {
+     "level": "diamond",
+     "goal": 300
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "category": "Media",
+   "name": "File Courier",
+   "desc": "Share files and documents",
+   "icon": "description",
+   "metric": "mediaFiles",
+   "unit": "files",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 40
+    },
+    {
+     "level": "diamond",
+     "goal": 150
+    }
+   ]
+  },
+  {
+   "id": "direct",
+   "category": "Social",
+   "name": "Open Door",
+   "desc": "Chat one-to-one with different people",
+   "icon": "person_add",
+   "metric": "directChats",
+   "unit": "people",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 5
+    },
+    {
+     "level": "gold",
+     "goal": 15
+    },
+    {
+     "level": "diamond",
+     "goal": 40
+    }
+   ]
+  },
+  {
+   "id": "contacts",
+   "category": "Social",
+   "name": "Well Connected",
+   "desc": "Connect with contacts",
+   "icon": "group",
+   "metric": "contacts",
+   "unit": "contacts",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 8
+    },
+    {
+     "level": "gold",
+     "goal": 25
+    },
+    {
+     "level": "diamond",
+     "goal": 75
+    }
+   ]
+  },
+  {
+   "id": "groupsJoined",
+   "category": "Groups",
+   "name": "Team Player",
+   "desc": "Be a member of groups",
+   "icon": "groups",
+   "metric": "groupsJoined",
+   "unit": "groups",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 3
+    },
+    {
+     "level": "gold",
+     "goal": 8
+    },
+    {
+     "level": "diamond",
+     "goal": 20
+    }
+   ]
+  },
+  {
+   "id": "groupsCreated",
+   "category": "Groups",
+   "name": "Group Founder",
+   "desc": "Create groups",
+   "icon": "group_add",
+   "metric": "groupsCreated",
+   "unit": "groups",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 3
+    },
+    {
+     "level": "gold",
+     "goal": 8
+    },
+    {
+     "level": "diamond",
+     "goal": 20
+    }
+   ]
+  },
+  {
+   "id": "groupSize",
+   "category": "Groups",
+   "name": "Growing Circle",
+   "desc": "Grow a group you created to this many members",
+   "icon": "diversity_3",
+   "metric": "largestGroup",
+   "unit": "members",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 3
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 25
+    },
+    {
+     "level": "diamond",
+     "goal": 50
+    }
+   ]
+  },
+  {
+   "id": "groupMessages",
+   "category": "Groups",
+   "name": "Group Voice",
+   "desc": "Send messages in group chats",
+   "icon": "chat",
+   "metric": "groupMessages",
+   "unit": "messages",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 10
+    },
+    {
+     "level": "silver",
+     "goal": 200
+    },
+    {
+     "level": "gold",
+     "goal": 1500
+    },
+    {
+     "level": "diamond",
+     "goal": 8000
+    }
+   ]
+  },
+  {
+   "id": "polls",
+   "category": "Polls",
+   "name": "Pollster",
+   "desc": "Create polls",
+   "icon": "poll",
+   "metric": "pollsCreated",
+   "unit": "polls",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 5
+    },
+    {
+     "level": "gold",
+     "goal": 20
+    },
+    {
+     "level": "diamond",
+     "goal": 60
+    }
+   ]
+  },
+  {
+   "id": "pollVotes",
+   "category": "Polls",
+   "name": "Voice Counted",
+   "desc": "Vote in polls",
+   "icon": "how_to_vote",
+   "metric": "pollVotes",
+   "unit": "votes",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 40
+    },
+    {
+     "level": "diamond",
+     "goal": 150
+    }
+   ]
+  },
+  {
+   "id": "days",
+   "category": "Consistency",
+   "name": "Regular",
+   "desc": "Be active on different days",
+   "icon": "calendar_month",
+   "metric": "activeDays",
+   "unit": "days",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 3
+    },
+    {
+     "level": "silver",
+     "goal": 14
+    },
+    {
+     "level": "gold",
+     "goal": 60
+    },
+    {
+     "level": "diamond",
+     "goal": 180
+    }
+   ]
+  },
+  {
+   "id": "streak",
+   "category": "Consistency",
+   "name": "Steady Habit",
+   "desc": "Be active on consecutive days",
+   "icon": "local_fire_department",
+   "metric": "bestStreak",
+   "unit": "days",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 3
+    },
+    {
+     "level": "silver",
+     "goal": 7
+    },
+    {
+     "level": "gold",
+     "goal": 21
+    },
+    {
+     "level": "diamond",
+     "goal": 60
+    }
+   ]
+  },
+  {
+   "id": "invites",
+   "category": "Community",
+   "name": "Ambassador",
+   "desc": "Invite friends who complete verified sign-up and send a message",
+   "icon": "redeem",
+   "metric": "invitesCredited",
+   "unit": "friends",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 3
+    },
+    {
+     "level": "gold",
+     "goal": 10
+    },
+    {
+     "level": "diamond",
+     "goal": 25
+    }
+   ]
+  },
+  {
+   "id": "calls",
+   "category": "Discovery",
+   "name": "Say Hello",
+   "desc": "Place calls",
+   "icon": "call",
+   "metric": "callsPlaced",
+   "unit": "calls",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 40
+    },
+    {
+     "level": "diamond",
+     "goal": 150
+    }
+   ]
+  },
+  {
+   "id": "status",
+   "category": "Discovery",
+   "name": "On the Story",
+   "desc": "Post status updates",
+   "icon": "auto_stories",
+   "metric": "statusesPosted",
+   "unit": "updates",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 5
+    },
+    {
+     "level": "gold",
+     "goal": 25
+    },
+    {
+     "level": "diamond",
+     "goal": 100
+    }
+   ]
+  },
+  {
+   "id": "stars",
+   "category": "Discovery",
+   "name": "Bookworm",
+   "desc": "Star messages worth keeping",
+   "icon": "star",
+   "metric": "starsGiven",
+   "unit": "stars",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 10
+    },
+    {
+     "level": "gold",
+     "goal": 40
+    },
+    {
+     "level": "diamond",
+     "goal": 150
+    }
+   ]
+  },
+  {
+   "id": "communities",
+   "category": "Discovery",
+   "name": "Community Founder",
+   "desc": "Create communities",
+   "icon": "groups_3",
+   "metric": "communitiesCreated",
+   "unit": "communities",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    },
+    {
+     "level": "silver",
+     "goal": 2
+    },
+    {
+     "level": "gold",
+     "goal": 5
+    },
+    {
+     "level": "diamond",
+     "goal": 10
+    }
+   ]
+  },
+  {
+   "id": "archive",
+   "category": "Discovery",
+   "name": "Tidy Inbox",
+   "desc": "Archive a conversation, then restore one later",
+   "icon": "archive",
+   "metric": "archiveCycle",
+   "unit": "cycles",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    }
+   ]
+  },
+  {
+   "id": "privacy",
+   "category": "Discovery",
+   "name": "In Control",
+   "desc": "Personalise your privacy settings",
+   "icon": "lock",
+   "metric": "privacyConfigured",
+   "unit": "steps",
+   "tiers": [
+    {
+     "level": "bronze",
+     "goal": 1
+    }
+   ]
+  }
+ ]
+}

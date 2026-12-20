@@ -176,3 +176,9 @@ test("classifier LLM call is off by default (no extra round trip) and on only wh
   await classifyWithLLM({ message: "I need something visual for my event poster and design trends", env, db, admin: { disabled: [], enabledPaid: [] }, fetchImpl: net });
   assert.equal(net.calls.length, before);
 });
+
+test("actions: every NetChat screen Vera can open validates; unknown screens do not", () => {
+  const blk = (screen) => `<vera-action>${JSON.stringify({ type: "open_screen", args: { screen } })}</vera-action>`;
+  for (const s of ["new_group", "channels", "linked_devices", "my_qr", "scan_qr", "sound_settings", "verification", "achievements", "broadcast"]) assert.equal(extractAction(blk(s)).actions.length, 1, s);
+  assert.equal(extractAction(blk("admin_panel")).actions.length, 0);
+});

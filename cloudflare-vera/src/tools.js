@@ -24,6 +24,7 @@ export const PREFS = {
   autoDl: { label: "Media auto-download on mobile data", ok: oneOf(["All", "Photos Only", "Wi-Fi Only", "Never"]) },
   dataMode: { label: "Data mode", ok: oneOf(["Normal", "Data Saver"]) }
 };
+export const SCREENS = ["new_group", "add_contact", "channels", "communities", "starred", "scheduled", "achievements", "broadcast", "linked_devices", "my_qr", "scan_qr", "sound_settings", "verification"];
 export const SOUND_KEYS = ["sent", "received", "typing", "call"];
 const clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -47,7 +48,7 @@ export const ACTIONS = {
   open_settings: { label: "Open a settings page", risk: "none", validate: (a) =>
       ["profile", "account", "privacy", "chats", "notifications", "appearance", "storage", "groups", "help", "about"].includes(a.page) ? { page: a.page } : null },
   open_screen: { label: "Open a screen", risk: "none", validate: (a) =>
-      ["new_group", "add_contact", "channels", "communities", "starred", "scheduled"].includes(a.screen) ? { screen: a.screen } : null }
+      SCREENS.includes(a.screen) ? { screen: a.screen } : null }
 };
 // Older action names still validate, mapped onto the current ones.
 const ALIAS = {
@@ -90,5 +91,5 @@ export const ACTION_HELP = `NetChat actions. Use them ONLY when the user clearly
 <vera-action>{"type":"list_blocked","args":{}}</vera-action>
 <vera-action>{"type":"unblock","args":{"name":"exact name of the blocked user"}}</vera-action>
 <vera-action>{"type":"open_settings","args":{"page":"profile|account|privacy|chats|notifications|appearance|storage|groups|help|about"}}</vera-action>
-<vera-action>{"type":"open_screen","args":{"screen":"new_group|add_contact|channels|communities|starred|scheduled"}}</vera-action>
+<vera-action>{"type":"open_screen","args":{"screen":"new_group|add_contact|channels|communities|starred|scheduled|achievements|broadcast|linked_devices|my_qr|scan_qr|sound_settings|verification"}}</vera-action>
 To change the profile photo, password or email, use open_settings (the user does it there). You cannot read or send messages, delete accounts or change anything else. Say you are PREPARING the change; the app asks the user to confirm and only then does it. Never say it is already done.`;
