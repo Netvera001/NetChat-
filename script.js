@@ -4,6 +4,7 @@ let replyingToMessage = null;
 
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
 import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";
+import { segmentedRing, previewTile, floatReaction, skeletonRows } from "./netchat-status-ui.js";   // Status v2 shared view helpers
 import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
@@ -831,9 +832,13 @@ function listenToConversationMessages(conversationId) {
       const replySender = replyTo?.senderId === myUid ? (window.netChatUserData?.userFullname || "You") : (messageProfiles.get(replyTo?.senderId)?.userFullname || replyTo?.senderName || "NetChat User");
       const plainReplyHTML = !isDeleted && replyTo ? `<div class="message-reply" data-reply-to="${escapeHTML(replyTo.messageId || "")}"><span class="material-symbols-outlined">reply</span><div class="message-reply-content"><small>${escapeHTML(replySender)}</small><p>${escapeHTML(replyTo.text || "Media message")}</p></div></div>` : "";
       const sref = replyTo?.statusRef;
-      const quoteReady = !isDeleted && !sref?.statusId && replyTo?.messageId && window.NCMsg;
-      const replyHTML = quoteReady ? window.NCMsg.quoteHTML(replyTo, myUid) : (!isDeleted && sref?.statusId)
-        ? `<div class="message-reply status-reply" role="button" tabindex="0" data-status-id="${escapeHTML(sref.statusId)}" data-status-owner="${escapeHTML(sref.ownerUid || "")}"><span class="material-symbols-outlined">auto_stories</span><div class="message-reply-content"><small>Status${replyTo.senderId === myUid ? " · yours" : ""} · tap to view</small><p>${escapeHTML(replyTo.text || "Status")}</p></div>${sref.thumb && /^https?:/.test(sref.thumb) ? `<img class="status-reply-thumb" src="${escapeHTML(sref.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`
+      const legacyStory = isGroup && !isDeleted && !sref?.statusId && !replyTo?.messageId && /^Story ·/.test(replyTo?.text || "");
+      const msgMs = messageData.timestamp?.toMillis ? messageData.timestamp.toMillis() : 0;
+      const quoteReady = !isDeleted && !sref?.statusId && !legacyStory && replyTo?.messageId && window.NCMsg;
+      const replyHTML = quoteReady ? window.NCMsg.quoteHTML(replyTo, myUid) : legacyStory
+        ? `<div class="message-reply status-reply" role="button" tabindex="0" data-status-id="" data-status-owner="${escapeHTML(replyTo.senderId || "")}" data-story-group="${escapeHTML(activeConversationId || "")}" data-story-preview="${escapeHTML(String(replyTo.text || "").replace(/^Story ·\s*/, ""))}" data-story-ts="${msgMs}"><span class="material-symbols-outlined">auto_stories</span><div class="message-reply-content"><small>Group story${replyTo.senderId === myUid ? " · yours" : ""} · tap to view</small><p>${escapeHTML(replyTo.text || "Story")}</p></div>${replyTo.thumb && /^https?:/.test(replyTo.thumb) ? `<img class="status-reply-thumb" src="${escapeHTML(replyTo.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`
+        : (!isDeleted && sref?.statusId)
+        ? `<div class="message-reply status-reply" role="button" tabindex="0" data-status-id="${escapeHTML(sref.statusId)}" data-status-owner="${escapeHTML(sref.ownerUid || "")}"${sref.groupId ? ` data-story-group="${escapeHTML(sref.groupId)}"` : ""}><span class="material-symbols-outlined">auto_stories</span><div class="message-reply-content"><small>${sref.groupId ? "Group story" : "Status"}${replyTo.senderId === myUid ? " · yours" : ""} · tap to view</small><p>${escapeHTML(replyTo.text || "Status")}</p></div>${sref.thumb && /^https?:/.test(sref.thumb) ? `<img class="status-reply-thumb" src="${escapeHTML(sref.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`
         : plainReplyHTML;
 
       const mediaArray = isDeleted ? [] : (Array.isArray(messageData.media) ? messageData.media : []);
@@ -870,7 +875,7 @@ function listenToConversationMessages(conversationId) {
     });
 
     const groupInfo = activeChatData || activeTargetUser || {};
-    const welcomeHTML = isGroup ? `<div class="nx-group-welcome"><span class="nx-group-welcome-icon"><span class="material-symbols-outlined">groups</span></span><div><b>${escapeHTML(groupInfo.groupName || "Group conversation")}</b><p>${escapeHTML(groupInfo.groupDescription || "You can view the group description, members and settings in Group info.")}</p><button type="button" data-open-group-info>View group info <span class="material-symbols-outlined">arrow_forward</span></button></div></div>` : "";
+    const welcomeHTML = ""; // the "View group info" card was removed: Group info lives in the ⋮ menu
     chatMessagesBody.innerHTML = welcomeHTML + (messagesHTML || `<div class="chat-empty-state"><span class="material-symbols-outlined">forum</span><b>No messages yet</b><p>Start the conversation with your first message.</p></div>`);
     optimisticRows.forEach((row) => chatMessagesBody.appendChild(row));
 
@@ -2367,6 +2372,12 @@ if (updatesNavBtn && updatesScreen) {
   });
 }
 
+document.getElementById("stBackBtn")?.addEventListener("click", () => document.getElementById("chatsNavBtn")?.click());
+document.getElementById("stRefreshBtn")?.addEventListener("click", async (event) => {
+  const b = event.currentTarget; b.classList.add("spin");
+  try { await window.netChatRefreshStatus?.(); } finally { setTimeout(() => b.classList.remove("spin"), 500); }
+});
+
 const chatsNavBtn = document.getElementById("chatsNavBtn");
 
 if (chatsNavBtn && updatesScreen) {
@@ -2636,6 +2647,7 @@ async function renderMyCard() {
   }
 
   av.classList.toggle('has-ring', live.length > 0);
+  const ringBox = $('#myStatusRing'); if (ringBox) ringBox.innerHTML = live.length ? segmentedRing(live.length, [], { size: 64, stroke: 3 }) : '';
 
   $('#myStatusTitle').textContent = 'My status';
   $('#myStatusSub').innerHTML = live.length
@@ -2653,6 +2665,7 @@ async function renderLists() {
 
   if (!realStatusContacts.length) {
     recentList.innerHTML = `<div class="status-empty">No recent updates</div>`;
+    const rc0 = $('#recentCount'); if (rc0) rc0.textContent = '';
     viewedList.innerHTML = "";
     $('#viewedSection').style.display = 'none';
     return;
@@ -2665,8 +2678,8 @@ async function renderLists() {
     const flags = await Promise.all(
       c.statuses.map(s => hasViewedStatus(c.id, s.id))
     );
-    const hasViewed = flags.some(Boolean);
-(hasViewed ? viewed : recent).push(c);
+    c._viewed = flags;
+    (flags.every(Boolean) ? viewed : recent).push(c);
   }
 
   recentList.innerHTML = recent.length
@@ -2678,21 +2691,28 @@ async function renderLists() {
     : `<div class="status-empty">Statuses you open will appear here</div>`;
 
   $('#viewedSection').style.display = viewed.length ? '' : 'none';
+  const rc = $('#recentCount'); if (rc) rc.textContent = recent.length ? `${recent.length} ${recent.length === 1 ? 'contact' : 'contacts'}` : '';
 
   $$('#recentList .status-contact-card, #viewedList .status-contact-card').forEach(el => {
     el.onclick = () => {
       const c = realStatusContacts.find(x => x.id === el.dataset.id);
-      if (c) openViewer(c);
+      if (!c) return;
+      const first = (c._viewed || []).findIndex(v => !v);   // like WhatsApp: start at the first update you have not seen
+      openViewer(c, first > 0 ? first : 0);
     };
   });
 }
 
 function contactCardHTML(c) {
   const live = c.statuses.filter(isLive);
+  const latest = live[live.length - 1] || live[0];
   const avatar = c.profileImage || avatarURI(c.name, c.color);
-  return `<button class="status-contact-card" data-id="${c.id}">
-    <div class="sc-avatar" style="--nx-t:${c.color}"><div><img src="${avatar}" alt=""></div></div>
-    <div class="sc-meta"><b>${esc(c.name)}</b><small>${live.length} update${live.length > 1 ? 's' : ''} · ${timeAgo(live[0].createdAt)}</small></div>
+  const seen = c._viewed || [];
+  const unseen = live.filter((_, i) => !seen[i]).length;
+  return `<button class="status-contact-card${unseen ? '' : ' all-seen'}" data-id="${c.id}">
+    <div class="sc-avatar"><span class="st-ring-wrap">${segmentedRing(live.length, seen, { size: 60, stroke: 3 })}</span><div><img src="${avatar}" alt=""></div></div>
+    <div class="sc-meta"><b>${esc(c.name)}</b><small>${timeAgo(latest.createdAt)}${live.length > 1 ? ` · ${live.length} updates` : ''}</small></div>
+    ${previewTile(latest, TEXT_BGS)}
   </button>`;
 }
 
@@ -2708,6 +2728,11 @@ $('#addStatusBtn').addEventListener('click', e => {
   e.stopPropagation();
   openSheet($('#createSheet'), $('#createSheetBk'));
 });
+$('#st2AddBtn')?.addEventListener('click', () => openSheet($('#createSheet'), $('#createSheetBk')));
+$$('#myStatusQuick [data-quick]').forEach(b => b.addEventListener('click', (e) => {
+  e.stopPropagation();                                   // the card itself opens the viewer
+  if (b.dataset.quick === 'voice') window.netChatOpenVoiceStatus?.(); else openComposer(b.dataset.quick);
+}));
 $('#createSheetBk').onclick = () => closeSheet($('#createSheet'), $('#createSheetBk'));
 $('#createSheetCancel').onclick = () => closeSheet($('#createSheet'), $('#createSheetBk'));
 
@@ -2715,16 +2740,7 @@ $('#myStatusChevron')?.addEventListener('click', async (event) => {
   event.stopPropagation();
   const statuses = (await loadMyStatuses()).filter(isLive).sort((a,b) => statusTime(b.createdAt)-statusTime(a.createdAt));
   if (!statuses.length) { openSheet($('#createSheet'), $('#createSheetBk')); return; }
-  const latest = statuses[0];
-  const viewerDocs = await loadStatusViewers(window.netChatAuthUser.uid, latest.id);
-  const rows = await Promise.all(viewerDocs.map(async v => {
-    let name = 'NetChat User', img = '';
-    try { const u = await getDoc(doc(db,'user',v.uid)); if (u.exists()) { name=u.data().userFullname||name; img=u.data().profileImage||''; } } catch {}
-    return `<button type="button" class="viewer-row viewer-profile-btn" data-uid="${v.uid}"><img src="${img || avatarURI(name,'#00f0ff')}" alt=""><span class="vr-meta"><b>${esc(name)}</b><small>Viewed your status</small></span><span class="vr-time">${v.viewedAt ? timeAgo(v.viewedAt) : ''}</span></button>`;
-  }));
-  $('#viewersCount').textContent = viewerDocs.length;
-  $('#viewersList').innerHTML = rows.join('') || '<div class="status-empty">No views yet</div>';
-  openSheet($('#viewersSheet'), $('#viewersBk'));
+  showViewersSheet(statuses[0].id, { pause: false });
 });
 
 $('#myStatusCard').addEventListener('click', async () => {
@@ -2774,8 +2790,21 @@ function openComposer(mode) {
     renderStatusMediaEditor();
   }
   $('#composer').classList.add('active');
+  syncComposerTabs();
   if (mode === 'text') setTimeout(() => $('#statusText').focus(), 250);
 }
+function syncComposerTabs() { $$('#composerTabs [data-ctab]').forEach(t => t.classList.toggle('on', t.dataset.ctab === composerMode)); }
+function setComposerMode(mode) {
+  if (mode === 'voice') { $('#composer').classList.remove('active'); window.netChatOpenVoiceStatus?.(); return; }
+  if (mode === composerMode) return;
+  composerMode = mode;                                    // switching tabs keeps what was already chosen or typed
+  $('#composerTitle').textContent = mode === 'text' ? 'New text status' : 'New media status';
+  $('#textMode').hidden = mode !== 'text';
+  $('#mediaMode').hidden = mode !== 'media';
+  syncComposerTabs();
+  if (mode === 'text') setTimeout(() => $('#statusText').focus(), 150);
+}
+$$('#composerTabs [data-ctab]').forEach(t => t.addEventListener('click', () => setComposerMode(t.dataset.ctab)));
 
 $('#composerClose').onclick = () => $('#composer').classList.remove('active');
 $('#chooseStatusMedia').onclick = () => $('#statusMediaPicker').click();
@@ -2985,6 +3014,7 @@ async function openViewer(contact, startIdx = 0) {
 function closeViewer() {
   viewer.open = false; viewer.typing = false; viewer.paused = false; $('#vMenu') && ($('#vMenu').hidden = true); stopTimer(); killVideo();
   $('#viewer').classList.remove('active', 'paused');
+  document.getElementById('updatesScreen')?.classList.remove('st-ghost');
   renderMyCard();
   renderLists();
 }
@@ -3040,7 +3070,10 @@ function showItem(idx) {
     if (!mediaSrc) return nextItem();
     const div = document.createElement('div');
     div.className = 'v-media';
-    div.innerHTML = `<img src="${mediaSrc}" alt="">`;
+    div.innerHTML = `<img class="v-bg" src="${mediaSrc}" alt="" aria-hidden="true"><img class="v-fg" src="${mediaSrc}" alt="">`;
+    const fg = div.querySelector('.v-fg');
+    const fit = () => div.classList.toggle('portrait', fg.naturalHeight > 0 && fg.naturalWidth / fg.naturalHeight <= 0.62);
+    if (fg.complete) fit(); else fg.addEventListener('load', fit, { once: true });
     stage.prepend(div);
   } else if (it.type === 'voice') {
     const mediaSrc = it.mediaUrl || '';
@@ -3062,7 +3095,7 @@ function showItem(idx) {
     v.addEventListener('ended', () => nextItem());
     v.addEventListener('play', () => paintVideoCtl(v));
     v.addEventListener('pause', () => paintVideoCtl(v));
-    v.addEventListener('loadedmetadata', () => paintVideoCtl(v), { once: true });
+    v.addEventListener('loadedmetadata', () => { paintVideoCtl(v); div.classList.toggle('portrait', v.videoHeight > 0 && v.videoWidth / v.videoHeight <= 0.62); }, { once: true });
     v.addEventListener('error', () => startTimer(5000), { once: true });
     v.addEventListener('waiting', () => div.classList.add('buffering'));
     v.addEventListener('playing', () => div.classList.remove('buffering'));
@@ -3309,6 +3342,7 @@ async function writeStatusReaction(reaction) {
   const it = viewer.list[viewer.idx], me = window.netChatAuthUser;
   if (!it || !me) return;
   const ownerUid = it.author?.id || me.uid;
+  floatReaction($('#vReactionLayer'), reaction);          // instant feedback; the save below runs as before
   try {
     await setDoc(doc(db,'user',ownerUid,'statuses',it.id,'reactions',me.uid), { uid: me.uid, reaction, createdAt: serverTimestamp() }, { merge: true });
     if (ownerUid !== me.uid) await sendStatusFeedbackToChat(it, reaction).catch((e) => console.warn('STATUS: reaction message not delivered to chat:', e?.code || e));
@@ -3378,7 +3412,8 @@ window.netChatOpenStatus = async function (ownerUid, statusId) {
   const me = window.netChatAuthUser; if (!me || !ownerUid || !statusId) return;
   try {
     const snap = await getDoc(doc(db, 'user', ownerUid, 'statuses', statusId));
-    if (!snap.exists() || !isLive(snap.data())) return toast('This status is no longer available — statuses last 24 hours.');
+    if (!snap.exists()) return toast('This status is no longer available — it was deleted or has expired.');
+    if (!isLive(snap.data())) return toast('This status has expired — statuses last 24 hours.');
     const data = { id: snap.id, ...snap.data() };
     window.netChatCloseFeature?.();
     if (ownerUid === me.uid) { viewer.mine = true; viewer.list = [{ ...data, author: null }]; }
@@ -3386,53 +3421,92 @@ window.netChatOpenStatus = async function (ownerUid, statusId) {
       const u = await getDoc(doc(db, 'user', ownerUid)).catch(() => null); const ud = u?.exists() ? u.data() : {};
       viewer.mine = false; viewer.list = [{ ...data, author: { id: ownerUid, name: ud.userFullname || 'NetChat user', profileImage: ud.profileImage || '', color: '#00f0ff' } }];
     }
+    const host = document.getElementById('updatesScreen');
+    if (host && getComputedStyle(host).display === 'none') host.classList.add('st-ghost');   // the viewer sits inside this screen: show only the viewer, not the page
     $('#viewer').classList.add('active'); $('#viewer').classList.toggle('mine', viewer.mine); viewer.open = true; showItem(0);
-  } catch (error) { console.error('STATUS: could not open status:', error); toast(error?.code === 'permission-denied' ? 'You can’t view this status.' : 'Could not open this status.'); }
+  } catch (error) { document.getElementById('updatesScreen')?.classList.remove('st-ghost'); console.error('STATUS: could not open status:', error); toast(error?.code === 'permission-denied' ? 'You can’t view this status.' : 'Could not open this status.'); }
 };
 document.getElementById('chatMessagesBody')?.addEventListener('click', (e) => {
   const card = e.target.closest('.message-reply[data-status-id]'); if (!card) return;
-  e.stopPropagation(); window.netChatOpenStatus(card.dataset.statusOwner, card.dataset.statusId);
+  e.stopPropagation(); e.preventDefault();
+  if (card.dataset.storyGroup) {
+    if (window.netChatOpenGroupStory) window.netChatOpenGroupStory(card.dataset.storyGroup, card.dataset.statusId, { owner: card.dataset.statusOwner, preview: card.dataset.storyPreview || '', ts: Number(card.dataset.storyTs) || 0 });
+    else toast('Group stories are not available right now.');
+    return;
+  }
+  window.netChatOpenStatus(card.dataset.statusOwner, card.dataset.statusId);
+}, true);
+// keyboard: Enter / Space on the card does the same as a tap
+document.getElementById('chatMessagesBody')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const card = e.target.closest?.('.message-reply[data-status-id]'); if (!card) return;
+  e.preventDefault(); card.click();
 }, true);
 
 /* ============================================================
    OWN-STATUS TOOLS: viewers / add / repost / delete
    ============================================================ */
-$('#vViewersBtn').onclick = async () => {
-  const it = viewer.list[viewer.idx];
-  const me = window.netChatAuthUser;
-  if (!it || !me) return;
-
-  const viewerDocs = await loadStatusViewers(me.uid, it.id);
-
-  const rows = await Promise.all(viewerDocs.map(async (v) => {
-    let name = "NetChat User", img = "";
-    try {
-      const u = await getDoc(doc(db, "user", v.uid));
-      if (u.exists()) {
-        name = u.data().userFullname || name;
-        img = u.data().profileImage || "";
-      }
-    } catch {}
-    return `
-      <button type="button" class="viewer-row viewer-profile-btn" data-uid="${v.uid}">
-        <img src="${img || avatarURI(name, "#00f0ff")}" alt="">
-        <span class="vr-meta"><b>${esc(name)}</b><small>Viewed your status</small></span>
-        <span class="vr-time">${v.viewedAt ? timeAgo(v.viewedAt) : ""}</span>
-      </button>`;
-  }));
-
-  $('#viewersCount').textContent = viewerDocs.length;
-  $('#viewersList').innerHTML = rows.join('') ||
-    `<div class="status-empty">No views yet</div>`;
-
+/* The viewers sheet opens at once (with a skeleton) and fills in as the names arrive. Tapping a viewer opens a chat with them;
+   tapping their photo opens their profile card instead. While it is open on your own status, the status waits. */
+const viewerProfileCache = new Map();
+async function viewerProfile(uid) {
+  if (viewerProfileCache.has(uid)) return viewerProfileCache.get(uid);
+  let p = { name: 'NetChat User', img: '' };
+  try { const u = await getDoc(doc(db, 'user', uid)); if (u.exists()) { const d = u.data(); p = { name: d.userFullname || p.name, img: d.profileImage || '' }; } } catch {}
+  viewerProfileCache.set(uid, p);
+  return p;
+}
+let viewersToken = 0, viewersPaused = false;
+async function showViewersSheet(statusId, { pause = true } = {}) {
+  const me = window.netChatAuthUser; if (!me || !statusId) return;
+  const token = ++viewersToken;
+  viewersPaused = pause && viewer.open;
+  if (viewersPaused) pauseAll();
+  const known = viewer.open ? $('#vViewCount')?.textContent : '';
+  $('#viewersCount').textContent = known && known !== '0' ? known : '…';
+  $('#viewersList').innerHTML = skeletonRows(3);
   openSheet($('#viewersSheet'), $('#viewersBk'));
-};
-
-$('#viewersBk').onclick = () => closeSheet($('#viewersSheet'), $('#viewersBk'));
-$('#viewersList')?.addEventListener('click', async e => { const row=e.target.closest('[data-uid]'); if(!row) return; const snap=await getDoc(doc(db,'user',row.dataset.uid)); if(!snap.exists()) return; const u=snap.data(); $('#modalUserAvatar').src=u.profileImage||'default-avatar.png'; $('#modalNetchatId').textContent=u.netChatID||''; $('#modalUserName').textContent=u.userFullname||'NetChat User'; window.NFVerify?.mark($('#modalUserName'),'user_'+snap.id); $('#modalUserBio').textContent=u.about||'No bio available yet.'; $('#userProfileModal')?.classList.add('active'); $('#profileBackdrop')?.classList.add('active'); });
+  const docs = await loadStatusViewers(me.uid, statusId);
+  if (token !== viewersToken) return;
+  docs.sort((a, b) => statusTime(b.viewedAt) - statusTime(a.viewedAt));
+  $('#viewersCount').textContent = docs.length;
+  if (!docs.length) { $('#viewersList').innerHTML = '<div class="status-empty">No views yet</div>'; return; }
+  const profiles = await Promise.all(docs.map(v => viewerProfile(v.uid)));
+  if (token !== viewersToken) return;
+  $('#viewersList').innerHTML = docs.map((v, i) => {
+    const p = profiles[i];
+    return `<div class="viewer-row" role="button" tabindex="0" data-uid="${esc(v.uid)}" aria-label="Message ${esc(p.name)}"><button type="button" class="vr-ava" data-profile="1" aria-label="View profile"><img src="${p.img || avatarURI(p.name, '#00a884')}" alt=""></button><span class="vr-meta"><b>${esc(p.name)}</b><small>Seen ${v.viewedAt ? timeAgo(v.viewedAt) : 'just now'}</small></span><span class="vr-msg material-symbols-outlined" aria-hidden="true">chat</span></div>`;
+  }).join('');
+}
+function closeViewersSheet() {
+  viewersToken++;
+  closeSheet($('#viewersSheet'), $('#viewersBk'));
+  if (viewersPaused) { viewersPaused = false; if (viewer.open && !viewer.typing) resumeAll(); }
+}
+$('#vViewersBtn').onclick = () => { const it = viewer.list[viewer.idx]; if (it) showViewersSheet(it.id); };
+$('#viewersBk').onclick = closeViewersSheet;
+$('#viewersList')?.addEventListener('click', async e => {
+  const row = e.target.closest('[data-uid]'); if (!row) return;
+  const uid = row.dataset.uid, me = window.netChatAuthUser, wantProfile = !!e.target.closest('[data-profile]');
+  if (!me || !uid) return;
+  try {
+    const snap = await getDoc(doc(db, 'user', uid)); if (!snap.exists()) return toast('This person is no longer available');
+    const u = snap.data();
+    if (wantProfile) {
+      $('#modalUserAvatar').src = u.profileImage || 'default-avatar.png'; $('#modalNetchatId').textContent = u.netChatID || ''; $('#modalUserName').textContent = u.userFullname || 'NetChat User';
+      window.NFVerify?.mark($('#modalUserName'), 'user_' + snap.id); $('#modalUserBio').textContent = u.about || 'No bio available yet.';
+      $('#userProfileModal')?.classList.add('active'); $('#profileBackdrop')?.classList.add('active');
+      return;
+    }
+    closeViewersSheet(); if (viewer.open) closeViewer();
+    await window.netChatOpenConversation({ ...u, uid, isGroup: false }, [me.uid, uid].sort().join('_'), { focus: true });
+  } catch (error) { console.error('STATUS: could not open chat with viewer:', error); toast('Could not open the chat'); }
+});
+$('#viewersList')?.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.viewer-row')) { e.preventDefault(); e.target.click(); } });
 
 $('#vAddMoreBtn').onclick = e => {
   e.stopPropagation();
+  if (viewer.open) closeViewer();                         // the sheet and composer used to open behind the full-screen viewer
   openSheet($('#createSheet'), $('#createSheetBk'));
 };
 

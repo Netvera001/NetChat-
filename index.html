@@ -31,6 +31,9 @@
   
   <link rel="stylesheet" href="vera-launcher.css?v=20261219a">
   <link rel="stylesheet" href="veraai.css?v=20261219a">
+  <link rel="stylesheet" href="netchat-status-v2.css?v=20261220a">
+  <link rel="stylesheet" href="netchat-group-stories.css?v=20261220a">
+  <link rel="stylesheet" href="netchat-layout-fixes.css?v=20261220d">
 
 </head>
 <body>
@@ -83,6 +86,18 @@
 
   <!-- STATUS TAB CONTENT -->
 
+  <header class="st2-head">
+    <button type="button" class="st2-back" id="stBackBtn" aria-label="Back to chats"><span class="material-symbols-outlined">arrow_back</span></button>
+    <div class="st2-head-text">
+      <h1>Status</h1>
+      <p>Updates disappear after 24 hours</p>
+    </div>
+    <button type="button" class="st2-refresh" id="stRefreshBtn" aria-label="Refresh status" title="Refresh"><span class="material-symbols-outlined">refresh</span></button>
+    <button type="button" class="st2-add" id="st2AddBtn" aria-label="Post new status" title="Post new status">
+      <span class="material-symbols-outlined">add</span>
+    </button>
+  </header>
+
   <!-- Privacy shortcut row -->
   <button class="status-privacy-row" id="privacyRow">
     <span class="material-symbols-outlined">lock</span>
@@ -94,6 +109,7 @@
   <!-- MY STATUS CARD -->
   <div class="my-status-card" id="myStatusCard">
     <div class="my-status-avatar" id="myStatusAvatar">
+      <span class="st-ring-wrap" id="myStatusRing" aria-hidden="true"></span>
       <img src="default-avatar.png" alt="me" id="myAvatarImg">
 
       <div class="status-add-icon" id="addStatusBtn" title="Add status">
@@ -109,12 +125,18 @@
     <span class="material-symbols-outlined status-chevron" id="myStatusChevron">
       chevron_right
     </span>
+
+    <div class="my-status-quick" id="myStatusQuick">
+      <button type="button" data-quick="media"><span class="material-symbols-outlined">photo_camera</span><span>Media</span></button>
+      <button type="button" data-quick="text"><span class="material-symbols-outlined">edit</span><span>Text</span></button>
+      <button type="button" data-quick="voice"><span class="material-symbols-outlined">mic</span><span>Voice</span></button>
+    </div>
   </div>
 
   <!-- RECENT UPDATES -->
   <div class="status-section" id="recentSection">
     <div class="status-section-title">
-      <i></i>Recent updates
+      <i></i>Recent updates<em class="st2-count" id="recentCount"></em>
     </div>
 
     <div id="recentList"></div>
@@ -153,10 +175,6 @@
         <div class="create-opt-ic"><span class="material-symbols-outlined">perm_media</span></div>
         <b>Media</b><small>Photos and videos</small>
       </button>
-      <button class="create-opt nx-t-pink" data-mode="voice">
-        <div class="create-opt-ic"><span class="material-symbols-outlined">mic</span></div>
-        <b>Voice</b><small>Record a voice note</small>
-      </button>
 
     </div>
 
@@ -175,6 +193,12 @@
       </button>
 
       <h2 id="composerTitle">New text status</h2>
+    </div>
+
+    <div class="st2-tabs" id="composerTabs" role="tablist" aria-label="Status type">
+      <button type="button" role="tab" data-ctab="media"><span class="material-symbols-outlined">perm_media</span>Media</button>
+      <button type="button" role="tab" data-ctab="text"><span class="material-symbols-outlined">edit</span>Text</button>
+      <button type="button" role="tab" data-ctab="voice"><span class="material-symbols-outlined">mic</span>Voice</button>
     </div>
 
 
@@ -256,7 +280,7 @@
     <div class="v-header">
 
       <button class="v-close" id="vClose" aria-label="Close status">
-        <span class="material-symbols-outlined">arrow_back</span>
+        <span class="material-symbols-outlined">close</span>
       </button>
 
       <div class="v-user" id="vUser"></div>
@@ -286,6 +310,8 @@
 
     </div>
 
+
+    <div class="v-reaction-layer" id="vReactionLayer" aria-hidden="true"></div>
 
     <div class="v-caption" id="vCaption"></div>
 
@@ -827,11 +853,22 @@
 
     <div class="chat-header-actions">
       <button class="members-btn" id="groupMembersBtn" type="button" aria-label="View group members" hidden><span class="material-symbols-outlined">group</span><span>Members</span></button>
-      <button class="icon-btn" id="startCallBtn" aria-label="Video Call">
+      <!-- One call button: tap it to choose Video call or Voice call.
+           The original two buttons stay in the page (hidden) so every existing call feature keeps working. -->
+      <div class="call-picker-wrap" id="callPickerWrap">
+        <button class="icon-btn" id="callPickerBtn" type="button" aria-label="Call" aria-haspopup="menu" aria-expanded="false" aria-controls="callPicker">
+          <span class="material-symbols-outlined">call</span>
+        </button>
+        <div class="call-picker" id="callPicker" role="menu" aria-label="Call options">
+          <button type="button" role="menuitem" data-call="video"><span class="material-symbols-outlined">videocam</span><span>Video call</span></button>
+          <button type="button" role="menuitem" data-call="voice"><span class="material-symbols-outlined">call</span><span>Voice call</span></button>
+        </div>
+      </div>
+      <button class="icon-btn" id="startCallBtn" type="button" aria-label="Video Call" hidden>
         <span class="material-symbols-outlined">videocam</span>
       </button>
 
-      <button class="icon-btn" id="startVoiceCallBtn" aria-label="Voice Call">
+      <button class="icon-btn" id="startVoiceCallBtn" type="button" aria-label="Voice Call" hidden>
         <span class="material-symbols-outlined">call</span>
       </button>
 
@@ -1159,7 +1196,7 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261218a"></script>
+<script type="module" src="script.js?v=20261220c"></script>
 
 <script type="module" src="netchat-upgrades.js?v=20261210c"></script>
 <script type="module" src="netchat-avatar-fallback.js?v=1"></script>
@@ -1167,9 +1204,10 @@
 <script type="module" src="netchat-features.js?v=20261210e"></script>
 <script type="module" src="netchat-devices.js?v=20261218a"></script>
 <script type="module" src="netchat-backup.js?v=20261211a"></script>
-<script type="module" src="netchat-messaging.js?v=20261214a"></script>
+<script type="module" src="netchat-messaging.js?v=20261220b"></script>
 <script type="module" src="netchat-growth.js?v=20261209a"></script>
-<script type="module" src="netchat-voice-status.js?v=20261209a"></script>
+<script type="module" src="netchat-voice-status.js?v=20261220a"></script>
+<script type="module" src="netchat-group-stories.js?v=20261220c"></script>
 <script type="module" src="netchat-pins.js?v=20261209a"></script>
 <script type="module" src="netchat-qr.js?v=20261218b"></script>
 <script type="module" src="netchat-channels.js?v=20261210e"></script>
@@ -1188,6 +1226,7 @@
 <script src="netchat-push.js?v=20261216a" defer></script>
 <script src="menu.js?v=20261210a"></script>
 <script src="chat-menu.js?v=20261208a"></script>
+<script src="netchat-layout-fixes.js?v=20261220c" defer></script>
 
 </body>
 </html>

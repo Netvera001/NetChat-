@@ -65,7 +65,7 @@ function reactionsHTML(reactions, myUid) {
   const { total, groups } = K.groupReactions(reactions, myUid);
   if (!total) return "";
   const shown = groups.slice(0, 3), rest = groups.length - shown.length;
-  return `<div class="nxr-row" role="group" aria-label="${total} reaction${total === 1 ? "" : "s"}">${shown.map((g) => `<button type="button" class="nxr-badge ${g.mine ? "mine" : ""}" data-react-open="${esc(g.emoji)}" aria-label="${esc(g.emoji)} ${g.count}"><span class="nxr-e">${esc(g.emoji)}</span>${g.count > 1 || groups.length === 1 ? `<span class="nxr-n">${g.count}</span>` : ""}</button>`).join("")}${rest > 0 ? `<button type="button" class="nxr-badge more" data-react-open="" aria-label="${rest} more reactions">+${rest}</button>` : ""}${groups.length > 1 ? `<span class="nxr-total" aria-hidden="true">${total}</span>` : ""}</div>`;
+  return `<div class="nxr-row" role="group" aria-label="${total} reaction${total === 1 ? "" : "s"}">${shown.map((g) => `<button type="button" class="nxr-badge ${g.mine ? "mine" : ""}" data-react-open="${esc(g.emoji)}" aria-label="${esc(g.emoji)} ${g.count}"><span class="nxr-e">${esc(g.emoji)}</span><span class="nxr-n">${g.count}</span></button>`).join("")}${rest > 0 ? `<button type="button" class="nxr-badge more" data-react-open="" aria-label="${rest} more reactions">+${rest}</button>` : ""}${groups.length > 1 ? `<span class="nxr-total" aria-hidden="true">${total}</span>` : ""}</div>`;
 }
 let reactionSheet = null;
 async function openReactionDetails(messageId, filter = "") {

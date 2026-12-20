@@ -174,6 +174,7 @@ window.netChatRenderVoiceStatus = (it, stage, api) => {
   wrap.className = "nf-voice-stage";
   const who = it.author ? (it.author.profileImage || "") : (window.netChatUserData?.profileImage || "");
   wrap.innerHTML = `<div class="nv-card"><div class="nv-ava ${who ? "" : "ph"}">${who ? `<img src="${esc(who)}" alt="" data-avatar="true">` : icon("mic")}<i class="nv-ring"></i>${who ? `<span class="nv-badge">${icon("mic")}</span>` : ""}</div>
+    <div class="nv-eq" aria-hidden="true">${"<i></i>".repeat(27)}</div>
     <div class="nv-title">${icon("mic")}Voice status</div>
     <button type="button" class="nv-bigplay" aria-label="Pause">${icon("pause")}</button>
     <div class="nv-track viewer"><div class="nv-pbar"><i style="width:0%"></i></div><div class="nv-times"><span class="c">0:00</span><span class="t">${fmt(it.duration || 0)}</span></div></div>

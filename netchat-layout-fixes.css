@@ -1,0 +1,218 @@
+/* ==========================================================================
+   NetChat — layout & spacing fixes (20 Dec 2026)
+   Loaded LAST. It only restyles; remove this one <link> to go back to the previous look.
+
+   1. Chat header: one "Call" button (Video / Voice picker); no separate Members icon.
+   2. The 3-dot menu always sits ABOVE the group-stories bar (it used to be covered by it).
+   3. Group chat: more breathing room around messages, no "View group info" card.
+   4. Updates / Status screen: nothing is squeezed or hidden under a sticky header, and the
+      floating "+" button no longer covers the last card.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 1. header */
+/* The old buttons stay in the DOM (other features click them) but are never shown. */
+#groupMembersBtn,
+.members-btn,
+#startCallBtn,
+#startVoiceCallBtn { display: none !important; }
+
+.chat-header { position: relative; z-index: 60; gap: 6px; }
+.chat-header-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.chat-header-actions > .icon-btn,
+.chat-header-actions .call-picker-wrap > .icon-btn,
+.chat-header .menu-container > .icon-btn {
+  width: 42px; height: 42px; min-width: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
+}
+.chat-header .chat-user-info { min-width: 0; }
+.chat-header .chat-user-meta { min-width: 0; }
+.chat-header .chat-user-meta h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* keep the group header one tidy row (was a taller, two-row grid built for the extra Members chip) */
+.chat-screen.group-chat-mode .chat-header,
+.chat-screen.is-group-chat .chat-header {
+  display: flex; align-items: center; justify-content: space-between; min-height: 72px; height: auto; padding: 10px 12px; gap: 8px;
+}
+.chat-screen.group-chat-mode .chat-header-actions,
+.chat-screen.is-group-chat .chat-header-actions { gap: 4px; }
+.chat-screen.group-chat-mode .chat-header-actions > .icon-btn,
+.chat-screen.is-group-chat .chat-header-actions .icon-btn,
+.chat-screen.group-chat-mode .menu-container > .icon-btn { width: 42px; height: 42px; }
+.chat-screen.group-chat-mode .chat-user-info,
+.chat-screen.is-group-chat .chat-user-info { min-height: 0; flex: 1 1 auto; }
+@media (max-width: 380px) {
+  .chat-header-actions > .icon-btn,
+  .chat-header-actions .call-picker-wrap > .icon-btn,
+  .chat-header .menu-container > .icon-btn,
+  .chat-screen.group-chat-mode .menu-container > .icon-btn { width: 38px; height: 38px; min-width: 38px; }
+  .chat-header-actions { gap: 2px; }
+}
+
+/* Call picker */
+.call-picker-wrap { position: relative; display: inline-flex; }
+.call-picker {
+  position: absolute; top: calc(100% + 10px); right: -4px; z-index: 250; width: 200px; padding: 6px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 2px;
+  background: #0f172a; border: 1px solid rgba(0, 229, 255, .18); border-radius: 16px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .6), 0 0 24px rgba(0, 229, 255, .06);
+  opacity: 0; transform: translateY(-8px) scale(.97); transform-origin: top right; pointer-events: none; visibility: hidden;
+  transition: opacity .18s ease, transform .2s cubic-bezier(.2, .9, .3, 1.15), visibility 0s linear .2s;
+}
+.call-picker.open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
+.call-picker button {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: transparent;
+  color: #e8f1fb; font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.call-picker button:hover, .call-picker button:focus-visible { background: rgba(0, 229, 255, .1); outline: none; }
+.call-picker button:active { background: rgba(0, 229, 255, .18); }
+.call-picker button .material-symbols-outlined { font-size: 22px; color: #00e5ff; flex: 0 0 22px; }
+.call-picker button[hidden] { display: none !important; }
+
+/* ------------------------------------------------- 2. menus above the stories bar */
+.gs-bar { z-index: 5; }
+.chat-dropdown { z-index: 300; background: #0f172a; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.chat-header .menu-container { z-index: 300; }
+
+/* ------------------------------------------------------------- 3. group chat space */
+.is-group-chat .chat-messages-body,
+.chat-screen.group-chat-mode .chat-messages-body { padding: 18px 14px 28px; gap: 0; scroll-padding-bottom: 24px; }
+.is-group-chat .msg-row { margin-bottom: 14px; }
+.is-group-chat .msg-row.group-incoming { gap: 10px; }
+.is-group-chat .msg-group-content { max-width: min(80%, 380px); }
+.is-group-chat .msg-bubble { padding: 10px 12px 8px; }
+.is-group-chat .group-incoming .msg-bubble { padding: 10px 12px 8px; }
+.is-group-chat .msg-sender-name { margin-bottom: 5px; }
+.is-group-chat .msg-meta { margin-top: 6px; }
+.is-group-chat .msg-reactions, .is-group-chat .nxr-row { margin-top: 8px; }
+.is-group-chat .nx-message-day { margin: 16px 0 18px; }
+.is-group-chat .nx-system-message { margin: 14px auto; }
+/* the old "View group info" card is gone for good, even if an old script tries to draw it */
+.nx-group-welcome { display: none !important; }
+
+/* reaction badges: emoji + number, always */
+.nxr-badge { gap: 6px; padding: 0 10px; }
+.nxr-badge .nxr-n { min-width: 8px; text-align: center; }
+
+/* the header now has only two icons, so the group name gets the space (old rules capped it at 88px) */
+.chat-screen.is-group-chat .chat-user-meta h3,
+.chat-screen.is-group-chat .chat-user-meta p,
+.chat-screen.group-chat-mode .chat-user-meta h3,
+.chat-screen.group-chat-mode .chat-user-meta p { max-width: none; }
+.chat-header .chat-user-meta { flex: 1 1 auto; }
+
+/* ==========================================================================
+   5. GROUP STORIES BAR — slim, glassy, and always gliding left
+   ========================================================================== */
+.gs-bar {
+  height: 62px; min-height: 62px; padding: 0 0 0 10px; align-items: center; box-sizing: border-box; overflow: hidden;
+  background: linear-gradient(180deg, rgba(12, 22, 44, .97), rgba(7, 13, 28, .97));
+  border-bottom: 1px solid rgba(110, 150, 230, .16); box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+}
+.gs-add { gap: 3px; padding: 0 10px 0 0; margin-right: 0; background: transparent; border-right: 1px solid rgba(255, 255, 255, .08); }
+.gs-add-btn {
+  width: 38px; height: 38px; border: 0; color: #fff; background: linear-gradient(#0d1a35, #0d1a35) padding-box, linear-gradient(135deg, #38bdf8, #6366f1 55%, #ec4899) border-box;
+  border: 2px solid transparent; box-shadow: 0 0 14px rgba(99, 102, 241, .28);
+}
+.gs-add-btn .material-symbols-outlined { font-size: 22px; }
+.gs-add > span:last-child { font-size: 9px; letter-spacing: .02em; color: #b8c6dd; }
+.gs-marquee { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%); }
+.gs-fade { display: none; }
+.gs-track { padding-left: 0; backface-visibility: hidden; }
+.gs-set { gap: 12px; padding-right: 12px; }
+/* a perfectly even, GPU-driven slide: only `transform` changes, so nothing is re-laid-out while it moves */
+.gs-track.loop { animation: gsMarquee var(--gs-dur, 14s) linear infinite; will-change: transform; transform: translate3d(0, 0, 0); }
+@keyframes gsMarquee { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(calc(-1 * var(--gs-shift, 0px)), 0, 0); } }
+.gs-bar:hover .gs-track.loop { animation-play-state: running; }
+.gs-bar.hold .gs-track.loop { animation-play-state: paused; }
+@media (hover: hover) { .gs-bar:hover .gs-track.loop { animation-play-state: paused; } }
+@media (prefers-reduced-motion: reduce) { .gs-track.loop { animation: none; } }
+.gs-item { width: 50px; gap: 3px; }
+.gs-ring { width: 42px; height: 42px; }
+.gs-ring img { inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px); }
+.gs-ring-svg .seg.seen { stroke: rgba(130, 150, 190, .35); }
+.gs-name { max-width: 50px; font-size: 9px; font-weight: 600; color: #d3def0; }
+.gs-bar .gs-note { max-width: none; margin: 0 14px 0 8px; font-size: 11.5px; line-height: 1.35; color: #93a6c4; white-space: normal; }
+
+/* ==========================================================================
+   6. STATUS — a full page (like Communities), redesigned
+   Opens over everything, so the chat list header, filters and search are hidden while you are in Status.
+   ========================================================================== */
+#updatesScreen[style*="block"] {
+  position: fixed; inset: 0; z-index: 12000; display: block; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: 0 0 calc(40px + env(safe-area-inset-bottom)); margin: 0;
+  background:
+    radial-gradient(120% 55% at 50% -8%, rgba(0, 168, 132, .16), transparent 62%),
+    radial-gradient(90% 40% at 100% 18%, rgba(99, 102, 241, .10), transparent 60%),
+    #070b11;
+  animation: stPageIn .26s cubic-bezier(.22, 1, .36, 1) backwards;   /* no fill-forwards: a lingering transform would trap the fixed bottom sheets inside this scroller */
+}
+@keyframes stPageIn { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 700px) { #updatesScreen[style*="block"] { left: 0; right: 0; width: min(100%, 620px); margin: 0 auto; animation: none; border-inline: 1px solid rgba(255, 255, 255, .08); } }
+
+/* opened from a chat reply: only the status viewer appears, never the page behind it */
+#updatesScreen.st-ghost { display: block !important; position: fixed; inset: 0; z-index: 12000; overflow: hidden; visibility: hidden; pointer-events: none; background: transparent; animation: none; }
+#updatesScreen.st-ghost .status-viewer.active,
+#updatesScreen.st-ghost .viewers-sheet.open,
+#updatesScreen.st-ghost .sheet-backdrop.show { visibility: visible; pointer-events: auto; }
+
+/* header: same look as the Communities page */
+#updatesScreen .st2-head {
+  position: sticky; top: 0; z-index: 8; margin: 0; padding: calc(12px + env(safe-area-inset-top)) 14px 12px; gap: 10px;
+  display: flex; align-items: center; background: rgba(8, 13, 24, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+#updatesScreen .st2-head-text { flex: 1 1 auto; min-width: 0; }
+#updatesScreen .st2-head h1 { font-size: 20px; letter-spacing: .1px; font-weight: 750; }
+#updatesScreen .st2-head p { margin: 3px 0 0; font-size: 12px; color: #8ea3b8; }
+#updatesScreen .st2-back, #updatesScreen .st2-refresh {
+  flex: 0 0 42px; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .05); color: #dffaff; transition: background .18s, transform .12s;
+}
+#updatesScreen .st2-back:active, #updatesScreen .st2-refresh:active { transform: scale(.94); background: rgba(255, 255, 255, .1); }
+#updatesScreen .st2-refresh.spin .material-symbols-outlined { animation: stSpin .6s linear infinite; }
+@keyframes stSpin { to { transform: rotate(360deg); } }
+#updatesScreen .st2-add { flex: 0 0 42px; width: 42px; height: 42px; border-radius: 14px; background: linear-gradient(135deg, #00c79a, #00a884 60%, #078d74); box-shadow: 0 8px 20px rgba(0, 168, 132, .35); }
+
+/* body spacing */
+#updatesScreen .status-privacy-row {
+  width: calc(100% - 32px); margin: 16px 16px 14px; min-height: 46px; padding: 0 14px; border-radius: 14px; display: flex; align-items: center; gap: 10px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08);
+}
+#updatesScreen .status-privacy-row > span:nth-child(2) { flex: 1 1 auto; text-align: left; font-size: 13.5px; }
+
+/* My status: one calm hero card */
+#updatesScreen .my-status-card {
+  margin: 0 16px 24px; padding: 16px; border-radius: 22px; gap: 14px 14px;
+  background: linear-gradient(160deg, rgba(0, 168, 132, .14), rgba(255, 255, 255, .035) 55%), #0d151c;
+  border: 1px solid rgba(0, 168, 132, .22); box-shadow: 0 14px 34px rgba(0, 0, 0, .32);
+}
+#updatesScreen .my-status-avatar, #updatesScreen .sc-avatar { width: 64px; height: 64px; flex: 0 0 64px; }
+#updatesScreen .my-status-info { flex: 1 1 0; min-width: 0; }
+#updatesScreen .my-status-info h3 { margin: 0 0 3px; font-size: 17px; }
+#updatesScreen .my-status-info p { margin: 0; font-size: 13px; }
+#updatesScreen .my-status-quick { gap: 10px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .08); }
+#updatesScreen .my-status-quick button { min-height: 46px; border-radius: 14px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .06); }
+
+/* sections */
+#updatesScreen .status-section { margin: 0 16px 22px; }
+#updatesScreen .status-section-title { display: flex; align-items: center; gap: 8px; margin: 0 2px 12px; font-size: 11.5px; }
+#updatesScreen .status-section-title i { display: inline-block; border-radius: 50%; }
+
+/* contact rows */
+#updatesScreen #recentList, #updatesScreen #viewedList { gap: 10px; }
+#updatesScreen .status-contact-card { width: 100%; padding: 12px 14px; border-radius: 20px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .07); text-align: left; }
+#updatesScreen .status-contact-card .sc-meta { flex: 1 1 0; min-width: 0; }
+#updatesScreen .status-contact-card .sc-meta b { display: block; }
+#updatesScreen .status-empty { padding: 22px 16px; border-radius: 18px; border: 1px dashed rgba(255, 255, 255, .12); background: transparent; text-align: center; font-size: 13.5px; }
+#updatesScreen .security-stamp { margin: 26px 16px 8px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+#updatesScreen .security-stamp p { margin: 0; }
+
+/* the floating chat "+" must never sit on top of the Status page */
+body:has(#updatesScreen[style*="block"]) .fab-wrapper { display: none; }
+#updatesScreen .st2-head p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+
+/* Status create sheet: two choices now (Text / Media) */
+#updatesScreen .create-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* closed bottom sheets can never be seen or scrolled to */
+#updatesScreen .create-sheet, #updatesScreen .viewers-sheet { transition: transform .35s cubic-bezier(.32, .72, 0, 1), visibility 0s linear .35s; }
+#updatesScreen .create-sheet:not(.open), #updatesScreen .viewers-sheet:not(.open) { visibility: hidden; pointer-events: none; }
+#updatesScreen .create-sheet.open, #updatesScreen .viewers-sheet.open { visibility: visible; transition-delay: 0s, 0s; }
