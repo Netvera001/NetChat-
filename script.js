@@ -5538,9 +5538,48 @@ if (fabBtn) {
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); window.netChatDeferredInstallPrompt = event; });
   window.addEventListener("appinstalled", () => { window.netChatDeferredInstallPrompt = null; toast("NetChat installed successfully"); });
+  /* NC-UPDATE-START: pick up a published update without reinstalling. The app page can stay open for days inside the
+     Android WebView, so check for a new release when the app comes back, and reload (only when it is safe) once one
+     is found. Login (Firebase), localStorage, IndexedDB and the offline cache are not touched by a reload. */
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(error => console.warn("NetChat service worker registration failed:", error)));
+    window.addEventListener("load", () => {
+      let armed = !!navigator.serviceWorker.controller; // the very first install is not an "update"
+      let pending = false, lastCheck = 0, signature = null, touched = false;
+      const reloadOnce = () => { // never more than one automatic reload a minute
+        try { if (Date.now() - Number(sessionStorage.getItem("nc_update_reload") || 0) < 60000) return; sessionStorage.setItem("nc_update_reload", String(Date.now())); } catch (_) {}
+        location.reload();
+      };
+      const safeToReload = () => { // not during a call, and never while something is typed and unsent
+        try {
+          if (window.NetChatCalls?.isActive?.()) return false;
+          for (const el of document.querySelectorAll("textarea, input:not([type]), input[type=text], input[type=search]")) if ((el.value || "").trim()) return false;
+        } catch (_) {}
+        return true;
+      };
+      const markPending = () => { pending = true; if (document.hidden ? safeToReload() : (!touched && safeToReload())) reloadOnce(); };
+      // Which release is the server on? index.html text plus the validators of the two main files.
+      const readSignature = async () => {
+        const part = async (u, head) => { const r = await fetch(u, { cache: "no-cache", method: head ? "HEAD" : "GET" }); return head ? [r.headers.get("etag"), r.headers.get("last-modified"), r.headers.get("content-length")].join("|") : await r.text(); };
+        return (await part("./index.html")) + "#" + (await part("./script.js", true)) + "#" + (await part("./style.css", true));
+      };
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
+        navigator.serviceWorker.addEventListener("controllerchange", () => { if (!armed) { armed = true; return; } markPending(); });
+        const check = (force) => {
+          if (!force && Date.now() - lastCheck < 30000) return;
+          lastCheck = Date.now();
+          reg.update().catch(() => {});
+          readSignature().then((now) => { if (signature === null) signature = now; else if (now !== signature) markPending(); }).catch(() => {});
+        };
+        check(true); // remembers the release this page started with
+        document.addEventListener("visibilitychange", () => { if (document.hidden) { if (pending && safeToReload()) reloadOnce(); } else { touched = false; check(); } });
+        window.addEventListener("pointerdown", () => { touched = true; }, true);
+        window.addEventListener("focus", () => check());
+        window.addEventListener("online", () => check(true));
+        setInterval(() => { if (!document.hidden) check(true); }, 15 * 60 * 1000);
+      }).catch(error => console.warn("NetChat service worker registration failed:", error));
+    });
   }
+  /* NC-UPDATE-END */
 }
 
 /* ---- bridge for chat-menu.js ---- */
