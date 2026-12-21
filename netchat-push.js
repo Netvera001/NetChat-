@@ -14,8 +14,11 @@
   if (window.NCPush) return;
 
   var N = window.NetChatPushNative || null;                  // present only inside the Android app
+  
   var ENDPOINT = window.NETCHAT_PUSH_API_URL ||
-    "https://netchat-vercel-push-pi.vercel.app/api/push";
+  "https://netchat-push.netchat37.workers.dev/";
+    
+    
   var FS_URL = "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
   var ON_AUTH_PAGE = /\/(auth|reset-password)\.html$/i.test(location.pathname);
   var FRESH_MS = 10 * 60 * 1000;                              // only announce messages sent in the last 10 minutes
