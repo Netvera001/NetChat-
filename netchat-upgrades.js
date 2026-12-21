@@ -363,6 +363,7 @@ async function openMemberActions(uid) {
         const requestId = `${me()}_${uid}`;
         await setDoc(doc(window.netChatDB, "contactRequests", requestId), { fromUid: me(), toUid: uid, status: "pending", createdAt: serverTimestamp(), respondedAt: null });
         await setDoc(doc(window.netChatDB, "systemInbox", uid, "items", requestId), { type: "contact_request", requestId, fromUid: me(), createdAt: serverTimestamp(), read: false });
+        try { window.NCPush?.notifySystem?.([{ uid, id: requestId }]); } catch {}
         notify("Contact request sent"); button.remove();
       } else if (action === "role") {
         if (targetAdmin && (data.admins || []).length <= 1 && data.createdBy !== uid) throw new Error("Keep at least one admin in the group");

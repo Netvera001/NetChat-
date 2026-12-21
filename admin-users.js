@@ -1,4 +1,5 @@
 import { F, R, db, rtdb, S, can, $, $$, esc, icon, ago, fmtDate, ms, avatar, pill, statusTone, empty, errState, loading, friendlyError, toast, confirmDialog, openDrawer, closeDrawer, getProfile, displayName, maskEmail, auditInBatch, REPORT_STATUS, SUPPORT_STATUS } from "./admin-core.js";
+import { notifySystem } from "./admin-push.js";
 import { col } from "./admin-stats.js";
 
 const PAGE = 25;
@@ -28,17 +29,19 @@ export async function applyModeration({ targetUid, action, reason, hours = 0, re
     if (until) r.until = until;
     b.set(F.doc(db, "userRestrictions", targetUid), r);
   }
-  if (INBOX[action]) { const m = INBOX[action](reason, hours); b.set(F.doc(collection_(targetUid)), { ...m, actionId: actionRef.id, read: false, createdAt: F.serverTimestamp() }); }
+  const pushItems = [];
+  if (INBOX[action]) { const m = INBOX[action](reason, hours); const ir = F.doc(collection_(targetUid)); pushItems.push({ uid: targetUid, id: ir.id }); b.set(ir, { ...m, actionId: actionRef.id, read: false, createdAt: F.serverTimestamp() }); }
   auditInBatch(b, "user_" + action, targetUid, reason, { reportId, hours: hours || null, name: targetName }, "user");
   if (report) {   // settle the report in the SAME batch: decision, investigation close, and a neutral notice to the reporter
     const status = action === "dismiss" ? "dismissed" : action === "resolve" ? "resolved" : "action_taken";
     b.update(F.doc(db, "reports", report.id), { status, decision: action, decisionReason: reason, reviewedBy: S.user.uid, reviewedAt: F.serverTimestamp() });
     if (report.investigationOpenedBy && (report.investigationOpenedBy === S.user.uid || can("userBan"))) b.update(F.doc(db, "investigations", report.id), { status: "closed", decision: action, decisionReason: reason, closedAt: F.serverTimestamp() });
-    if (report.reporterUid) b.set(F.doc(collection_(report.reporterUid)), { type: "report_update", title: "Your report was reviewed", body: "Thank you for reporting. Our team reviewed your report and has closed it. We don't share the details of actions taken on other accounts.", reportId: report.id, read: false, createdAt: F.serverTimestamp() });
+    if (report.reporterUid) { const rr = F.doc(collection_(report.reporterUid)); pushItems.push({ uid: report.reporterUid, id: rr.id }); b.set(rr, { type: "report_update", title: "Your report was reviewed", body: "Thank you for reporting. Our team reviewed your report and has closed it. We don't share the details of actions taken on other accounts.", reportId: report.id, read: false, createdAt: F.serverTimestamp() }); }
     auditInBatch(b, "report_" + status, report.id, reason, { action, targetUid }, "report");
   }
   if (action === "ban") b.set(F.doc(col("adminNotifications")), { type: "moderation", title: "Account banned", body: `${targetName || targetUid} was banned: ${reason.slice(0, 80)}`, targetId: targetUid, createdBy: S.user.uid, createdAt: F.serverTimestamp() });
   await b.commit();
+  if (pushItems.length) notifySystem(pushItems).catch(() => {});   // phone alerts (best-effort)
   S.cache.delete("u:" + targetUid);
   return actionRef.id;
 }

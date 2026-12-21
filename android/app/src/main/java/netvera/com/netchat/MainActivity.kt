@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
     // Push notifications (see NetChatPush.kt)
     @Volatile private var trustedPage = false
     @Volatile private var pendingChatId: String? = null
+    @Volatile private var pendingTarget: String? = null
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -528,6 +529,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handlePushIntent(intent: Intent?) {
         val i = intent ?: return
+        // A channel post or a NetChat system message was tapped ("channel:<id>" / "inbox").
+        val target = i.getStringExtra(NetChatPush.EXTRA_TARGET)
+        if (target != null) {
+            i.removeExtra(NetChatPush.EXTRA_TARGET)
+            if (NetChatPush.isValidTarget(target)) {
+                pendingTarget = target
+                NetChatPush.cancelTarget(this, target)
+                callPushScript(JS_PUSH_CHECK_PENDING)
+            }
+        }
         val id = i.getStringExtra(NetChatPush.EXTRA_CHAT_ID) ?: return
         i.removeExtra(NetChatPush.EXTRA_CHAT_ID)
         if (!NetChatPush.isValidId(id)) return
@@ -582,6 +593,14 @@ class MainActivity : ComponentActivity() {
             NetChatPush.fetchToken(applicationContext) {
                 runOnUiThread { callPushScript(JS_PUSH_TOKEN_EVENT) }
             }
+        }
+
+        @JavascriptInterface
+        fun consumePendingTarget(): String {
+            if (!trustedPage) return ""
+            val t = pendingTarget.orEmpty()
+            pendingTarget = null
+            return t
         }
 
         @JavascriptInterface

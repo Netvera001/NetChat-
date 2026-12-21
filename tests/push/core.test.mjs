@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPushService, previewFor } from '../../netlify/functions/push-lib/core.mjs';
+import { createPushService, previewFor } from '../../vercel-push/push-lib/core.mjs';
 
 /* ---------- in-memory fakes that mimic the parts of firebase-admin the service uses ---------- */
 function makeDb() {

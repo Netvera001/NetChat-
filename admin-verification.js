@@ -3,6 +3,7 @@
    REQUEST, and the badge exists only when an admin writes verifications/{type_id}. Every action is audited and, where the
    owner must know, a notice is placed in their existing SystemInbox. */
 import { F, db, S, can, $, $$, esc, icon, fmtDate, ms, avatar, pill, empty, errState, loading, friendlyError, toast, openDrawer, closeDrawer, getProfile, displayName, auditInBatch } from "./admin-core.js";
+import { queueSystemPush } from "./admin-push.js";
 import { createGrowth, normChallenge, TYPE_LABEL, NOUN, entityKey, ENTITY_TYPES } from "./netchat-growth.js";
 
 const G = createGrowth(db);
@@ -68,7 +69,7 @@ async function addNotice(batch, uid, id, { title, body, type = "verification", e
   if (id && (await F.getDoc(ref).catch(() => null))?.exists()) return false;
   const data = { type, title: String(title).slice(0, 140), body: String(body).slice(0, 4000), read: false, createdAt: F.serverTimestamp() };
   if (entityType) { data.entityType = entityType; data.entityId = entityId; } if (challengeId) data.challengeId = challengeId;
-  batch.set(ref, data); return true;
+  batch.set(ref, data); queueSystemPush(uid, ref.id); return true;   // phone alert is sent a few seconds later, after the caller commits
 }
 const whereToOpen = (type) => type === "user" ? "Open Settings → My Profile → Verification & Growth" : `Open the ${lc(type)}’s Verification & growth screen`;
 const N = {

@@ -361,6 +361,7 @@ async function openInviteSelector(code, onSent) {
       return b.commit();
     }));
     const ok = results.filter((r) => r.status === "fulfilled").length, bad = results.length - ok;
+    try { window.NCPush?.notifySystem?.(chosen.filter((_, i) => results[i].status === "fulfilled").map((to) => ({ uid: to, id: "invite_" + uid }))); } catch {}
     results.forEach((r, i) => { if (r.status === "rejected") console.warn("invite failed", chosen[i], r.reason?.code); else { const row = list.querySelector(`input[value="${CSS.escape(chosen[i])}"]`)?.closest(".nxi-row"); if (row) { row.classList.add("is-invited"); row.querySelector("input").remove(); row.querySelector(".nxi-check")?.remove(); row.insertAdjacentHTML("beforeend", `<span class="nxi-badge">Invited</span>`); } } });
     if (ok) onSent?.();
     toast(bad ? (ok ? `Sent to ${ok}. ${bad} could not be sent (already invited or no longer a contact).` : "Couldn't send. They may already have been invited, or are no longer contacts.") : `Invitation sent to ${ok} contact${ok === 1 ? "" : "s"}.`);

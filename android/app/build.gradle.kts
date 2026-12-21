@@ -31,7 +31,10 @@ android {
     }
 
     buildTypes {
-        debug { applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
+        // IMPORTANT: no applicationIdSuffix here. A ".debug" package is not in google-services.json, which silently
+        // switched push notifications OFF in every build made without signing secrets. Debug and release now share
+        // the package netvera.com.netchat, so notifications work in both.
+        debug { versionNameSuffix = "-debug" }
         release {
             isMinifyEnabled = false
             // Release builds must use the same private keystore for every update.
@@ -61,15 +64,11 @@ dependencies {
 
 // ---- Firebase Cloud Messaging: apply the Google Services plugin only when it can succeed ----
 // The plugin fails the whole build if google-services.json has no client for the package being built
-// (release = netvera.com.netchat, debug = netvera.com.netchat.debug because of applicationIdSuffix).
+// (debug and release both use netvera.com.netchat).
 // So it is applied only when android/app/google-services.json contains every package this build needs.
 // Otherwise the app still builds and runs normally, with push notifications switched off in that build.
 val ncRequestedTasks = gradle.startParameter.taskNames.joinToString(" ").lowercase()
-val ncNeededPackages = when {
-    "debug" in ncRequestedTasks && "release" !in ncRequestedTasks -> listOf("netvera.com.netchat.debug")
-    "release" in ncRequestedTasks && "debug" !in ncRequestedTasks -> listOf("netvera.com.netchat")
-    else -> listOf("netvera.com.netchat", "netvera.com.netchat.debug")
-}
+val ncNeededPackages = listOf("netvera.com.netchat")   // debug and release share one package (see buildTypes)
 val ncServicesFile = file("google-services.json")
 val ncServicesText = if (ncServicesFile.exists()) ncServicesFile.readText() else ""
 val ncMissingPackages = ncNeededPackages.filter {

@@ -239,6 +239,7 @@ async function sendContactRequest() {
     createdAt: serverTimestamp(),
     read: false
   });
+  try { window.NCPush?.notifySystem?.([{ uid: peerUid, id: requestId }]); } catch {}   // phone alert with the requester's picture
 }
 
 async function getContactRelationship(targetUid) {

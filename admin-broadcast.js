@@ -6,6 +6,7 @@
  *   - recipients can only mark an announcement read/resolved, never edit or delete it.
  * Delivery counts shown to the owner come from the delivery records, not from optimistic counters. */
 import { F, db, S, can, $, $$, esc, icon, ago, fmtDate, ms, avatar, pill, empty, errState, loading, friendlyError, toast, confirmDialog, openDrawer, getProfile, displayName, auditInBatch, sleep } from "./admin-core.js";
+import { notifySystem } from "./admin-push.js";
 import { cnt, col } from "./admin-stats.js";
 
 const PAGE = 100, MAX_SELECTED = 200, SPARK_WRITES = 20000;
@@ -124,7 +125,9 @@ async function deliverChunk(id, b, users, tally, failedOnly = false) {
   try {
     const batch = F.writeBatch(db);
     users.forEach((u) => { batch.set(F.doc(db, "systemInbox", u.uid, "items", id), { type: "announcement", title: b.title, body: fill(b.body, u), broadcastId: id, read: false, createdAt: F.serverTimestamp() }); batch.set(F.doc(db, "broadcasts", id, "deliveries", u.uid), delivery(u.uid, "sent")); });
-    await batch.commit(); tally.sent += users.length; return;
+    await batch.commit(); tally.sent += users.length;
+    notifySystem(users.map((u) => ({ uid: u.uid, id }))).catch(() => {});   // phone alert (best-effort, in the background)
+    return;
   } catch (e) {
     if (users.length > 1) { const h = Math.ceil(users.length / 2); await deliverChunk(id, b, users.slice(0, h), tally); await deliverChunk(id, b, users.slice(h), tally); return; }
     const u = users[0];

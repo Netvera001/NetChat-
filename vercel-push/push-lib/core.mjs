@@ -30,6 +30,12 @@ const DEAD_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token'
 ]);
 
+// Pictures: only our own media host is ever put in a notification (the phone enforces the same rule).
+const cleanPhoto = (u) => (typeof u === 'string' && /^https:\/\/res\.cloudinary\.com\/[^\s"'<>]{4,480}$/.test(u) ? u : '');
+const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+const OFFICIAL_QUIET = new Set(['announcement', 'invitation']);   // these respect the "message notifications" switch; account notices always go out
+const FRESH_MS = 15 * 60 * 1000;
+
 const sha256 = (s) => createHash('sha256').update(String(s)).digest('hex');
 const sameHash = (a, b) => {
   const x = Buffer.from(String(a), 'hex'), y = Buffer.from(String(b), 'hex');
@@ -177,6 +183,22 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
       getAll(recipients.map((r) => db.doc(`user/${r}/blockedUsers/${actor.uid}`))),
       db.doc(`user/${actor.uid}`).get()
     ]);
+    // Picture shown in the notification: the GROUP picture for groups, otherwise the SENDER's profile picture,
+    // honouring the sender's "Profile photo" privacy (Everyone / Contacts / Nobody) for each recipient.
+    const senderData = senderSnap.exists ? senderSnap.data() : {};
+    const senderPhoto = cleanPhoto(senderData.profileImage);
+    const photoPrivacy = (senderData.privacy && senderData.privacy.pfp) || 'Everyone';
+    let contactSnaps = null;
+    if (!isGroup && senderPhoto && photoPrivacy === 'Contacts') {
+      contactSnaps = await getAll(recipients.map((r) => db.doc(`user/${actor.uid}/contacts/${r}`)));
+    }
+    const photoFor = {};
+    recipients.forEach((uid, i) => {
+      if (isGroup) photoFor[uid] = cleanPhoto(chat.groupImage);
+      else if (!senderPhoto || photoPrivacy === 'Nobody') photoFor[uid] = '';
+      else if (photoPrivacy === 'Contacts') photoFor[uid] = contactSnaps && contactSnaps[i].exists ? senderPhoto : '';
+      else photoFor[uid] = senderPhoto;
+    });
 
     // Respect each recipient's own notification choices (same rules the app applies on-screen).
     const eligible = [];
@@ -227,6 +249,7 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
       const data = { type: 'message', chatId, messageId, recipientUid: d.uid, isGroup: isGroup ? '1' : '0', ts: String(sentAt) };
       if (senderName) data.senderName = senderName;
       if (isGroup) data.groupName = groupName;
+      if (photoFor[d.uid]) data.photo = photoFor[d.uid];
       if (preview && showPreview[d.uid]) data.preview = preview;   // message text only if that user allows previews
       return { token: d.token, data, android: { priority: 'high', ttl: TTL_MS } };
     });
@@ -259,6 +282,203 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     return { status: 200, json: result };
   }
 
+
+  // ------------------------------------------------- shared: devices + sending
+  async function activeDevices(uids) {
+    const out = [];
+    const groups = chunk([...new Set(uids)], 30);
+    for (const part of chunk(groups, 8)) {                         // 8 queries at a time keeps big channels fast
+      const res = await Promise.all(part.map((c) => db.collection('pushDevices').where('uid', 'in', c).where('active', '==', true).get()));
+      for (const q of res) out.push(...q.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })));
+    }
+    let devices = out.filter((d) => typeof d.token === 'string' && d.token.length > 0);
+    const linked = devices.filter((d) => d.linked && d.sessionUid);
+    if (linked.length) {                                           // a revoked linked device must stop receiving pushes
+      const t = now();
+      const sess = [];
+      for (const c of chunk(linked.map((d) => db.doc(`deviceSessions/${d.sessionUid}`)), 100)) sess.push(...(await db.getAll(...c)));
+      const revoked = new Set();
+      linked.forEach((d, i) => { const s = sess[i]; if (!s.exists || s.data().status !== 'active' || s.data().ownerUid !== d.uid) revoked.add(d.id); });
+      for (const d of devices) if (revoked.has(d.id)) await d.ref.set({ active: false, token: '', updatedAt: t }, { merge: true });
+      devices = devices.filter((d) => !revoked.has(d.id));
+    }
+    return devices;
+  }
+
+  /** Sends data-only pushes. Returns counts; dead tokens are switched off. */
+  async function deliver(devices, dataFor, result) {
+    const t = now();
+    const messages = devices.map((d) => ({ token: d.token, data: dataFor(d), android: { priority: 'high', ttl: TTL_MS } }));
+    let transient = 0, offset = 0;
+    for (const c of chunk(messages, 500)) {
+      const res = await messaging.sendEach(c);
+      for (let i = 0; i < c.length; i++) {
+        const r = res.responses[i], dev = devices[offset + i];
+        if (r.success) { result.sent++; continue; }
+        result.failed++;
+        const code = r.error && r.error.code;
+        if (DEAD_TOKEN_CODES.has(code)) { await dev.ref.set({ active: false, token: '', updatedAt: t }, { merge: true }); result.removed++; }
+        else { transient++; log('FCM send failed', code); }
+      }
+      offset += c.length;
+    }
+    return transient;
+  }
+
+  async function userSettings(uids) {
+    const out = {};
+    const snaps = [];
+    for (const c of chunk(uids, 100)) snaps.push(...(await db.getAll(...c.map((u) => db.doc(`user/${u}`)))));
+    uids.forEach((u, i) => { out[u] = (snaps[i].exists && snaps[i].data().settings) || {}; });
+    return out;
+  }
+
+  // ----------------------------------------------------------- notifyChannel
+  /** A channel owner/admin published a post: tell every follower (and the other admins) - with the CHANNEL picture. */
+  async function notifyChannel(body) {
+    const actor = await actorFrom(body.idToken);
+    const channelId = need(ID_RE, body.channelId, 'channel id');
+    const postId = need(ID_RE, body.postId, 'post id');
+
+    const chSnap = await db.doc(`channels/${channelId}`).get();
+    if (!chSnap.exists || chSnap.data().deleted === true) throw fail(404, 'Channel not found.');
+    const ch = chSnap.data();
+    const admins = (Array.isArray(ch.admins) ? ch.admins : []).filter((a) => typeof a === 'string');
+    if (ch.ownerId !== actor.uid && !admins.includes(actor.uid)) throw fail(403, 'Only the channel owner or an admin can announce a post.');
+
+    const postSnap = await db.doc(`channels/${channelId}/posts/${postId}`).get();
+    if (!postSnap.exists) throw fail(404, 'Post not found.');
+    const post = postSnap.data();
+    if (post.authorId !== actor.uid) throw fail(403, 'You did not publish this post.');
+    const t = now();
+    const at = toMs(post.createdAt);
+    if (!at) throw fail(404, 'Post is not committed yet.');
+    if (t - at > FRESH_MS) return { status: 200, json: { ok: true, skipped: 'too-old' } };
+
+    const sentRef = db.doc(`pushSent/ch_${channelId}__${postId}`);
+    try { await sentRef.create({ at: t, by: actor.uid }); }
+    catch (e) { if (isExists(e)) return { status: 200, json: { ok: true, duplicate: true } }; throw e; }
+
+    const fol = await db.collection(`channels/${channelId}/followers`).get();
+    const people = new Set(fol.docs.map((d) => d.id));
+    if (typeof ch.ownerId === 'string') people.add(ch.ownerId);
+    admins.forEach((a) => people.add(a));
+    people.delete(actor.uid);
+    const recipients = [...people].filter((p) => ID_RE.test(p)).slice(0, 5000);
+    const result = { ok: true, recipients: recipients.length, eligible: 0, sent: 0, failed: 0, removed: 0 };
+    if (!recipients.length) return { status: 200, json: result };
+
+    const settings = await userSettings(recipients);
+    const eligible = recipients.filter((u) => settings[u].msgNotif !== false);
+    result.eligible = eligible.length;
+    if (!eligible.length) return { status: 200, json: result };
+    const devices = await activeDevices(eligible);
+    if (!devices.length) return { status: 200, json: result };
+
+    const channelName = clip(ch.name || 'Channel', 60);
+    const photo = cleanPhoto(ch.imageUrl);
+    const preview = previewFor(post);
+    const transient = await deliver(devices, (d) => {
+      const data = { type: 'channel', channelId, postId, recipientUid: d.uid, channelName, ts: String(at) };
+      if (photo) data.photo = photo;
+      if (preview && settings[d.uid].previews !== false) data.preview = preview;
+      return data;
+    }, result);
+    if (result.sent === 0 && transient > 0) { await sentRef.delete().catch(() => {}); throw fail(502, 'Push service temporarily unavailable.'); }
+    return { status: 200, json: result };
+  }
+
+  // ------------------------------------------------------------ notifySystem
+  /** Items that already exist in people's systemInbox (admin broadcasts, warnings, support replies, contact requests...).
+   *  The caller only names WHICH items; title/text/picture are all read from Firestore, never taken from the caller. */
+  async function notifySystem(body) {
+    const actor = await actorFrom(body.idToken);
+    if (!Array.isArray(body.items) || !body.items.length || body.items.length > 100) throw fail(400, 'Invalid items.');
+    const seen = new Set();
+    const items = [];
+    for (const it of body.items) {
+      if (!it || typeof it !== 'object') throw fail(400, 'Invalid items.');
+      const uid = need(ID_RE, it.uid, 'user id'), id = need(ID_RE, it.id, 'item id');
+      const key = `${uid}__${id}`;
+      if (!seen.has(key)) { seen.add(key); items.push({ uid, id, key }); }
+    }
+    const t = now();
+    const result = { ok: true, recipients: items.length, eligible: 0, sent: 0, failed: 0, removed: 0, skipped: 0 };
+
+    const snaps = [];
+    for (const c of chunk(items, 100)) snaps.push(...(await db.getAll(...c.map((x) => db.doc(`systemInbox/${x.uid}/items/${x.id}`)))));
+    const valid = [];
+    items.forEach((x, i) => {
+      const s = snaps[i];
+      if (!s.exists) { result.skipped++; return; }
+      const d = s.data();
+      const at = toMs(d.createdAt);
+      if (!at || t - at > FRESH_MS || d.read === true) { result.skipped++; return; }
+      if (d.fromUid && d.fromUid !== actor.uid) { result.skipped++; return; }   // contact requests / invitations: only their sender may announce them
+      valid.push({ ...x, d, at });
+    });
+    if (!valid.length) return { status: 200, json: result };
+
+    // exactly once per item
+    const fresh = [];
+    for (const v of valid) {
+      try { await db.doc(`pushSent/sys_${v.key}`).create({ at: t, by: actor.uid }); fresh.push(v); }
+      catch (e) { if (!isExists(e)) throw e; result.skipped++; }
+    }
+    if (!fresh.length) return { status: 200, json: result };
+
+    const uids = [...new Set(fresh.map((v) => v.uid))];
+    const settings = await userSettings(uids);
+    const requesters = fresh.filter((v) => v.d.type === 'contact_request');
+    const reqName = {}, reqPhoto = {};
+    if (requesters.length) {
+      const rs = await db.doc(`user/${actor.uid}`).get();
+      const rd = rs.exists ? rs.data() : {};
+      const priv = (rd.privacy && rd.privacy.pfp) || 'Everyone';
+      const photo = cleanPhoto(rd.profileImage);
+      const blocks = await db.getAll(...requesters.map((v) => db.doc(`user/${v.uid}/blockedUsers/${actor.uid}`)));
+      const contacts = priv === 'Contacts' ? await db.getAll(...requesters.map((v) => db.doc(`user/${actor.uid}/contacts/${v.uid}`))) : null;
+      requesters.forEach((v, i) => {
+        v.blocked = blocks[i].exists;
+        reqName[v.key] = clip(rd.userFullname || v.d.fromName || 'Someone', 60);
+        reqPhoto[v.key] = !photo || priv === 'Nobody' ? '' : (priv === 'Contacts' ? (contacts && contacts[i].exists ? photo : '') : photo);
+      });
+    }
+    const sendable = fresh.filter((v) => {
+      const st = settings[v.uid];
+      if (v.blocked) return false;
+      if (OFFICIAL_QUIET.has(v.d.type) && st.msgNotif === false) return false;
+      return true;
+    });
+    result.eligible = sendable.length;
+    if (!sendable.length) return { status: 200, json: result };
+
+    const devices = await activeDevices(sendable.map((v) => v.uid));
+    const byUid = new Map();
+    for (const d of devices) { if (!byUid.has(d.uid)) byUid.set(d.uid, []); byUid.get(d.uid).push(d); }
+    let transient = 0, anySent = 0;
+    for (const v of sendable) {
+      const devs = byUid.get(v.uid) || [];
+      if (!devs.length) continue;
+      const isReq = v.d.type === 'contact_request';
+      const title = isReq ? (reqName[v.key] || 'New contact request') : clip(v.d.title, 80) || 'NetChat';
+      const text = isReq ? 'wants to connect with you.' : clip(v.d.body, 140);
+      const showText = settings[v.uid].previews !== false;
+      const r = { sent: 0, failed: 0, removed: 0 };
+      const tr = await deliver(devs, (d) => {
+        const data = { type: 'system', kind: clip(v.d.type, 40), itemId: v.id, recipientUid: d.uid, title, ts: String(v.at) };
+        if (isReq && reqPhoto[v.key]) data.photo = reqPhoto[v.key];
+        if (text && (showText || !isReq)) data.preview = text;
+        return data;
+      }, r);
+      transient += tr;
+      result.sent += r.sent; result.failed += r.failed; result.removed += r.removed; anySent += r.sent;
+      if (r.sent === 0 && tr > 0) await db.doc(`pushSent/sys_${v.key}`).delete().catch(() => {});   // let the caller retry this one
+    }
+    if (anySent === 0 && transient > 0) throw fail(502, 'Push service temporarily unavailable.');
+    return { status: 200, json: result };
+  }
+
   async function handle(body) {
     try {
       if (!body || typeof body !== 'object') throw fail(400, 'Invalid request.');
@@ -266,6 +486,8 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
         case 'register': return await register(body);
         case 'unregister': return await unregister(body);
         case 'notify': return await notify(body);
+        case 'notifyChannel': return await notifyChannel(body);
+        case 'notifySystem': return await notifySystem(body);
         default: throw fail(400, 'Unknown action.');
       }
     } catch (e) {

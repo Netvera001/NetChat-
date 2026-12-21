@@ -1,4 +1,5 @@
 import { F, db, S, can, $, $$, esc, icon, ago, fmtDate, ms, avatar, pill, statusTone, empty, errState, loading, friendlyError, toast, openDrawer, closeDrawer, getProfile, displayName, auditInBatch, auditNow, SUPPORT_STATUS } from "./admin-core.js";
+import { notifySystem } from "./admin-push.js";
 import { col } from "./admin-stats.js";
 import { openUser } from "./admin-users.js";
 
@@ -76,9 +77,10 @@ async function openRequest(id) {
         const b = F.writeBatch(db), rr = F.doc(F.collection(db, "supportRequests", id, "replies"));
         b.set(rr, { authorUid: S.user.uid, authorName: (S.roleDoc.displayName || "NetChat Support").slice(0, 60), body: text, internal, createdAt: F.serverTimestamp() });
         b.update(F.doc(db, "supportRequests", id), { status, assignedTo: S.user.uid, updatedAt: F.serverTimestamp(), lastReplyAt: F.serverTimestamp(), lastReplyBy: S.user.uid });
-        if (!internal) b.set(F.doc(F.collection(db, "systemInbox", r.uid, "items")), { type: "support_reply", title: "NetChat Support replied", body: text.length > 300 ? text.slice(0, 297) + "…" : text, requestId: id, read: false, createdAt: F.serverTimestamp() });
+        const inboxRef = F.doc(F.collection(db, "systemInbox", r.uid, "items"));
+        if (!internal) b.set(inboxRef, { type: "support_reply", title: "NetChat Support replied", body: text.length > 300 ? text.slice(0, 297) + "…" : text, requestId: id, read: false, createdAt: F.serverTimestamp() });
         auditInBatch(b, internal ? "support_internal_note" : "support_reply", id, "", { status, userUid: r.uid }, "supportRequest");
-        await b.commit(); toast(internal ? "Internal note saved." : "Reply sent to the user."); openRequest(id); load(true);
+        await b.commit(); if (!internal) notifySystem([{ uid: r.uid, id: inboxRef.id }]).catch(() => {}); toast(internal ? "Internal note saved." : "Reply sent to the user."); openRequest(id); load(true);
       } catch (e2) { er.hidden = false; er.textContent = friendlyError(e2, "send this reply"); btn.disabled = false; }
     };
     $("#statOnly", body).onclick = async () => { const status = $("#rstat", body).value; try { const b = F.writeBatch(db); b.update(F.doc(db, "supportRequests", id), { status, assignedTo: S.user.uid, updatedAt: F.serverTimestamp() }); auditInBatch(b, "support_status", id, "", { from: r.status, to: status }, "supportRequest"); await b.commit(); toast("Status updated."); openRequest(id); load(true); } catch (e2) { toast(friendlyError(e2, "update the status"), "err"); } };

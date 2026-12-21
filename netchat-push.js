@@ -104,6 +104,34 @@
     await Promise.race([unregisterDevice(true), sleep(2500)]);
   }
 
+  /* ------------------------------------------------------------------ channel posts + system inbox (any client) */
+  async function signedPost(body) {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        var user = window.netChatAuth && window.netChatAuth.currentUser;
+        if (!user) return null;
+        body.idToken = await user.getIdToken();
+        var r = await post(body);
+        if (r.ok) return r;
+        if (r.status >= 500 && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+        return r;                                                     // 4xx: definitive
+      } catch (_) { if (attempt < 2) await sleep(1500 * (attempt + 1)); }
+    }
+    return null;
+  }
+  /** A channel owner/admin just published a post: the server tells followers (with the channel picture). */
+  function notifyChannel(channelId, postId) {
+    if (!channelId || !postId) return Promise.resolve(null);
+    return signedPost({ action: "notifyChannel", channelId: String(channelId), postId: String(postId) });
+  }
+  /** Items just written to people's systemInbox: [{uid, id}, ...]. The server reads the text and picture itself. */
+  async function notifySystem(items) {
+    var list = (items || []).filter(function (x) { return x && x.uid && x.id; });
+    for (var i = 0; i < list.length; i += 100) {
+      await signedPost({ action: "notifySystem", items: list.slice(i, i + 100).map(function (x) { return { uid: String(x.uid), id: String(x.id) }; }) });
+    }
+  }
+
   /* ------------------------------------------------------------------ "I sent a message" trigger (any client) */
   var watchStop = null, watchUid = null, watchTicket = 0, lastDocs = [], inflight = {};
 
@@ -169,10 +197,28 @@
   }
 
   /* ------------------------------------------------------------------ tap on a notification */
+  async function openTarget(target) {
+    try { await Promise.race([window.netChatUserReady, sleep(15000)]); } catch (_) {}
+    var m = /^channel:([A-Za-z0-9_-]{1,200})$/.exec(target);
+    if (m) {
+      var open = await waitFor(function () { return window.netChatOpenChannel; }, 20000, 300);
+      if (open) { try { open(m[1]); } catch (_) {} }
+      return;
+    }
+    if (target === "inbox") {
+      var card = await waitFor(function () { return document.querySelector(".netchat-system-card"); }, 15000, 300);
+      if (card) card.click();                                         // the app's own "NetChat" system card
+    }
+  }
+
   async function checkPending() {
     if (!N) return;
     var user = await waitFor(function () { return window.netChatAuthUser; }, 20000);
     if (!user) return;                                                // not signed in: the id stays with the app until we are
+    // A channel post or a NetChat system message was tapped.
+    var target = "";
+    try { target = String((N.consumePendingTarget && N.consumePendingTarget()) || ""); } catch (_) {}
+    if (target) { await openTarget(target); return; }
     var id = "";
     try { id = String(N.consumePendingChat() || ""); } catch (_) {}
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(id)) return;
@@ -217,6 +263,6 @@
     if (document.visibilityState === "visible") { registerDevice(false); scan(); }
   });
 
-  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice };
+  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice, notifyChannel: notifyChannel, notifySystem: notifySystem };
   start();
 })();
