@@ -5,7 +5,7 @@
    affects the admin action, the item is already saved and shows in the app. */
 import { auth } from "./firebase-core.js";
 
-const ENDPOINT = window.NETCHAT_PUSH_API_URL || "https://netchat-vercel-push-t3hv.vercel.app/api/push";
+const ENDPOINT = window.NETCHAT_PUSH_API_URL || "https://netchat-vercel-push-f2ir.vercel.app/api/push";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function post(items) {
