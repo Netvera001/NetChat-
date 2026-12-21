@@ -2081,5 +2081,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Published website version. An open app listens to appConfig/web so it can load a new release within seconds.
+    // Signed-in users can only read it; you change "version" in the Firebase console (the console is not limited by rules).
+    match /appConfig/{docId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
   }
 }

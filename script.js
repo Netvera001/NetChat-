@@ -5565,17 +5565,37 @@ if (typeof window !== "undefined") {
       navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
         navigator.serviceWorker.addEventListener("controllerchange", () => { if (!armed) { armed = true; return; } markPending(); });
         const check = (force) => {
-          if (!force && Date.now() - lastCheck < 30000) return;
+          if (!force && Date.now() - lastCheck < 5000) return;
           lastCheck = Date.now();
           reg.update().catch(() => {});
           readSignature().then((now) => { if (signature === null) signature = now; else if (now !== signature) markPending(); }).catch(() => {});
         };
         check(true); // remembers the release this page started with
-        document.addEventListener("visibilitychange", () => { if (document.hidden) { if (pending && safeToReload()) reloadOnce(); } else { touched = false; check(); } });
+        // GitHub Pages needs 1-3 minutes to publish, so after the app comes back check again a little later too.
+        let later = [];
+        const stopLater = () => { later.forEach(clearTimeout); later = []; };
+        document.addEventListener("visibilitychange", () => {
+          stopLater();
+          if (document.hidden) { if (pending && safeToReload()) reloadOnce(); }
+          else { touched = false; check(); later = [setTimeout(() => check(true), 45000), setTimeout(() => check(true), 120000)]; }
+        });
         window.addEventListener("pointerdown", () => { touched = true; }, true);
         window.addEventListener("focus", () => check());
         window.addEventListener("online", () => check(true));
-        setInterval(() => { if (!document.hidden) check(true); }, 15 * 60 * 1000);
+        setInterval(() => { if (!document.hidden) check(true); }, 3 * 60 * 1000);
+        // Instant signal: Firestore appConfig/web {version}. Change "version" in the Firebase console after a deploy and
+        // every open app (signed in) hears about it within seconds. Ignored quietly if the document or rule is missing.
+        try {
+          let remote = null, stop = null;
+          onAuthStateChanged(auth, (u) => {
+            if (!u || stop) return;
+            stop = onSnapshot(doc(getFirestore(app), "appConfig", "web"), (snap) => {
+              if (snap.metadata.fromCache) return;
+              const v = snap.exists() ? String(snap.data().version ?? "") : "";
+              if (remote === null) remote = v; else if (v !== remote) { remote = v; markPending(); }
+            }, () => { stop = null; });
+          });
+        } catch (_) {}
       }).catch(error => console.warn("NetChat service worker registration failed:", error));
     });
   }

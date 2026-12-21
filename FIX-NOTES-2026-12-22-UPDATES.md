@@ -16,3 +16,11 @@
 - script.js (only the service worker registration block): checks for a new release when the app comes back, every
   15 minutes while open and when the phone goes online; reloads once found, but never during a call, never with
   unsent text in a box, never while you are touching the screen, at most once a minute.
+
+## Added later: quicker checks + instant signal
+- Checks now run every time the app comes back (5 s minimum gap), again 45 s and 2 min later (Pages needs 1-3 min to
+  publish), and every 3 minutes while the app is open.
+- Instant signal: Firestore document appConfig/web with a field "version" (text). After each deploy, change it
+  (Firebase console > Firestore > appConfig > web > version, e.g. "2026-12-22-1"). Open apps reload within seconds.
+  firestore.rules has a new rule for appConfig (read: signed-in users, write: nobody but the console). PUBLISH THE RULES.
+  First time only: create collection appConfig, document id web, field version (string).
