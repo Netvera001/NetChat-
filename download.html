@@ -17,6 +17,14 @@
   li { margin-bottom: 8px; }
   .note { background: #101A33; border-radius: 12px; padding: 12px 14px; margin-top: 20px; color: #C5D2EA; font-size: 15px; }
   a.link { color: #00D9FF; }
+  button.btn { display: block; width: 100%; border: 0; cursor: pointer; font-family: inherit; text-align: center; background: #00D9FF; color: #080D1C; font-weight: 700; font-size: 18px; padding: 16px; border-radius: 14px; }
+  button.btn[disabled] { opacity: .75; cursor: default; }
+  .bar { display: none; height: 10px; background: #101A33; border-radius: 99px; overflow: hidden; margin-top: 14px; }
+  .bar i { display: block; height: 100%; width: 0; background: #00D9FF; border-radius: 99px; transition: width .15s linear; }
+  .status { min-height: 22px; margin-top: 10px; text-align: center; color: #C5D2EA; font-size: 15px; }
+  .done { display: none; margin-top: 14px; }
+  .done a.btn.alt { background: #101A33; color: #00D9FF; margin-top: 10px; font-size: 16px; padding: 14px; }
+  .small { font-size: 14px; color: #9FB0CC; margin: 6px 0 0; text-align: center; }
 </style>
 </head>
 <body>
@@ -24,7 +32,17 @@
   <h1>NetChat for Android</h1>
   <p class="sub">Free. Tap the button, then install.</p>
 
-  <a class="btn" href="https://github.com/Netvera001/NetChat-/releases/latest/download/app-release.apk">Download NetChat</a>
+  <button class="btn" id="dl" type="button">Download NetChat</button>
+  <div class="bar" id="bar"><i id="fill"></i></div>
+  <div class="status" id="status" aria-live="polite"></div>
+
+  <div class="done" id="done">
+    <a class="btn" href="#" id="again">Install NetChat</a>
+    <a class="btn alt" id="open" href="intent://#Intent;package=netvera.com.netchat;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end">Open NetChat</a>
+    <p class="small">"Open NetChat" works once NetChat is installed.</p>
+  </div>
+
+  <noscript><p><a class="link" href="app-release.apk">Download the app file</a></p></noscript>
 
   <h2>How to install</h2>
   <ol>
@@ -34,9 +52,71 @@
     <li>Tap <b>Install</b>. If Play Protect warns you, tap <b>Install anyway</b>.</li>
   </ol>
 
-  <div class="note">Updates: when a new version is ready, NetChat shows an <b>Update available</b> message inside the app. Tap <b>Update</b> and install it the same way.</div>
+  <div class="note"><b>If it says "App not installed":</b>
+    <ol style="margin-top:8px">
+      <li>Uninstall any old NetChat first.</li>
+      <li>Open the downloaded file from <b>Files by Google</b> (free on the Play Store), not your phone's own file manager.</li>
+      <li>Or install it through Xender or another app that can install files.</li>
+    </ol>
+  </div>
+
+  <div class="note">Your phone may say "File might be harmful". That warning appears for every app that does not come from the Play Store. Tap <b>Download anyway</b>.</div>
+
+  <div class="note">Updates: the NetChat website part updates by itself. When a new app file is released, come back to this page and download it again.</div>
 
   <div class="note">On an iPhone? You cannot install this file. Open <a class="link" href="https://netvera001.github.io/NetChat-/index.html">NetChat in your browser</a> and use <b>Share &gt; Add to Home Screen</b>.</div>
 </main>
+<script>
+(function () {
+  var URL_APK = "app-release.apk";
+  var dl = document.getElementById("dl"), bar = document.getElementById("bar"),
+      fill = document.getElementById("fill"), statusEl = document.getElementById("status"),
+      done = document.getElementById("done"), again = document.getElementById("again"),
+      blobUrl = null;
+
+  function save() {
+    var a = document.createElement("a");
+    a.href = blobUrl; a.download = "NetChat.apk";
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function fail() {
+    bar.style.display = "none"; dl.disabled = false; dl.textContent = "Try again";
+    statusEl.innerHTML = 'Download failed. <a class="link" href="' + URL_APK + '">Tap here to download the file directly</a>.';
+  }
+  again.addEventListener("click", function (e) { e.preventDefault(); if (blobUrl) save(); });
+
+  dl.addEventListener("click", function () {
+    dl.disabled = true; dl.textContent = "Downloading…";
+    bar.style.display = "block"; fill.style.width = "0"; statusEl.textContent = "Starting…";
+    done.style.display = "none";
+    fetch(URL_APK, { cache: "no-cache" }).then(function (res) {
+      if (!res.ok) throw new Error("http " + res.status);
+      var total = parseInt(res.headers.get("content-length") || "0", 10);
+      if (!res.body || !res.body.getReader) return res.blob();
+      var reader = res.body.getReader(), chunks = [], got = 0;
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) return new Blob(chunks, { type: "application/vnd.android.package-archive" });
+          chunks.push(r.value); got += r.value.length;
+          var mb = (got / 1048576).toFixed(2);
+          if (total) {
+            var p = Math.min(100, Math.floor(got * 100 / total));
+            fill.style.width = p + "%"; dl.textContent = "Downloading " + p + "%";
+            statusEl.textContent = mb + " MB of " + (total / 1048576).toFixed(2) + " MB";
+          } else { statusEl.textContent = mb + " MB downloaded"; }
+          return pump();
+        });
+      }
+      return pump();
+    }).then(function (blob) {
+      if (!blob || blob.size < 100000) throw new Error("bad file");
+      blobUrl = URL.createObjectURL(new Blob([blob], { type: "application/vnd.android.package-archive" }));
+      fill.style.width = "100%"; dl.textContent = "Downloaded 100%";
+      statusEl.textContent = "Done. Open the downloaded file and tap Install.";
+      done.style.display = "block"; save();
+    }).catch(fail);
+  });
+})();
+</script>
 </body>
 </html>
