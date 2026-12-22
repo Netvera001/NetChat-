@@ -38,8 +38,8 @@
 
   <div class="done" id="done">
     <a class="btn" href="#" id="again">Install NetChat</a>
-    <a class="btn alt" id="open" href="intent://#Intent;package=netvera.com.netchat;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end">Open NetChat</a>
-    <p class="small">"Open NetChat" works once NetChat is installed.</p>
+    <a class="btn alt" id="open" href="intent://#Intent;package=netvera.com.netchat;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=https%3A%2F%2Fnetvera001.github.io%2FNetChat-%2Fdownload.html%23notinstalled;end">Open NetChat</a>
+    <p class="small">"Open NetChat" works only after NetChat is installed.</p>
   </div>
 
   <noscript><p><a class="link" href="app-release.apk">Download the app file</a></p></noscript>
@@ -82,6 +82,11 @@
   function fail() {
     bar.style.display = "none"; dl.disabled = false; dl.textContent = "Try again";
     statusEl.innerHTML = 'Download failed. <a class="link" href="' + URL_APK + '">Tap here to download the file directly</a>.';
+  }
+  if (location.hash === "#notinstalled") {
+    done.style.display = "block";
+    statusEl.textContent = "NetChat is not installed yet. Download it, then tap Install.";
+    history.replaceState(null, "", location.pathname);
   }
   again.addEventListener("click", function (e) { e.preventDefault(); if (blobUrl) save(); });
 
