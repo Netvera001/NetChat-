@@ -8,9 +8,37 @@
   <meta name="theme-color" content="#071923">
   <!----- Auth gate: the app stays invisible until script.js confirms a signed-in user whose email Firebase
        reports as verified. If scripts fail to load, the page stays blank (fail closed). -->
-  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}html.nc-auth-pending{background:#071923}html.nc-auth-pending::after{content:"Loading NetChat…";position:fixed;top:45%;left:0;right:0;text-align:center;color:#9fdbe6;font:600 16px system-ui,sans-serif}</style>
+  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
   <script>document.documentElement.classList.add("nc-auth-pending")</script>
   <script>try{var r=new URLSearchParams(location.search).get("ref");var at=+localStorage.getItem("nx:pendingRefAt")||0,fresh=localStorage.getItem("nx:pendingRef")&&Date.now()-at<2592e6;if(r&&/^NC[0-9]{11}$/i.test(r)&&!fresh){localStorage.setItem("nx:pendingRef",r.toUpperCase());localStorage.setItem("nx:pendingRefAt",String(Date.now()))}}catch(e){}</script>
+<style>
+#ncBoot{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:#071923;color:#cdeef4;font:600 16px system-ui,sans-serif;visibility:visible}
+#ncBoot i{display:inline-block;font-style:normal;animation:ncDot 1.2s infinite}#ncBoot i:nth-child(2){animation-delay:.2s}#ncBoot i:nth-child(3){animation-delay:.4s}
+@keyframes ncDot{0%,60%,100%{opacity:.2;transform:none}30%{opacity:1;transform:translateY(-4px)}}
+#ncBoot button{border:0;border-radius:12px;padding:12px 22px;background:#00ddeb;color:#03131d;font:700 15px system-ui}
+</style>
+<script>(function(){
+var root=document.documentElement,start=Date.now(),failed=false,box=document.createElement("div");
+box.id="ncBoot";box.setAttribute("role","status");
+box.innerHTML='<div><span></span><i>.</i><i>.</i><i>.</i></div><button type="button" hidden>Try again</button>';
+var text=box.querySelector("span"),btn=box.querySelector("button");
+btn.onclick=function(){location.reload()};
+root.appendChild(box);
+window.ncStage="Starting NetChat";
+window.addEventListener("error",function(e){if(e.target&&e.target.tagName==="SCRIPT")failed=true},true);
+function tick(){
+ if(!root.classList.contains("nc-auth-pending")){box.remove();clearInterval(timer);return}
+ var s=(Date.now()-start)/1000,c=navigator.connection||{},weak=/2g/.test(c.effectiveType||""),m=window.ncStage,retry=false;
+ if(navigator.onLine===false){m="No internet connection. Turn on data or Wi-Fi";retry=s>10}
+ else if(failed){m="Part of NetChat did not download. Check your internet and try again";retry=true}
+ else if(s>30){m="Still not connected. Close NetChat and try again when your internet is better";retry=true}
+ else if(s>18){m="Try switching to another network";retry=true}
+ else if(s>7||(weak&&s>2)){m="Your internet seems slow. Still working on it"}
+ if(text.textContent!==m)text.textContent=m;
+ btn.hidden=!retry;
+}
+var timer=setInterval(tick,400);tick();
+})();</script>
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js">
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js">
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js">
@@ -18,6 +46,40 @@
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/netchat-192.png">
+<script>(function(){
+  var start=Date.now(),net="ok",busy=false,box=document.createElement("div");
+  box.id="ncNet";box.setAttribute("role","status");
+  box.innerHTML='<div><span></span><i>.</i><i>.</i><i>.</i></div><small></small><button type="button" hidden>Try again</button>';
+  document.documentElement.appendChild(box);
+  var title=box.querySelector("span"),help=box.querySelector("small"),retry=box.querySelector("button");
+  retry.onclick=function(){location.reload()};
+  // Real check: a tiny request that skips the saved copy and is timed.
+  function check(){
+    if(busy)return;busy=true;var t=Date.now(),c=new AbortController(),k=setTimeout(function(){c.abort()},8000);
+    fetch("manifest.webmanifest?ping="+t,{method:"HEAD",cache:"no-store",signal:c.signal})
+      .then(function(){net=Date.now()-t>2000?"slow":"ok"},function(){net="down"})
+      .then(function(){clearTimeout(k);busy=false;draw()});
+  }
+  function draw(){
+    var gate=!!document.getElementById("ncAuthGate");
+    if(!gate&&window.netChatChatsDrawn){box.remove();clearInterval(a);clearInterval(b);return}
+    var s=(Date.now()-start)/1000,con=navigator.connection,
+        off=navigator.onLine===false,
+        slow=net==="slow"||(con&&/2g/.test(con.effectiveType||"")),
+        bad=off||slow||net==="down";
+    var t=gate?"Loading NetChat":"Loading your chats",h="";
+    if(off){t="No internet connection";h="Turn on mobile data or Wi-Fi."}
+    else if(net==="down"){t="Can\u2019t connect";h="Check your internet or try another connection."}
+    else if(slow){t="Your internet is slow";h=s>20?"Try changing to another Wi-Fi or mobile data.":"Please wait."}
+    else if(s>15){t="Still loading";h="This is taking longer than usual."}
+    if(s>45){h=bad?"If this continues, close NetChat and try again when your internet is better.":"If this continues, close NetChat and try again later."}
+    title.textContent=t;help.textContent=h;retry.hidden=!(off||s>45);
+    box.className=gate?"":"mini";
+  }
+  var a=setInterval(draw,1000),b=setInterval(check,7000);
+  addEventListener("online",check);addEventListener("offline",draw);
+  draw();check();
+})();</script>
   <link rel="stylesheet" href="css/material-icons.css">
   <!-- Google Material Symbols Outlined fallback -->
 
@@ -1201,7 +1263,7 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261222s"></script>
+<script type="module" src="script.js?v=20261222t"></script>
 
 <script type="module" src="netchat-upgrades.js?v=20261221a"></script>
 <script type="module" src="netchat-avatar-fallback.js?v=1"></script>

@@ -379,6 +379,7 @@ function netChatGoToAuth(query) {
 }
 
 onAuthStateChanged(auth, async (user) => {
+  window.ncStage = "Signing you in";
   if (!user && isLinkedMode) {
     // The linked session on this device is gone (cleared storage, revoked and signed out…): forget it safely.
     abandonLinkedAccount({ keepMessage: "session=expired" });
@@ -442,6 +443,25 @@ onAuthStateChanged(auth, async (user) => {
   const userDocRef = doc(db, "user", user.uid);
   window.netChatUserRef = userDocRef;
 
+  window.ncStage = "Getting your profile";
+  // Never keep a verified user locked out while the profile is slow: open the app after 2.5 s with what this
+  // phone already knows. Read receipts and typing stay off until the real privacy settings arrive.
+  const openEarly = setTimeout(() => {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(`nc:me:${user.uid}`) || "null"); } catch (_) {}
+    window.netChatUserData = {
+      uid: user.uid,
+      userFullname: user.displayName || "NetChat User",
+      userEmail: user.email || "",
+      privacy: { readReceipts: false, typing: false },
+      ...saved
+    };
+    netChatReleaseAuthGate();
+    const nameEl = document.getElementById("profileName");
+    if (nameEl) nameEl.textContent = window.netChatUserData.userFullname;
+    window.resolveNetChatUserReady(window.netChatUserData);
+  }, 2500);
+
   let userSnapshot;
   try {
     userSnapshot = await getDocFromCache(userDocRef).catch(() => getDoc(userDocRef));
@@ -453,7 +473,9 @@ onAuthStateChanged(auth, async (user) => {
       console.error("Offline cache read failed:", cacheError);
       // Verified user, profile unreadable (offline): keep the shell usable rather than leaving
       // the UI waiting forever for netChatUserReady. This does NOT write anything.
+      clearTimeout(openEarly);
       window.netChatUserData = {
+        privacy: { readReceipts: false, typing: false },
         uid: user.uid,
         userFullname: user.displayName || (user.email ? user.email.split("@")[0] : "NetChat User"),
         userEmail: user.email || "",
@@ -465,6 +487,7 @@ onAuthStateChanged(auth, async (user) => {
     }
   }
 
+  clearTimeout(openEarly);
   if (!userSnapshot.exists()) {
     // A verified Auth account without a Firestore profile is an INCOMPLETE registration.
     // The client no longer fabricates profiles here; auth.html creates it once, safely.
@@ -498,6 +521,10 @@ onAuthStateChanged(auth, async (user) => {
 
   window.netChatUserData = userData;
   window.resolveNetChatUserReady(userData);
+  try {
+    const { userFullname, netChatID, profileImage, about, privacy } = userData;
+    localStorage.setItem(`nc:me:${user.uid}`, JSON.stringify({ userFullname, netChatID, profileImage, about, privacy }));
+  } catch (_) {}
   try {
     // Keep this device's account list (name / ID / photo shown in the account switcher) up to date.
     if (isLinkedMode) upsertAccount({ key: activeAccountKey, name: userData.userFullname || "", netChatID: userData.netChatID || "", photo: /^https?:/.test(userData.profileImage || "") ? userData.profileImage : "", lastUsed: Date.now() });
@@ -1682,12 +1709,14 @@ window.netChatUserReady.then(() => {
 
     renderNetChatSystemCard();
     applyChatListFilters();
+    window.netChatChatsDrawn = true; // hides the loading message
   };
 
   onSnapshot(chatsQuery, (snapshot) => {
     latestChats = snapshot;
     renderChatList(snapshot).catch((error) => console.error("Chat list could not be drawn:", error));
   }, (error) => {
+    window.netChatChatsDrawn = true;
     console.error("NetChat chat-list listener failed for chats where participants contains current user:", error);
     toast(`Chat list failed (${error.code || "Firestore error"}). Check the chats read rule.`);
   });
