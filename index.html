@@ -8,9 +8,14 @@
   <meta name="theme-color" content="#071923">
   <!----- Auth gate: the app stays invisible until script.js confirms a signed-in user whose email Firebase
        reports as verified. If scripts fail to load, the page stays blank (fail closed). -->
-  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
+  <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}html.nc-auth-pending{background:#071923}html.nc-auth-pending::after{content:"Loading NetChat…";position:fixed;top:45%;left:0;right:0;text-align:center;color:#9fdbe6;font:600 16px system-ui,sans-serif}</style>
   <script>document.documentElement.classList.add("nc-auth-pending")</script>
   <script>try{var r=new URLSearchParams(location.search).get("ref");var at=+localStorage.getItem("nx:pendingRefAt")||0,fresh=localStorage.getItem("nx:pendingRef")&&Date.now()-at<2592e6;if(r&&/^NC[0-9]{11}$/i.test(r)&&!fresh){localStorage.setItem("nx:pendingRef",r.toUpperCase());localStorage.setItem("nx:pendingRefAt",String(Date.now()))}}catch(e){}</script>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/netchat-192.png">
   <link rel="stylesheet" href="css/material-icons.css">
@@ -1196,7 +1201,7 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261221a"></script>
+<script type="module" src="script.js?v=20261222s"></script>
 
 <script type="module" src="netchat-upgrades.js?v=20261221a"></script>
 <script type="module" src="netchat-avatar-fallback.js?v=1"></script>

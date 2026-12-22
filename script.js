@@ -103,7 +103,7 @@ async function getSenderProfile(uid) {
     const photoPrivacy = safeProfile.privacy?.pfp || "Everyone";
     if (photoPrivacy === "Nobody") safeProfile.profileImage = "";
     if (photoPrivacy === "Contacts") {
-      const contact = await getDoc(doc(window.netChatDB, "user", uid, "contacts", window.netChatAuthUser?.uid || "")).catch(() => null);
+      const contact = await fastDoc(doc(window.netChatDB, "user", uid, "contacts", window.netChatAuthUser?.uid || "")).catch(() => null);
       if (!contact?.exists()) safeProfile.profileImage = "";
     }
   }
@@ -1391,20 +1391,53 @@ window.netChatUserReady.then(() => {
     });
   });
 
-  syncPendingMessagesToDelivered();
-  listenForIncomingMessages();
+  listenForIncomingMessages(); // also marks waiting messages as delivered, without downloading every old message
   listenForIncomingCalls();
 
   const chatsRef = collection(window.netChatDB, "chats");
   const chatsQuery = query(chatsRef, where("participants", "array-contains", currentUserId));
 
-  onSnapshot(chatsQuery, async (snapshot) => {
+  // One slow or failed lookup must never hold back the whole chat list.
+  let listTick = 0, latestChats = null, redrawTimer = null;
+  const pending = new Map();
+  const redrawSoon = () => { clearTimeout(redrawTimer); redrawTimer = setTimeout(() => renderChatList(latestChats), 150); };
+  const soon = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(undefined), 1200))]);
+  const lookupPerson = (otherUserId) => {
+    if (pending.has(otherUserId)) return pending.get(otherUserId);
+    const job = (async () => {
+      const snap = await fastDoc(doc(window.netChatDB, "user", otherUserId));
+      if (!snap.exists()) return null;
+      const person = { ...snap.data(), ...(await getSenderProfile(otherUserId)), uid: otherUserId, isGroup: false };
+      // A user who blocked the signed-in account must not expose their profile photo in this chat list.
+      const blockedMe = await fastDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
+      if (blockedMe?.exists()) person.profileImage = "default-avatar.png";
+      return person;
+    })();
+    pending.set(otherUserId, job);
+    job.then(() => pending.delete(otherUserId), () => pending.delete(otherUserId));
+    return job;
+  };
+  const placeholderPerson = (uid) => {
+    let name = "";
+    try { name = JSON.parse(localStorage.getItem(`nx:profile:${uid}`) || "null")?.userFullname || ""; } catch (_) {}
+    return { uid, userFullname: name || "NetChat User", profileImage: "", isGroup: false }; // no photo until privacy is checked
+  };
+
+  if (chatList && !chatList.children.length) chatList.innerHTML = skeletonRows(6);
+
+  const renderChatList = async (snapshot) => {
+    const tick = ++listTick;
     let archiveStates = new Map();
     try {
       const archivedRef = collection(window.netChatDB, "user", currentUserId, "archivedChats");
       let archivedSnapshot = await getDocsFromCache(archivedRef);
-      if (archivedSnapshot.empty && navigator.onLine) archivedSnapshot = await getDocs(archivedRef);
-      else getDocs(archivedRef).catch(() => {});
+      const fresh = getDocs(archivedRef);
+      fresh.catch(() => {});
+      if (archivedSnapshot.empty && navigator.onLine) {
+        const quick = await soon(fresh);
+        if (quick) archivedSnapshot = quick;
+        else fresh.then((late) => { if (!late.empty) redrawSoon(); }).catch(() => {});
+      }
       archivedSnapshot.docs.forEach((archiveDoc) => archiveStates.set(archiveDoc.id, archiveDoc.data()));
     } catch (error) { console.warn("Archive state could not be loaded:", error); }
     const chatDataPromises = snapshot.docs.map(async (chatDoc) => {
@@ -1433,18 +1466,25 @@ window.netChatUserReady.then(() => {
       }
       if (!otherUserId) return null;
 
-      const otherUserRef = doc(window.netChatDB, "user", otherUserId);
-      const otherUserSnapshot = await getDoc(otherUserRef);
-      if (!otherUserSnapshot.exists()) return null;
-      const otherUserData = { ...otherUserSnapshot.data(), ...(await getSenderProfile(otherUserId)), uid: otherUserId, isGroup: false };
-      // A user who blocked the signed-in account must not expose their profile photo in this chat list.
-      const blockedMe = await fastDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
-      if (blockedMe?.exists()) otherUserData.profileImage = "default-avatar.png";
+      const job = lookupPerson(otherUserId);
+      let otherUserData;
+      try {
+        otherUserData = await soon(job);
+        if (otherUserData === undefined) {
+          job.then(redrawSoon, () => {});
+          otherUserData = placeholderPerson(otherUserId);
+        }
+      } catch (error) {
+        console.warn("Chat profile could not be loaded:", error);
+        otherUserData = placeholderPerson(otherUserId);
+      }
+      if (!otherUserData) return null;
 
       return { chatId: chatDoc.id, chatData, otherUserData };
     });
 
     const resolvedChats = (await Promise.all(chatDataPromises)).filter(Boolean);
+    if (tick !== listTick) return; // a newer update is already being drawn
     resolvedChats.sort((a, b) => Number((b.chatData.pinnedBy || []).includes(currentUserId)) - Number((a.chatData.pinnedBy || []).includes(currentUserId)) || ((b.chatData.lastMessageAt?.toMillis?.() || 0) - (a.chatData.lastMessageAt?.toMillis?.() || 0)));
 
     if (activeConversationId && !resolvedChats.some((c) => c.chatId === activeConversationId) && !(archiveStates.get(activeConversationId) && !archiveStates.get(activeConversationId).deletedAt)) {
@@ -1642,6 +1682,11 @@ window.netChatUserReady.then(() => {
 
     renderNetChatSystemCard();
     applyChatListFilters();
+  };
+
+  onSnapshot(chatsQuery, (snapshot) => {
+    latestChats = snapshot;
+    renderChatList(snapshot).catch((error) => console.error("Chat list could not be drawn:", error));
   }, (error) => {
     console.error("NetChat chat-list listener failed for chats where participants contains current user:", error);
     toast(`Chat list failed (${error.code || "Firestore error"}). Check the chats read rule.`);
