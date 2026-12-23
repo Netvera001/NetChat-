@@ -54,7 +54,12 @@ async function loadStaff(el, owner) {
       const v = $("#newm", el).value.trim(), role = $("#newr", el).value; if (!v) return;
       try {
         const q = /^NC\d{11}$/i.test(v) ? F.where("netChatID", "==", v.toUpperCase()) : F.where("userEmail", "==", v.toLowerCase());
-        const u = await F.getDocs(F.query(col("user"), q, F.limit(1))); if (u.empty) return toast("No NetChat user matches that NetChat number or e-mail.", "err");
+        let u = await F.getDocs(F.query(col("user"), q, F.limit(1)));
+        if (u.empty && v.includes("@")) {
+          const hit = await F.getDocs(F.query(col("userPrivate"), F.where("email", "==", v.toLowerCase()), F.limit(1)));
+          if (!hit.empty) u = await F.getDocs(F.query(col("user"), F.where("theNewCreatedUser", "==", hit.docs[0].id), F.limit(1)));
+        }
+        if (u.empty) return toast("No NetChat user matches that NetChat number or e-mail.", "err");
         const p = { uid: u.docs[0].id, ...u.docs[0].data() }; if (p.uid === S.user.uid) return toast("You are the owner already.", "err");
         const c = await confirmDialog({ title: "Grant " + ROLE_LABEL[role], body: `<p>Give <b>${esc(displayName(p))}</b> (${esc(p.netChatID)}) the <b>${ROLE_LABEL[role]}</b> role?</p>`, confirmLabel: "Grant role", reason: true }); if (!c.ok) return;
         await writeRole(p.uid, role, true, p, "role_assign", c.reason); toast("Role granted."); loadStaff(el, owner);

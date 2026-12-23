@@ -547,7 +547,6 @@ const database = getFirestore(app);
             if (snap.exists()) return false;                    // another tab won the race: never overwrite
             tx.set(profileRef, {
                 userFullname: fullName,
-                userEmail: user.email,
                 netChatID,
                 theNewCreatedUser: user.uid,
                 profileImage: /^https:\/\//.test(image) ? image : '',

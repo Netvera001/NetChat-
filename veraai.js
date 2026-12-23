@@ -549,6 +549,12 @@
     send(m.text, att);
   }
   async function send(text, att) {
+    // Opening a place is handled on the phone: instant, works offline, and needs no AI call.
+    const place = !att && window.netChatFindPlace?.(text);
+    if (place) {
+      addMsg({ role: "ai", text: `Opening ${place.name}…` });
+      return closeAll(() => setTimeout(() => { try { place.open(); } catch (e) { toast(`I couldn't open ${place.name}. ${e?.message || ""}`); } }, 50));
+    }
     const nav = !att && localNavigation(text);
     if (nav) return addMsg({ role: "ai", text: "Sure — tap the button to open it.", actions: nav });
     if (!apiBase()) return addMsg({ role: "ai", error: true, text: "Vera's server isn't connected yet. Ask the NetChat owner to finish the Cloudflare setup." });

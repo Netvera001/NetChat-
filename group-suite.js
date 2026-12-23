@@ -355,7 +355,7 @@ async function sendSpecialMessage(fields, preview) {
   const conversationRef = doc(window.netChatDB, "chats", conversationId);
   const snapshot = await getDoc(conversationRef);
   const messageRef = await addDoc(collection(conversationRef, "messages"), {
-    senderId: uid(), text: "", media: [], timestamp: serverTimestamp(), status: "sent", replyTo: null, ...fields
+    senderId: uid(), text: "", media: [], timestamp: serverTimestamp(), status: "sent", replyTo: null, ...fields, ...window.netChatExpiry(snapshot.data())
   });
   const participants = suite.target.isGroup ? (suite.group?.participants || suite.target.participants || []) : [uid(), suite.target.theNewCreatedUser || suite.target.uid];
   const values = {

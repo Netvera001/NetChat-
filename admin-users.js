@@ -81,7 +81,7 @@ async function runSearch() {
     const found = new Map(), add = (s) => s.docs.forEach((d) => found.set(d.id, { uid: d.id, ...d.data() })), jobs = [];
     const up = raw.toUpperCase().replace(/\s+/g, "");
     if (/^NC\d{1,11}$/.test(up) || /^\d{11}$/.test(up)) { const id = up.startsWith("NC") ? up : "NC" + up; jobs.push(F.getDocs(F.query(col("user"), F.where("netChatID", ">=", id), F.where("netChatID", "<=", id + ""), F.limit(PAGE))).then(add)); }
-    if (raw.includes("@")) { const e = raw.toLowerCase(); jobs.push(F.getDocs(F.query(col("user"), F.where("userEmail", ">=", e), F.where("userEmail", "<=", e + ""), F.limit(PAGE))).then(add)); }
+    if (raw.includes("@")) { const e = raw.toLowerCase(); jobs.push(F.getDocs(F.query(col("userPrivate"), F.where("email", ">=", e), F.where("email", "<=", e + "\uf8ff"), F.limit(PAGE))).then(async (s) => { for (const x of s.docs) { const d = await F.getDoc(F.doc(db, "user", x.id)); if (d.exists()) found.set(d.id, { uid: d.id, ...d.data(), userEmail: x.data().email }); } })); }
     if (/^[A-Za-z0-9_-]{20,40}$/.test(raw)) jobs.push(F.getDoc(F.doc(db, "user", raw)).then((d) => { if (d.exists()) found.set(d.id, { uid: d.id, ...d.data() }); }));
     if (!raw.includes("@") && !/^NC?\d+$/i.test(raw)) {
       const cap = raw.replace(/\b\w/g, (c) => c.toUpperCase());
@@ -113,6 +113,7 @@ export async function openUser(uid) {
     const [p, r] = await Promise.all([getProfile(uid), restrictionOf(uid)]);
     if (p.missing) { body.innerHTML = empty("person_off", "Profile not found", "This account has no NetChat profile document."); return; }
     let presence = null; try { const s = await R.get(R.ref(rtdb, "presence/" + uid)); presence = s.exists() ? s.val() : null; } catch {}
+    try { const s = await F.getDoc(F.doc(db, "userPrivate", uid)); if (s.exists()) p.userEmail = s.data().email; } catch {}
     const email = can("seeEmail") ? p.userEmail : maskEmail(p.userEmail);
     body.innerHTML = `<div class="prof"><div class="prof-h">${avatar(p, 72)}<div><h2>${esc(displayName(p))}</h2><p class="mute">${esc(p.netChatID || "—")}</p>${statusPill(r)}</div></div>
       <dl class="kv"><dt>Real name / username</dt><dd>${esc(displayName(p))}</dd><dt>NetChat number</dt><dd>${esc(p.netChatID || "—")}</dd><dt>E-mail</dt><dd>${esc(email || "—")}</dd>

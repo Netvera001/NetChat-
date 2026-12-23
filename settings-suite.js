@@ -1109,6 +1109,9 @@
      ============================================================ */
   for (const id of ["profile", "account", "privacy", "chats", "notifications", "appearance", "storage", "help", "about", "starred"]) window.NXSuite.pages[id] = true;
   window.NXSuite.open = openSection;
+  // Used by Vera: every settings page by name, and a way to open one directly.
+  window.NXSuite.listViews = () => Object.keys(views).filter((n) => n !== "storage.category" && n !== "starred.home" && typeof views[n].title === "string").map((n) => ({ name: n, title: views[n].title }));
+  window.NXSuite.openView = (name) => { openSection(name.split(".")[0]); if (!name.endsWith(".home") && views[name]) { stack.length = 1; show(name, {}, true); } };
   window.NXSuite.deactivate = () => { window.NXSuite.active = false; runCleanup(); };
   window.NXSuite.toast = toast;
 

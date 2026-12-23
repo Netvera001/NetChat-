@@ -378,7 +378,7 @@ async function sendReply(e) {
       replyTo: { messageId: "", senderId: s.uid, senderName: String(s.name || "").slice(0, 100), text: `Story · ${preview}`.slice(0, 300), type: s.type === "image" ? "image" : "text", thumb: s.type === "image" ? String(s.mediaUrl || "").slice(0, 500) : "",
         // lets the reply card open this exact story later (same allowed field the Status replies use, so no rules change is needed)
         statusRef: { ownerUid: s.uid, statusId: s.id, groupId: S.gid, type: s.type, thumb: s.type === "image" ? String(s.mediaUrl || "").slice(0, 500) : "" } } };
-    const ref = await F.addDoc(F.collection(chatRef, "messages"), msg);
+    const ref = await F.addDoc(F.collection(chatRef, "messages"), { ...msg, ...window.netChatExpiry(snap.data()) });
     const upd = { lastMessage: `↩ ${text}`.slice(0, 120), lastMessageSenderId: uid, lastMessageAt: F.serverTimestamp(), lastMessageStatus: "sent", lastMessageId: ref.id };
     participants.filter((p) => p !== uid).forEach((p) => { upd[`unreadCount.${p}`] = F.increment(1); });
     await F.updateDoc(chatRef, upd).catch(() => {});

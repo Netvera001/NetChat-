@@ -534,6 +534,16 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   clearTimeout(openEarly);
+  // Keep the e-mail address private: copy it to userPrivate, then remove it from the profile others can read.
+  if (userSnapshot.exists() && userSnapshot.data().userEmail && user.email) {
+    setDoc(doc(window.netChatDB, "userPrivate", user.uid), { email: user.email })
+      .then(() => updateDoc(userDocRef, { userEmail: deleteField() }))
+      .catch((error) => console.warn("E-mail could not be made private yet:", error));
+  } else if (userSnapshot.exists() && user.email && !localStorage.getItem(`nc:private:${user.uid}`)) {
+    setDoc(doc(window.netChatDB, "userPrivate", user.uid), { email: user.email })
+      .then(() => localStorage.setItem(`nc:private:${user.uid}`, "1"))
+      .catch((error) => console.warn("Private details not saved:", error));
+  }
   if (!userSnapshot.exists()) {
     // A verified Auth account without a Firestore profile is an INCOMPLETE registration.
     // The client no longer fabricates profiles here; auth.html creates it once, safely.
@@ -5246,7 +5256,7 @@ document.addEventListener("keydown", (e) => {
 
     featureBody.querySelectorAll("[data-community-group]").forEach(btn=>btn.addEventListener("click",async()=>{
       const id=btn.dataset.communityGroup; const c=mine.find(x=>x.id===id); if(!c)return; const name=prompt("Name for the new group chat inside "+c.name+":",c.name+" group");if(!name||!name.trim())return;
-      try{const membersSnap=await getDocs(collection(db,"communities",id,"members"));const participants=[...new Set(membersSnap.docs.map(d=>d.id))];if(!participants.includes(uid))throw new Error("You are not a member of this community.");if(participants.length<2)throw new Error("Invite at least one other member before creating a group chat.");if(participants.length>100)throw new Error("This group currently supports up to 100 community members.");const chatRef=doc(collection(db,"chats"));const batch=writeBatch(db);batch.set(chatRef,{isGroup:true,type:"group",groupName:name.trim(),createdBy:uid,createdAt:serverTimestamp(),participants,communityId:id,communityName:c.name,unreadCount:Object.fromEntries(participants.map(x=>[x,0])),lastMessage:"Community group created",lastMessageSenderId:uid,lastMessageAt:serverTimestamp(),lastMessageStatus:"sent"});batch.set(doc(db,"communities",id,"groups",chatRef.id),{chatId:chatRef.id,name:name.trim(),createdBy:uid,createdAt:serverTimestamp()});await batch.commit();await window.netChatTrackAchievementEvent?.("group");featureToast("Community group created. Find it in Chats → Groups.");}catch(err){console.error("Create community group failed",err);featureToast(err.message||"Could not create group. Check Firestore rules.");}
+      try{const membersSnap=await getDocs(collection(db,"communities",id,"members"));const participants=[...new Set(membersSnap.docs.map(d=>d.id))];if(!participants.includes(uid))throw new Error("You are not a member of this community.");if(participants.length<2)throw new Error("Invite at least one other member before creating a group chat.");if(participants.length>100)throw new Error("This group currently supports up to 100 community members.");const chatRef=doc(collection(db,"chats"));const batch=writeBatch(db);batch.set(chatRef,{isGroup:true,type:"group",groupName:name.trim(),createdBy:uid,createdAt:serverTimestamp(),participants:[uid],communityId:id,communityName:c.name,unreadCount:{[uid]:0},lastMessage:"Community group created",lastMessageSenderId:uid,lastMessageAt:serverTimestamp(),lastMessageStatus:"sent"});batch.set(doc(db,"communities",id,"groups",chatRef.id),{chatId:chatRef.id,name:name.trim(),createdBy:uid,createdAt:serverTimestamp()});await batch.commit();const refused=await window.netChatAddMembers(chatRef,participants.filter(x=>x!==uid));await window.netChatTrackAchievementEvent?.("group");featureToast(refused?`Group created. ${refused} could not be added because of their privacy settings.`:"Community group created. Find it in Chats → Groups.");}catch(err){console.error("Create community group failed",err);featureToast(err.message||"Could not create group. Check Firestore rules.");}
     }));
 
     featureBody.querySelectorAll("[data-community-delete]").forEach(btn=>btn.addEventListener("click",async()=>{const id=btn.dataset.communityDelete;if(!confirm("Delete this community? It will be marked deleted and hidden from the directory."))return;try{await updateDoc(doc(db,"communities",id),{deleted:true,deletedAt:serverTimestamp()});featureToast("Community deleted");await renderCommunities();}catch(err){console.error(err);featureToast("Could not delete community. Only its owner can delete it.");}}));
@@ -5349,12 +5359,13 @@ document.addEventListener("keydown", (e) => {
         await setDoc(groupRef, {
           isGroup: true, type: "group", groupName: name, groupDescription: description,
           groupImage, createdBy: user.uid, ownerId: user.uid, admins: [user.uid],
-          createdAt: serverTimestamp(), participants, unreadCount, lastMessage: "Group created",
+          createdAt: serverTimestamp(), participants: [user.uid], unreadCount: { [user.uid]: 0 }, lastMessage: "Group created",
           lastMessageSenderId: user.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent",
           memberCanEditInfo: false, memberCanAddOthers: false, onlyAdminsCanMessage: false
         });
+        const refused = await window.netChatAddMembers(groupRef, participants.filter((id) => id !== user.uid));
         await window.netChatTrackAchievementEvent?.("group");
-        featureToast("Group created");
+        featureToast(refused ? `Group created. ${refused} could not be added because of their privacy settings.` : "Group created");
         closeFeature();
         document.getElementById("chatsNavBtn")?.click();
       } catch (error) {
@@ -5787,3 +5798,13 @@ setInterval(() => {
     delete card.dataset.expires;
   });
 }, 3000);
+
+// Members are added one at a time so the server can check each person's "who can add me" choice and blocks.
+window.netChatAddMembers = async (groupRef, ids) => {
+  let refused = 0;
+  for (const id of ids) {
+    try { await updateDoc(groupRef, { participants: arrayUnion(id), [`unreadCount.${id}`]: 0 }); }
+    catch (error) { if (error.code !== "permission-denied") throw error; refused += 1; }
+  }
+  return refused;
+};

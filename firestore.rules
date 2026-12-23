@@ -331,8 +331,9 @@ service cloud.firestore {
       let target = get(/databases/$(database)/documents/user/$(targetUid)).data;
       let mode = target.get('privacy', {}).get('grpInv', 'Everyone');
       let contactPath = /databases/$(database)/documents/user/$(targetUid)/contacts/$(actor());
-      return mode == 'Everyone'
-        || (mode == 'Contacts' && exists(contactPath) && get(contactPath).data.get('status', '') == 'accepted');
+      return noBlockBetween(actor(), targetUid)
+        && (mode == 'Everyone'
+          || (mode in ['Contacts', 'My Contacts'] && exists(contactPath) && get(contactPath).data.get('status', '') == 'accepted'));
     }
 
     function ownMapKeyChanged(fieldName) {
@@ -393,6 +394,8 @@ service cloud.firestore {
       let requestPath = /databases/$(database)/documents/contactRequests/$(userId + '_' + contactId);
       return signedIn()
         && actor() == contactId
+        && exists(requestPath)
+        && get(requestPath).data.status == 'pending'
         && existsAfter(requestPath)
         && getAfter(requestPath).data.fromUid == userId
         && getAfter(requestPath).data.toUid == contactId
@@ -411,9 +414,9 @@ service cloud.firestore {
           'userFullname', 'userEmail', 'netChatID', 'theNewCreatedUser', 'profileImage',
           'profileImagePublicId', 'about', 'privacy', 'createdAt', 'referredBy'
         ])
-        && d.keys().hasAll(['userFullname', 'userEmail', 'netChatID', 'theNewCreatedUser'])
+        && d.keys().hasAll(['userFullname', 'netChatID', 'theNewCreatedUser'])
         && d.theNewCreatedUser == userId                                  // cannot impersonate another UID
-        && d.userEmail == request.auth.token.email                        // must equal the VERIFIED Auth email
+        && d.get('userEmail', request.auth.token.email) == request.auth.token.email   // old app versions only
         && d.userFullname is string && d.userFullname.size() >= 2 && d.userFullname.size() <= 80
         && d.netChatID is string && d.netChatID.matches('^NC[0-9]{11}$')
         && d.get('profileImage', '') is string && d.get('profileImage', '').size() <= 2048
@@ -451,6 +454,10 @@ service cloud.firestore {
       allow create: if isOwner(userId) && validNewProfile(userId);
       // Updates: only the owner, only whitelisted fields; netChatID/userEmail/UID can never change.
       allow update: if isOwner(userId) && validProfileEdit();
+      // The only change allowed to an old public e-mail field is removing it.
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userEmail'])
+        && !('userEmail' in request.resource.data);
       allow delete: if isOwner(userId);
 
       match /chatLists/{listId} {
@@ -533,7 +540,8 @@ service cloud.firestore {
         match /viewers/{viewerId} {
           allow read: if signedIn()
             && (isOwner(userId) || actor() == viewerId);
-          allow create, update: if signedIn() && actor() == viewerId;
+          allow create, update: if signedIn() && actor() == viewerId
+            && (isOwner(userId) || statusAudienceAllowsViewer());
           allow delete: if signedIn()
             && (isOwner(userId) || actor() == viewerId);
         }
@@ -742,6 +750,15 @@ service cloud.firestore {
       }
     }
 
+    // PRIVATE ACCOUNT DETAILS: readable only by the account itself and NetChat staff.
+    match /userPrivate/{userId} {
+      allow get: if isOwner(userId) || anyStaff();
+      allow list: if anyStaff();
+      allow create, update: if realOwner() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['email'])
+        && request.resource.data.email == request.auth.token.email;
+    }
+
     // SHARED COMMUNITIES: public directory, private invitations, members, and linked group chats.
     function communityExists(communityId) {
       return exists(/databases/$(database)/documents/communities/$(communityId));
@@ -777,6 +794,10 @@ service cloud.firestore {
         allow get, list: if isCommunityOwner(communityId) || isCommunityMember(communityId) || adminStaff();
         allow create: if signedIn() && memberUid == request.resource.data.uid
           && memberUid == actor()
+          && (request.resource.data.get('role', '') == 'member'
+            || (request.resource.data.get('role', '') == 'owner'
+              && existsAfter(/databases/$(database)/documents/communities/$(communityId))
+              && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.ownerId == actor()))
           && (
             isCommunityOwner(communityId)
             || (existsAfter(/databases/$(database)/documents/communities/$(communityId))
@@ -1039,7 +1060,7 @@ service cloud.firestore {
       // auto ID and must be created by a participant who becomes their creator.
       allow create: if signedIn() && !isRestricted()
         && request.resource.data.participants is list
-        && request.resource.data.participants.size() >= 2
+        && request.resource.data.participants.size() >= 1
         && request.resource.data.participants.size() <= 100
         && request.resource.data.participants.hasAny([actor()])
         && (
@@ -1057,6 +1078,7 @@ service cloud.firestore {
           ||
           (
             isGroupChat(request.resource.data)
+            && request.resource.data.participants.size() == 1
             && request.resource.data.get('createdBy', '') == actor()
             && request.resource.data.get('groupName', '') is string
           )
@@ -1257,6 +1279,11 @@ service cloud.firestore {
             )
           );
 
+        // "Delete for me" only changes what the caller sees, so it works even in a blocked chat.
+        allow update: if isChatParticipant(conversationId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
+          && onlyHideForSelf();
+
         allow update: if isChatParticipant(conversationId)
           && directChatAllowsMessage(conversationId)
           && (
@@ -1269,14 +1296,16 @@ service cloud.firestore {
             removeMediaOk()
             ||
             (
+              // The sender may move delivery along, but can never mark their own message as read.
               resource.data.senderId == actor()
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readAt', 'deliveredAt'])
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deliveredAt'])
+              && request.resource.data.status in ['sent', 'delivered']
             )
             ||
             (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'status', 'readAt', 'deliveredAt'
-              ])
+              resource.data.senderId != actor()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readAt', 'deliveredAt'])
+              && request.resource.data.status in ['delivered', 'read']
             )
             ||
             (
@@ -1288,11 +1317,6 @@ service cloud.firestore {
               && request.resource.data.expiresAt > request.time - duration.value(2, 'm')
               && request.resource.data.expiresAt <= request.time + duration.value(resource.data.get('viewTimer', 60) + 120, 's')
               && (resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt < resource.data.expiresAt)
-            )
-            ||
-            (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
-              && onlyHideForSelf()
             )
             ||
             (
