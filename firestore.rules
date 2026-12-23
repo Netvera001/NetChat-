@@ -486,6 +486,8 @@ service cloud.firestore {
           let privacy = ownerData.get('statusPrivacy', {});
           let mode = privacy.get('mode', 'contacts');
           return acceptedStatusContact()
+            && !exists(/databases/$(database)/documents/user/$(userId)/blockedUsers/$(actor()))
+            && !exists(/databases/$(database)/documents/user/$(actor())/blockedUsers/$(userId))
             && (mode == 'contacts'
               || (mode == 'except' && !(privacy.get('excluded', []) is list && privacy.get('excluded', []).hasAny([actor()])))
               || (mode == 'only' && privacy.get('included', []) is list && privacy.get('included', []).hasAny([actor()])));
@@ -1093,40 +1095,12 @@ service cloud.firestore {
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['muteUntil'])
               || ownMapKeyChanged('muteUntil')))
           ||
+          // Disappearing messages: one shared timer. Either person in a private chat; admins in a group.
           (request.resource.data.participants == resource.data.participants
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disappearingSeconds'])
-            && isGroupChat(resource.data) && isGroupAdminData(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disappearingSeconds', 'disappearingSince'])
+            && (!isGroupChat(resource.data) || isGroupAdminData(resource.data))
             && request.resource.data.disappearingSeconds is number
-            && request.resource.data.disappearingSeconds in [0, 86400, 604800, 7776000])
-          ||
-          // PERSONAL disappearing messages: each member only writes their own key (any chat type).
-          (request.resource.data.participants == resource.data.participants
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disappearingBy'])
-            && ownMapKeyChanged('disappearingBy'))
-          ||
-          // MUTUAL disappearing messages in private chats: a request is sent by one person and the
-          // timer only becomes shared when the OTHER person accepts that exact request.
-          (request.resource.data.participants == resource.data.participants
-            && !isGroupChat(resource.data)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disappearingBy', 'disappearingRequest', 'disappearingSeconds'])
-            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disappearingBy'])
-              || ownMapKeyChanged('disappearingBy'))
-            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disappearingSeconds'])
-              || (request.resource.data.disappearingSeconds is number
-                && request.resource.data.disappearingSeconds in [0, 86400, 604800, 7776000]
-                && (request.resource.data.disappearingSeconds == 0
-                  || (resource.data.get('disappearingRequest', null) != null
-                    && resource.data.disappearingRequest.status == 'pending'
-                    && resource.data.disappearingRequest.from != actor()
-                    && request.resource.data.disappearingSeconds == resource.data.disappearingRequest.seconds))))
-            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disappearingRequest'])
-              || (request.resource.data.disappearingRequest.from == actor()
-                && request.resource.data.disappearingRequest.status in ['pending', 'cancelled']
-                && request.resource.data.disappearingRequest.seconds in [0, 86400, 604800, 7776000])
-              || (resource.data.get('disappearingRequest', null) != null
-                && resource.data.disappearingRequest.from != actor()
-                && request.resource.data.disappearingRequest.from == resource.data.disappearingRequest.from
-                && request.resource.data.disappearingRequest.status in ['accepted', 'rejected'])))
+            && request.resource.data.disappearingSeconds in [0, 60, 86400, 604800, 7776000])
           ||
           // Group info uses the stored role/permission data, never a browser role claim.
           (request.resource.data.participants == resource.data.participants

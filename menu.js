@@ -194,7 +194,8 @@
 
   /* row builders */
   function toggleRow(o) {
-    const on = store.get(o.key, o.def);
+    // Privacy switches live in the account (Firestore), not in this phone's local settings.
+    const on = ["readReceipts", "typing"].includes(o.key) ? window.netChatUserData?.privacy?.[o.key] !== false : store.get(o.key, o.def);
     return `
       <div class="set-row ${TINTS[o.tint]}" data-key="${esc(o.key)}" style="cursor:default">
         <span class="ic">${icon(o.icon)}</span>
@@ -226,7 +227,9 @@
   }
 
   function chipsRow(o) {
-    const cur = store.get(o.key, o.options[0]);
+    const cur = ["lastSeen", "pfp", "grpInv"].includes(o.key)
+      ? String(window.netChatUserData?.privacy?.[o.key] || "Everyone").replace("My Contacts", "Contacts")
+      : store.get(o.key, o.options[0]);
     return `
       <div class="set-row ${TINTS[o.tint]}" style="cursor:default">
         <span class="ic">${icon(o.icon)}</span>
@@ -712,7 +715,7 @@
         return;
       }
       if (lower.includes("clear cache")) {
-        try { if ("caches" in window) await Promise.all((await caches.keys()).map(k => caches.delete(k))); } catch {}
+        try { if ("caches" in window) await Promise.all((await caches.keys()).filter((k) => !k.startsWith("netchat-shell-")).map(k => caches.delete(k))); } catch {}
         toast("App cache cleared"); return;
       }
       if (lower.includes("help center") || lower.includes("contact netchat support") || lower.includes("report a problem")) {
@@ -733,7 +736,7 @@
         }
         if (b.dataset.action === "clearCache") {
           if ("caches" in window) {
-            caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {});
+            caches.keys().then((ks) => ks.filter((k) => !k.startsWith("netchat-shell-")).forEach((k) => caches.delete(k))).catch(() => {});
           }
           toast("Cache cleared ✦");
         }

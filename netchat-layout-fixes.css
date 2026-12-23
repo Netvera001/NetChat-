@@ -216,3 +216,47 @@ body:has(#updatesScreen[style*="block"]) .fab-wrapper { display: none; }
 #updatesScreen .create-sheet, #updatesScreen .viewers-sheet { transition: transform .35s cubic-bezier(.32, .72, 0, 1), visibility 0s linear .35s; }
 #updatesScreen .create-sheet:not(.open), #updatesScreen .viewers-sheet:not(.open) { visibility: hidden; pointer-events: none; }
 #updatesScreen .create-sheet.open, #updatesScreen .viewers-sheet.open { visibility: visible; transition-delay: 0s, 0s; }
+
+/* ==========================================================================
+   7. ALIGNMENT AND BREATHING ROOM (22 Dec 2026)
+   ========================================================================== */
+
+/* chat list: one even grid, so the name and preview get the free width */
+#chatList .chat-card { display: flex; align-items: center; gap: 12px; padding: 12px; min-height: 76px; box-sizing: border-box; }
+#chatList .chat-card > img { flex: 0 0 50px; width: 50px; height: 50px; margin: 0; }
+#chatList .chat-card .chat-info { flex: 1 1 0; min-width: 0; margin: 0; padding: 0; }
+#chatList .chat-card .chat-info h3,
+#chatList .chat-card .chat-info p { margin: 0; max-width: none; width: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.4; }
+#chatList .chat-card .chat-info p { margin-top: 4px; display: block; }
+#chatList .chat-card .chat-right { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin: 0; min-width: 0; }
+#chatList .chat-card .chat-right > span { margin: 0; white-space: nowrap; }
+#chatList .chat-card .chat-favorite-toggle { flex: 0 0 32px; width: 32px; height: 40px; margin: 0 -4px 0 -4px; border-color: transparent; background: transparent; }
+
+/* message composer: finger-sized, evenly spaced tools */
+.input-area .input-icon-btn { width: 40px; height: 40px; min-width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+
+/* settings: sentence case, full descriptions, everything on the same two columns */
+#settingsPage .set-row { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 14px; text-align: left; text-transform: none; letter-spacing: normal; }
+#settingsPage .set-row .ic { flex: 0 0 38px; }
+#settingsPage .set-row .meta { text-transform: none; letter-spacing: normal; }
+#settingsPage .set-row .meta b { font-size: 14.5px; line-height: 1.35; text-transform: none; letter-spacing: normal; }
+#settingsPage .set-row .meta small { white-space: normal; overflow: visible; line-height: 1.45; text-transform: none; letter-spacing: normal; overflow-wrap: anywhere; }
+#settingsPage .set-row .trail { flex: 0 0 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#settingsPage .choice-chips { padding: 4px 14px 14px; gap: 8px; }
+#settingsPage .choice-chips .choice-chip { flex: 1 1 auto; }
+#settingsPage .choice-chip { min-height: 40px; padding-inline: 16px; }
+#settingsPage .hero-edit { min-height: 36px; min-width: 60px; top: 12px; right: 12px; }
+#settingsPage .hero-copy { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; margin: -5px -6px -5px 0; }
+
+/* Status header: let the sentence wrap instead of cutting it off */
+#updatesScreen .st2-head p { white-space: normal; overflow: visible; line-height: 1.4; }
+
+/* the floating chat "+" must not cover settings rows */
+body:has(#settingsPage.open) .fab-wrapper { display: none; }
+#settingsPage button, #settingsPage button b, #settingsPage button strong { text-transform: none; letter-spacing: normal; }
+
+/* narrow phones: no cut-off button labels, and the Edit button never sits on the name */
+@media (max-width: 360px) {
+  #updatesScreen .my-status-quick button { flex-direction: column; justify-content: center; gap: 4px; min-height: 58px; padding: 8px 4px; }
+}
+#settingsPage .hero-card .hero-meta h3 { padding-right: 64px; line-height: 1.3; overflow-wrap: anywhere; }

@@ -983,7 +983,7 @@
       const btn = $("#ssClear", box); btn.disabled = true;
       try {
         const before = await stats(); let removed = 0, cleared = 0;
-        for (const k of before.names) { const c = await caches.open(k); const reqs = await c.keys(); for (const r of reqs) { if (await c.delete(r)) removed++; } if (await caches.delete(k)) cleared++; }
+        for (const k of before.names.filter((k) => !k.startsWith("netchat-shell-"))) { const c = await caches.open(k); const reqs = await c.keys(); for (const r of reqs) { if (await c.delete(r)) removed++; } if (await caches.delete(k)) cleared++; }
         msg(box, `Cleared ${removed} entr${removed === 1 ? "y" : "ies"} from ${cleared} cache${cleared === 1 ? "" : "s"}.`, "ok");
         $(".ss-big", box).innerHTML = `<b>0</b> cached entries in <b>0</b> caches`;
       } catch (e) { console.error(e); msg(box, "The cache could not be cleared completely. " + (e.message || ""), "err"); btn.disabled = false; }

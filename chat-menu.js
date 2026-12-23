@@ -253,7 +253,7 @@
   const isGroupNow=()=>{const t=activeConv().target||{};return t.isGroup===true||t.type==="group";};
   const myName=()=>window.netChatUserData?.userFullname||authUser()?.displayName||"Someone";
   const headerName=()=>($("#chatUserName")?.textContent||"").trim()||"this contact";
-  const durLabel=s=>s===86400?"24 hours":s===604800?"7 days":s===7776000?"90 days":(s?Math.round(s/3600)+" hours":"Off");
+  const durLabel=s=>s===60?"1 minute":s===86400?"24 hours":s===604800?"7 days":s===7776000?"90 days":(s?Math.round(s/3600)+" hours":"Off");
   const shortDur=s=>s===86400?"24h":s===604800?"7d":s===7776000?"90d":(s?Math.round(s/3600)+"h":"");
   const closeMenu=()=>{try{window.NXCloseChatDropdown?.();}catch{}};
   async function need(){const c=await ctx();if(!c)throw new Error("Open a chat first.");return c;}
@@ -263,7 +263,7 @@
     if(!c.data.virtual)return c;
     const snap=await c.f.getDoc(chatRef(c));
     if(!snap.exists()){
-      await c.f.setDoc(chatRef(c),{unreadCount:{[c.u.uid]:0,[c.peer]:0},participants:[c.u.uid,c.peer],lastMessage:"",lastMessageSenderId:c.u.uid,lastMessageAt:c.f.serverTimestamp(),lastMessageStatus:"sent",createdAt:c.f.serverTimestamp()});
+      await c.f.setDoc(chatRef(c),{unreadCount:{[c.u.uid]:0,[c.peer]:0},participants:[c.u.uid,c.peer],lastMessage:"",lastMessageSenderId:c.u.uid,lastMessageAt:c.f.serverTimestamp(),lastMessageStatus:"sent",createdAt:c.f.serverTimestamp(),...window.netChatNewChatTimer()});
     }
     c.data.virtual=false;return c;
   }
@@ -365,52 +365,6 @@
   }
 
   /* ================= disappearing messages ================= */
-  async function respondDis(accept){
-    const c=await need(),d=liveDoc()||c.data,req=d.disappearingRequest;
-    if(!req||req.status!=="pending"||req.from===c.u.uid){toast2("This request is no longer active.");return;}
-    if(accept){
-      await c.f.updateDoc(chatRef(c),{disappearingSeconds:req.seconds,disappearingRequest:{...req,status:"accepted",respondedBy:c.u.uid,respondedAt:Date.now()}});
-      await postSystem(c,`${myName()} accepted. Disappearing messages are now on for both of you (${durLabel(req.seconds)}).`);
-      toast2("Disappearing messages are on for both of you");
-    }else{
-      await c.f.updateDoc(chatRef(c),{disappearingRequest:{...req,status:"rejected",respondedBy:c.u.uid,respondedAt:Date.now()}});
-      await postSystem(c,`${myName()} declined. Disappearing messages stay on only for ${req.fromName||"the person who asked"}; the conversation continues as normal.`);
-      toast2("Request declined. Your chat history is unchanged.");
-    }
-  }
-  function renderDisState(d){
-    addStyle3();
-    const uid=authUser()?.uid,id=activeId();d=d||{};
-    const mutual=Number(d.disappearingSeconds||0),mine=Number(d.disappearingBy?.[uid]?.seconds||0),req=d.disappearingRequest;
-    // header chip
-    const status=$("#chatUserStatus");let chip=$("#nxDisChip");
-    const label=mutual?`⏱ ${shortDur(mutual)}`:(mine?`⏱ ${shortDur(mine)}`:"");
-    if(label&&status){if(!chip){chip=document.createElement("span");chip.id="nxDisChip";status.parentElement.append(chip);}chip.textContent=label;chip.classList.toggle("solo",!mutual);const waiting=!mutual&&req&&req.status==="pending"&&req.from===uid;chip.title=mutual?"Disappearing messages are on for both of you":"Disappearing messages are on only for you"+(waiting?" (waiting for them to accept)":"");chip.setAttribute("aria-label",chip.title);}
-    else chip?.remove();
-    // request banner for the other person
-    let banner=$("#nxDisBanner");
-    const pending=req&&req.status==="pending"&&req.from!==uid&&!isGroupNow()&&Number(req.seconds)>0;
-    if(!pending){banner?.remove();}
-    else{
-      const body=$("#chatMessagesBody");
-      if(body?.parentElement){
-        if(!banner){banner=document.createElement("div");banner.id="nxDisBanner";body.parentElement.insertBefore(banner,body);}
-        const sig=req.createdAt+"|"+req.seconds;
-        if(banner.dataset.sig!==sig){
-          banner.dataset.sig=sig;
-          banner.innerHTML=`<b>⏱ ${esc(req.fromName||headerName())} wants to enable disappearing messages for this conversation</b>Messages will disappear after <b style="display:inline">${durLabel(req.seconds)}</b> for both of you. You can keep chatting either way.<div class="row"><button type="button" class="ok" id="nxDisAccept">✓ Accept</button><button type="button" class="no" id="nxDisReject">Reject</button></div>`;
-          const go=async(a,btn)=>{banner.querySelectorAll("button").forEach(b=>b.disabled=true);try{await respondDis(a);}catch(err){console.error(err);toast2(err.code==="permission-denied"?"Could not respond. Deploy the updated firestore.rules.":(err.message||"Could not respond"));banner.querySelectorAll("button").forEach(b=>b.disabled=false);}};
-          $("#nxDisAccept",banner).onclick=()=>go(true);$("#nxDisReject",banner).onclick=()=>go(false);
-        }
-      }
-    }
-    // tell the requester what the other person decided (once)
-    if(req&&req.from===uid&&(req.status==="rejected"||req.status==="accepted")&&id){
-      const key=`nx:disack:${id}:${req.createdAt}:${req.status}`;
-      try{if(!localStorage.getItem(key)){localStorage.setItem(key,"1");
-        toast2(req.status==="accepted"?`${headerName()} accepted. Disappearing messages are on for both of you (${durLabel(req.seconds)}).`:`${headerName()} declined. Disappearing messages stay on only for you.`);}}catch{}
-    }
-  }
   function syncMenuLabels(){
     const d=liveDoc()||{},uid=authUser()?.uid;
     const items=$$("#mainMenuView .menu-item");
@@ -418,59 +372,10 @@
     const mute=items.find(li=>/^notifications/.test(li.querySelector(".material-symbols-outlined")?.textContent.trim()||""));
     if(mute){const m=isMuted(d,uid);const until=d.muteUntil?.[uid];const u=ms(until);set(mute,m?"notifications_active":"notifications_off",m?"Unmute notifications":"Mute notifications",m?(u?"Muted until "+new Date(u).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}):"Muted"):"");}
     const dis=items.find(li=>li.querySelector(".material-symbols-outlined")?.textContent.trim()==="timer");
-    if(dis){const mu=Number(d.disappearingSeconds||0),mi=Number(d.disappearingBy?.[uid]?.seconds||0);set(dis,"timer","Disappearing messages",mu?durLabel(mu)+" · both of you":(mi?durLabel(mi)+" · only you":"Off"));}
+    if(dis){const mu=Number(d.disappearingSeconds||0);set(dis,"timer","Disappearing messages",mu?durLabel(mu):"Off");}
   }
   async function disappearingFlow(){
-    const c=await need(),uid=c.u.uid,d=liveDoc()||c.data;
-    const group=c.group,admin=group&&((d.admins||[]).includes(uid)||d.createdBy===uid);
-    const mutual=Number(d.disappearingSeconds||0),mine=Number(d.disappearingBy?.[uid]?.seconds||0),req=d.disappearingRequest;
-    const opts=[[0,"Off","Messages stay in the chat"],[86400,"24 hours","New messages disappear after 24 hours"],[604800,"7 days","New messages disappear after 7 days"],[7776000,"90 days","New messages disappear after 90 days"]];
-    let seconds=mutual||mine,scope="me";
-    const statusLine=mutual?`On for <b>both</b> of you: ${durLabel(mutual)}.`:(mine?`On <b>only for you</b>: ${durLabel(mine)}.`:"Currently off.")+(req&&req.status==="pending"&&req.from===uid?` Waiting for ${esc(headerName())} to accept.`:"");
-    const m=modal2("Disappearing messages",`<p class="nxm3-note" style="margin-top:0">${statusLine}</p>
-      ${opts.map(o=>`<button type="button" class="nxm3-choice ${o[0]===seconds?"on":""}" data-s="${o[0]}"><span>${o[1]}<small>${o[2]}</small></span><span class="dot"></span></button>`).join("")}
-      ${group?`<p class="nxm3-note">Who should this apply to?</p>
-        <button type="button" class="nxm3-choice on" data-scope="me"><span>Only me<small>Messages disappear from your view only. Everyone is told you turned it on.</small></span><span class="dot"></span></button>
-        ${admin?`<button type="button" class="nxm3-choice" data-scope="all"><span>Everyone in this group (admin)<small>New messages expire for all members. Members are notified.</small></span><span class="dot"></span></button>`:`<p class="nxm3-note">Only group admins can set a timer for the whole group.</p>`}`
-      :`<p class="nxm3-note">It starts for you right away. ${esc(headerName())} gets a request to turn it on for both of you. If they decline, it stays on only for you and nothing about their chat changes. You can keep chatting either way.</p>`}
-      <div class="nxm3-actions"><button class="secondary" data-x>Cancel</button><button class="primary" id="nxDisGo">Apply</button></div>`);
-    m.root.addEventListener("click",e=>{
-      const s=e.target.closest("[data-s]");if(s){seconds=+s.dataset.s;$$("[data-s]",m.root).forEach(x=>x.classList.toggle("on",x===s));}
-      const sc=e.target.closest("[data-scope]");if(sc){scope=sc.dataset.scope;$$("[data-scope]",m.root).forEach(x=>x.classList.toggle("on",x===sc));}
-    });
-    $("#nxDisGo",m.root).onclick=async()=>{
-      const btn=$("#nxDisGo",m.root);btn.disabled=true;btn.textContent="Saving…";
-      try{
-        await ensureChat(c);
-        const name=myName(),label=durLabel(seconds);
-        if(group&&scope==="all"){
-          if(!admin)throw new Error("Only admins can change the group timer.");
-          await c.f.updateDoc(chatRef(c),{disappearingSeconds:seconds});
-          await postSystem(c,seconds?`${name} turned on disappearing messages for everyone. New messages will disappear after ${label}.`:`${name} turned off disappearing messages for everyone.`);
-        }else if(!seconds){
-          if(!mine&&!mutual){m.close();toast2("Disappearing messages are already off");return;}
-          const patch={[`disappearingBy.${uid}`]:{seconds:0,since:Date.now()}};
-          if(!group&&mutual>0)patch.disappearingSeconds=0;
-          if(!group&&req&&req.status==="pending"&&req.from===uid)patch.disappearingRequest={...req,status:"cancelled"};
-          await c.f.updateDoc(chatRef(c),patch);
-          await postSystem(c,`${name} turned off disappearing messages.`);
-        }else if(group){
-          await c.f.updateDoc(chatRef(c),{[`disappearingBy.${uid}`]:{seconds,since:Date.now()}});
-          await postSystem(c,`${name} turned on disappearing messages for their own view (${label}).`);
-        }else{
-          if(mutual===seconds&&mine===seconds){m.close();toast2("Already on for both of you");return;}
-          const patch={[`disappearingBy.${uid}`]:{seconds,since:Date.now()}};
-          if(mutual!==seconds)patch.disappearingRequest={from:uid,fromName:name,seconds,status:"pending",createdAt:Date.now()};
-          await c.f.updateDoc(chatRef(c),patch);
-          await postSystem(c,mutual&&mutual!==seconds?`${name} wants to change disappearing messages to ${label}. Waiting for ${headerName()} to accept.`:`${name} has turned on disappearing messages (${label}). ${headerName()} can accept to turn it on for both of you.`);
-        }
-        m.close();toast2(seconds?(scope==="all"?"Disappearing messages set for the group":"Disappearing messages on: "+label):"Disappearing messages turned off");
-      }catch(err){
-        console.error(err);btn.disabled=false;btn.textContent="Apply";
-        let e=$(".nxm3-error",m.root);if(!e){e=document.createElement("div");e.className="nxm3-error";$(".nxm2-body",m.root).prepend(e);}
-        e.textContent="Could not save. "+(err.code==="permission-denied"?"Deploy the updated firestore.rules (included in the zip) and try again.":(err.message||""));
-      }
-    };
+    window.netChatOpenTimer(activeId());
   }
 
   /* ================= clear chat (only for me) ================= */
@@ -729,7 +634,7 @@
   const safeUrl=u=>/^https?:\/\//i.test(String(u||""))?String(u):"";
   function visibleDocs(c,docs){
     const d=liveDoc()||c.data||{},uid=c.u.uid,cleared=ms(d.clearedFor?.[uid]);
-    const pers=d.disappearingBy?.[uid]||{},pMs=Number(pers.seconds||0)*1000,pSince=Number(pers.since||0);
+    const pers={},pMs=Number(pers.seconds||0)*1000,pSince=Number(pers.since||0);
     return docs.filter(x=>{const m=x.data(),t=ms(m.timestamp),e=ms(m.expiresAt);
       return !(Array.isArray(m.hiddenFor)&&m.hiddenFor.includes(uid))&&!(e&&e<=Date.now())&&!(cleared&&t&&t<=cleared)&&!(pMs&&t&&t>=pSince&&t+pMs<=Date.now());
     }).sort((a,b)=>ms(a.data().timestamp)-ms(b.data().timestamp));
@@ -895,7 +800,7 @@
   const observer=new MutationObserver(()=>{applySavedTheme();});
   const chatBody=$("#chatMessagesBody");if(chatBody)observer.observe(chatBody,{childList:true});
   window.addEventListener("netchat:conversation-opened",()=>{$("#nxDisBanner")?.remove();$("#nxDisChip")?.remove();syncMembersButton();applySavedTheme();syncMenuLabels();refreshBlockState();watchBlockState();});
-  window.addEventListener("netchat:chatdoc",()=>{syncMembersButton();applySavedTheme();syncMenuLabels();renderDisState(liveDoc()||{});});
+  window.addEventListener("netchat:chatdoc",()=>{syncMembersButton();applySavedTheme();syncMenuLabels();});
   window.addEventListener("netchat:group-open",syncMembersButton);window.addEventListener("netchat:private-open",syncMembersButton);
   openChatFromLink();
   setTimeout(()=>{applySavedTheme();if(activeId())refreshBlockState();},900);

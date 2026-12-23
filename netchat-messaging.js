@@ -273,7 +273,7 @@ async function sendForwarded(dest, items, batchId, srcChat) {
   let chatSnap = await getDoc(chatRef).catch(() => null);
   if (!chatSnap?.exists()) {
     if (dest.group) throw new Error("This group no longer exists");
-    await setDoc(chatRef, { unreadCount: { [dest.other]: 0, [uid]: 0 }, participants: [uid, dest.other], lastMessage: "", lastMessageSenderId: uid, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent", createdAt: serverTimestamp() });
+    await setDoc(chatRef, { unreadCount: { [dest.other]: 0, [uid]: 0 }, participants: [uid, dest.other], lastMessage: "", lastMessageSenderId: uid, lastMessageAt: serverTimestamp(), lastMessageStatus: "sent", createdAt: serverTimestamp(), ...window.netChatNewChatTimer() });
     chatSnap = await getDoc(chatRef);
   }
   const cd = chatSnap.data(), sec = Number(cd.disappearingSeconds) || 0, expiresAtMs = K.computeExpiryMs(sec, Date.now(), serverOffset);

@@ -371,15 +371,37 @@ async function openInviteSelector(code, onSent) {
 renderers.achievements = async (body, h) => {
   await ready();
   body.innerHTML = `<div class="nc-loading">${icon("progress_activity")} Verifying your progress…</div>`;
-  let cfg, state, userDoc = {}, invite = null;
-  try { cfg = await loadConfig(); const uSnap = await getDoc(doc(db(), "user", me())); userDoc = uSnap.data() || {}; state = await ACH.syncAchievements({ db: db(), uid: me(), cfg, userDoc }); }
+  let cfg, state, userDoc = {}, invite = null, saved = null;
+  const key = `nc:ach:${me()}`;
+  try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (_) {}
+  let sentCount = 0;
+  const refresh = async () => {
+    const config = await loadConfig();
+    const user = (await getDoc(doc(db(), "user", me()))).data() || {};
+    const result = await ACH.syncAchievements({ db: db(), uid: me(), cfg: config, userDoc: user });
+    sentCount = await getCountFromServer(collection(db(), "user", me(), "sentInvites")).then((s) => s.data().count).catch(() => 0);
+    const fresh = { sent: sentCount, cfg: config, userDoc: { netChatID: user.netChatID, userFullname: user.userFullname, profileImage: user.profileImage, about: user.about }, state: result };
+    try { localStorage.setItem(key, JSON.stringify(fresh)); } catch (_) {}
+    return fresh;
+  };
+  if (!saved && !navigator.onLine) {
+    body.innerHTML = `<div class="nc-error">${icon("cloud_off")}<h3>No saved achievements yet</h3><p>Open this once with internet and it will work offline after that.</p></div>`;
+    return;
+  }
+  try {
+    if (saved) {
+      ({ cfg, userDoc, state } = saved);
+      // Show the saved copy now; update it quietly for the next visit.
+      if (navigator.onLine) refresh().catch((e) => console.warn("Achievements refresh failed:", e));
+    } else ({ cfg, userDoc, state } = await refresh());
+  }
   catch (error) {
     console.error("Achievements failed:", error);
     body.innerHTML = `<div class="nc-error">${icon("cloud_off")}<h3>Achievements are unavailable</h3><p>${error.code === "permission-denied" ? `Firestore rejected the request while trying to: ${esc(error.step || "load your data")}. Make sure the latest firestore.rules are published to THIS project, then retry.` : error.code === "failed-precondition" ? "A Firestore index is missing. Deploy firestore.indexes.json (or open the link in the browser console error) and retry." : esc(error.message || "Could not load your progress.")}</p><button class="nc-btn" data-retry>Retry</button></div>`;
     body.querySelector("[data-retry]").onclick = h.reopen; return;
   }
   const stats = state.stats || {};
-  if (userDoc.netChatID) invite = { code: userDoc.netChatID, credited: Number(stats.invitesCredited || 0), sent: (await getCountFromServer(collection(db(), "user", me(), "sentInvites")).then((s) => s.data().count).catch(() => 0)) };
+  if (userDoc.netChatID) invite = { code: userDoc.netChatID, credited: Number(stats.invitesCredited || 0), sent: saved ? Number(saved.sent || 0) : sentCount };
   const pstat = ACH.profileStatus(userDoc);
   const stats_ = stats, unlocked = state.unlocked || {}, LV = cfg.levels;
   const sum = state.summary || { tiersUnlocked: 0, tiersTotal: 0 };

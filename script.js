@@ -5,7 +5,8 @@ let replyingToMessage = null;
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
 import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";
 import { segmentedRing, previewTile, floatReaction, skeletonRows } from "./netchat-status-ui.js";   // Status v2 shared view helpers
-import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js";   // media selection / thumbnails / upload pool
+import { outbox, cacheMedia, clearMedia } from "./netchat-offline.js";
+import "./netchat-timer.js";   // media selection / thumbnails / upload pool
 import { bootLinkedSession, rememberPrimary, upsertAccount, abandonLinkedAccount } from "./netchat-devices-core.js";   // linked devices / multi-account (Feature 6)
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-analytics.js";
 import {
@@ -78,6 +79,43 @@ function isChatMutedForUser(chatData, uid = window.netChatAuthUser?.uid) {
 }
 window.netChatIsChatMuted = isChatMutedForUser;
 
+// Live privacy for people on screen: photo choice, contact status and blocking in either direction.
+const peerState = new Map();
+const peerBlocked = (uid) => { const p = peerState.get(uid); return !!(p?.iBlocked || p?.theyBlocked); };
+function watchPeer(uid) {
+  const me = window.netChatAuthUser?.uid;
+  if (!me || !uid || uid === me || peerState.has(uid)) return;
+  const state = {};
+  peerState.set(uid, state);
+  const changed = (key, value) => {
+    if (state[key] === value) return;
+    const was = state[key];
+    state[key] = value;
+    senderProfileCache.delete(uid);
+    window.dispatchEvent(new CustomEvent("netchat:peer-changed", { detail: { uid, key, was } }));
+  };
+  const watch = (ref, onData) => onSnapshot(ref, onData, (error) => console.warn("Privacy listener failed:", error.code));
+  watch(doc(window.netChatDB, "user", uid), (snap) => {
+    const d = snap.data() || {};
+    state.user = snap.exists() ? d : null;
+    changed("pfp", d.privacy?.pfp || "Everyone");
+    changed("lastSeen", d.privacy?.lastSeen || "Everyone");
+    changed("photo", d.profileImage || "");
+  });
+  watch(doc(window.netChatDB, "user", uid, "contacts", me), (snap) => changed("contact", snap.exists()));
+  watch(doc(window.netChatDB, "user", uid, "blockedUsers", me), (snap) => changed("theyBlocked", snap.exists()));
+  watch(doc(window.netChatDB, "user", me, "blockedUsers", uid), (snap) => changed("iBlocked", snap.exists()));
+}
+
+// Statuses are hidden both ways while either person has blocked the other.
+async function blockedEitherWay(uid) {
+  watchPeer(uid);
+  const me = window.netChatAuthUser.uid;
+  const live = peerState.get(uid) || {};
+  const read = async (owner, other) => (await getDoc(doc(window.netChatDB, "user", owner, "blockedUsers", other)).catch(() => null))?.exists() === true;
+  return (live.iBlocked ?? await read(me, uid)) || (live.theyBlocked ?? await read(uid, me));
+}
+
 async function getSenderProfile(uid) {
   if (!uid) return { uid: "", userFullname: "NetChat User", profileImage: "" };
   if (senderProfileCache.has(uid)) return senderProfileCache.get(uid);
@@ -100,6 +138,14 @@ async function getSenderProfile(uid) {
     privacy: profile.privacy || {}
   };
   if (uid !== window.netChatAuthUser?.uid) {
+    watchPeer(uid);
+    const live = peerState.get(uid) || {};
+    if (live.user) Object.assign(safeProfile, { userFullname: live.user.userFullname || safeProfile.userFullname, profileImage: live.user.profileImage || "", privacy: live.user.privacy || {} });
+    const me = window.netChatAuthUser.uid;
+    const blocked = async (owner, other) => (await fastDoc(doc(window.netChatDB, "user", owner, "blockedUsers", other)).catch(() => null))?.exists() === true;
+    const iBlocked = live.iBlocked ?? await blocked(me, uid);
+    const theyBlocked = live.theyBlocked ?? await blocked(uid, me);
+    if (theyBlocked) safeProfile.profileImage = ""; // the blocker still sees the other person's photo
     const photoPrivacy = safeProfile.privacy?.pfp || "Everyone";
     if (photoPrivacy === "Nobody") safeProfile.profileImage = "";
     if (photoPrivacy === "Contacts") {
@@ -755,9 +801,9 @@ function applyChatTheme(conversationId, themeId = globalChatThemeStore.get(conve
 }
 window.netChatApplyChatTheme = applyChatTheme;
 
-let messagePage = { id: "", size: 60 };
+let messagePage = { id: "", size: 60, visible: 0, wanted: null, fromBottom: null, reachedCleared: false };
 function listenToConversationMessages(conversationId) {
-  if (messagePage.id !== conversationId) messagePage = { id: conversationId, size: 60 };
+  if (messagePage.id !== conversationId) messagePage = { id: conversationId, size: 60, visible: 0, wanted: null, fromBottom: null, reachedCleared: false };
   document.getElementById("ncLoadEarlier")?.remove();
   if (messagesUnsubscribe) messagesUnsubscribe();
   applyChatTheme(conversationId);
@@ -784,27 +830,17 @@ function listenToConversationMessages(conversationId) {
     }
     const clearedAt = chatState?.clearedFor?.[myUid];
     const clearedBeforeMs = clearedAt?.toMillis ? clearedAt.toMillis() : (clearedAt ? new Date(clearedAt).getTime() : 0);
-    // Personal disappearing messages: hides messages only for this user, based on each message timestamp.
-    const personalTimer = chatState?.disappearingBy?.[myUid] || {};
-    const personalMs = Number(personalTimer.seconds || 0) * 1000;
-    const personalSince = Number(personalTimer.since || 0);
-    const personalExpired = [];
     const visibleDocs = snapshot.docs.filter((messageDoc) => {
       const messageData = messageDoc.data({ serverTimestamps: "estimate" });
       const expiryMs = messageData.expiresAt?.toMillis ? messageData.expiresAt.toMillis() : (messageData.expiresAt ? new Date(messageData.expiresAt).getTime() : 0);
       const sentAt = messageData.timestamp?.toMillis ? messageData.timestamp.toMillis() : (messageData.timestamp ? new Date(messageData.timestamp).getTime() : 0);
-      const personalDue = !!(personalMs && sentAt && sentAt >= personalSince && sentAt + personalMs <= Date.now());
-      if (personalDue && !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))) personalExpired.push(messageDoc.ref);
       return !(Array.isArray(messageData.hiddenFor) && messageData.hiddenFor.includes(myUid))
         && !(expiryMs && expiryMs <= (window.NCMsg?.serverNow?.() ?? Date.now()))
-        && !(clearedBeforeMs && sentAt && sentAt <= clearedBeforeMs)
-        && !personalDue;
+        && !(clearedBeforeMs && sentAt && sentAt <= clearedBeforeMs);
     });
-    // "Only me" disappearing messages: make the hiding permanent (survives reloads / other devices) instead of only visual.
-    personalExpired.filter((ref) => !window.__ncPersonalHidden?.has(ref.path)).slice(0, 25).forEach((ref) => {
-      (window.__ncPersonalHidden = window.__ncPersonalHidden || new Set()).add(ref.path);
-      updateDoc(ref, { hiddenFor: arrayUnion(myUid) }).catch((e) => { window.__ncPersonalHidden.delete(ref.path); console.warn("Could not persist disappearing-message hiding:", e?.code); });
-    });
+    messagePage.visible = visibleDocs.length;
+    const oldest = snapshot.docs[0]?.data({ serverTimestamps: "estimate" }).timestamp?.toMillis?.() || 0;
+    messagePage.reachedCleared = !!(clearedBeforeMs && oldest && oldest <= clearedBeforeMs);
     const messageProfiles = new Map();
     if (isGroup) {
       const senderIds = new Set();
@@ -983,22 +1019,49 @@ function listenToConversationMessages(conversationId) {
     chatMessagesBody.dataset.rendered = "true";
     window.dispatchEvent(new CustomEvent("netchat:messages-rendered", { detail: { conversationId, snapshot } }));
 
-    if (unreadDocs.length > 0) {
-      unreadDocs.forEach((messageDoc) => updateDoc(messageDoc.ref, { status: "read", readAt: serverTimestamp() }).catch((error) => console.warn("Read receipt update denied:", error)));
-      updateDoc(doc(window.netChatDB, "chats", conversationId), { lastMessageStatus: "read", [`unreadCount.${myUid}`]: 0 }).catch((error) => console.warn("Chat read state update denied:", error));
+    // Read only counts while the app is actually on screen, and respects the Read receipts setting.
+    if (unreadDocs.length > 0 && !document.hidden) {
+      const receipts = window.netChatUserData?.privacy?.readReceipts !== false;
+      const sent = (window.__ncReadSent = window.__ncReadSent || new Set());
+      const fresh = receipts ? unreadDocs.filter((d) => !sent.has(d.ref.path)) : [];
+      fresh.forEach((d) => { sent.add(d.ref.path); updateDoc(d.ref, { status: "read", readAt: serverTimestamp() }).catch((error) => { sent.delete(d.ref.path); console.warn("Read receipt update denied:", error); }); });
+      // The unread badge clears even when read receipts are off.
+      const update = {};
+      if (chatState?.unreadCount?.[myUid] > 0) update[`unreadCount.${myUid}`] = 0;
+      if (fresh.some((d) => d.id === chatState?.lastMessageId)) update.lastMessageStatus = "read";
+      if (Object.keys(update).length) updateDoc(doc(window.netChatDB, "chats", conversationId), update).catch((error) => console.warn("Chat read state update denied:", error));
     }
   };
 
-  const stopMessages = onSnapshot(messagesQuery, { includeMetadataChanges: true }, (snapshot) => {
-    const body = document.getElementById("chatMessagesBody"), old = document.getElementById("ncLoadEarlier");
-    if (snapshot.size < messagePage.size) old?.remove();
-    else if (!old && body) {
-      const more = Object.assign(document.createElement("button"), { id: "ncLoadEarlier", type: "button", textContent: "Load earlier messages" });
-      more.style.cssText = "align-self:center;margin:6px auto;padding:6px 14px;border-radius:14px;border:0;background:#1b2a44;color:#cfe8ff";
-      more.onclick = () => { messagePage.size += 60; listenToConversationMessages(conversationId); };
-      body.parentElement.insertBefore(more, body);
+  // "Load earlier messages" is the first item INSIDE the conversation, on the chat background itself.
+  const placeLoadEarlier = (snapshot) => {
+    const body = document.getElementById("chatMessagesBody");
+    if (!body) return;
+    document.getElementById("ncLoadEarlier")?.remove();
+    const more = snapshot.size >= messagePage.size && !messagePage.reachedCleared;
+    // Older messages that are all expired or deleted show nothing: keep going until something appears.
+    if (messagePage.wanted !== null && more && messagePage.visible <= messagePage.wanted) {
+      messagePage.size += 120;
+      return listenToConversationMessages(conversationId);
     }
-    renderSnapshot(snapshot).catch((error) => { console.error("Message rendering failed:", error); toast("Some messages could not be displayed"); }); }, (error) => {
+    if (messagePage.fromBottom !== null) body.scrollTop = body.scrollHeight - messagePage.fromBottom;
+    if (!snapshot.metadata.fromCache || !navigator.onLine) messagePage.wanted = messagePage.fromBottom = null;
+    if (!more) return;
+    const button = Object.assign(document.createElement("button"), { id: "ncLoadEarlier", type: "button", textContent: "Load earlier messages" });
+    button.style.cssText = "align-self:center;flex:none;display:block;margin:4px auto 10px;padding:7px 16px;border-radius:16px;border:0;background:rgba(32,48,66,.88);color:#cfe8ff;font:600 13px system-ui,sans-serif";
+    button.onclick = () => {
+      button.textContent = "Loading…";
+      button.disabled = true;
+      messagePage.wanted = messagePage.visible;
+      messagePage.fromBottom = body.scrollHeight - body.scrollTop;
+      messagePage.size += 60;
+      listenToConversationMessages(conversationId);
+    };
+    body.prepend(button);
+  };
+
+  const stopMessages = onSnapshot(messagesQuery, { includeMetadataChanges: true }, (snapshot) => {
+    renderSnapshot(snapshot).then(() => { if (activeConversationId === conversationId) placeLoadEarlier(snapshot); }).catch((error) => { console.error("Message rendering failed:", error); toast("Some messages could not be displayed"); }); }, (error) => {
     console.error(`NetChat message listener failed for chats/${conversationId}/messages:`, error);
     toast(`Could not load messages (${error.code || "Firestore error"}). Check chat participant rules.`);
   });
@@ -1009,6 +1072,8 @@ function listenToConversationMessages(conversationId) {
     chatDocState = data;
     window.netChatActiveChatDoc = data;
     window.netChatActiveChatDocId = conversationId;
+    const timerPeer = !activeTargetUser || activeTargetUser.isGroup || activeTargetUser.type === "group" ? null : (activeTargetUser.theNewCreatedUser || activeTargetUser.uid);
+    window.netChatPaintChat(data, timerPeer, activeTargetUser?.userFullname);
     if (data && activeChatData) Object.assign(activeChatData, data);
     window.dispatchEvent(new CustomEvent("netchat:chatdoc", { detail: { conversationId, data } }));
     if (lastSnapshot) renderSnapshot(lastSnapshot, { preserveScroll: true }).catch((error) => console.warn("Re-render after chat settings change failed:", error));
@@ -1016,13 +1081,28 @@ function listenToConversationMessages(conversationId) {
   // Re-evaluate disappearing-message timers while the chat is open.
   const expiryTimer = setInterval(() => {
     if (activeConversationId !== conversationId || !lastSnapshot) return;
-    const mine = chatDocState?.disappearingBy?.[window.netChatAuthUser?.uid]?.seconds > 0;
-    if (mine || Number(chatDocState?.disappearingSeconds) > 0 || lastSnapshot.docs.some((d) => d.data().expiresAt)) {
-      renderSnapshot(lastSnapshot, { preserveScroll: true }).catch(() => {});
+    if (Number(chatDocState?.disappearingSeconds) > 0 || lastSnapshot.docs.some((d) => d.data().expiresAt)) {
+      renderSnapshot(lastSnapshot, { preserveScroll: true }).then(() => placeLoadEarlier(lastSnapshot)).catch(() => {});
     }
-  }, 15000);
+  }, 5000);
   messagesUnsubscribe = () => { stopMessages(); stopChatDoc(); clearInterval(expiryTimer); if (window.netChatActiveChatDocId === conversationId) { window.netChatActiveChatDoc = null; window.netChatActiveChatDocId = null; } };
 }
+
+// Update the open chat's header the moment the other person changes privacy or either side blocks.
+window.addEventListener("netchat:peer-changed", async (event) => {
+  const { uid, key } = event.detail;
+  const peer = activeTargetUser && !activeTargetUser.isGroup ? (activeTargetUser.theNewCreatedUser || activeTargetUser.uid) : null;
+  if (!activeConversationId || uid !== peer) return;
+  const profile = await getSenderProfile(uid);
+  activeTargetUser.profileImage = profile.profileImage;
+  const avatar = document.getElementById("chatUserAvatar");
+  if (avatar) avatar.src = profile.profileImage || "default-avatar.png";
+  if (["lastSeen", "contact", "iBlocked", "theyBlocked"].includes(key)) {
+    const status = document.getElementById("chatUserStatus");
+    if (status) status.textContent = "";
+    listenToUserPresence(uid);
+  }
+});
 
 let currentPresenceUnsubscribe = null;
 let currentTypingUnsubscribe = null;
@@ -1039,7 +1119,8 @@ async function listenToUserPresence(userId) {
 
   const userData = userSnapshot.data();
   let lastSeenPrivacy = userData.privacy?.lastSeen || "Everyone";
-  if (lastSeenPrivacy === "My Contacts") {
+  if (peerBlocked(userId)) lastSeenPrivacy = "Nobody";
+  if (lastSeenPrivacy === "My Contacts" || lastSeenPrivacy === "Contacts") {
     const viewerUid = window.netChatAuthUser?.uid;
     if (!viewerUid) lastSeenPrivacy = "Nobody";
     const relationship = viewerUid ? await getContactRelationship(viewerUid).catch(() => "none") : "none";
@@ -1100,33 +1181,26 @@ function listenToTypingStatus(conversationId, otherUserId) {
 }
 
 async function markMessagesAsRead(conversationId) {
-  const currentUserId = window.netChatAuthUser.uid;
-  const conversationRef = doc(window.netChatDB, "chats", conversationId);
-  const conversationSnapshot = await getDoc(conversationRef);
-  if (!conversationSnapshot.exists()) return;
-
-  const conversationData = conversationSnapshot.data();
-  const lastMessageId = conversationData.lastMessageId;
-
-  const messagesRef = collection(window.netChatDB, "chats", conversationId, "messages");
-  const messagesSnapshot = await getDocs(messagesRef);
-
-  for (const messageDoc of messagesSnapshot.docs) {
-    const messageData = messageDoc.data({ serverTimestamps: "estimate" });
-    const isIncoming = messageData.senderId !== currentUserId;
-
-    if (isIncoming && messageData.status !== "read" && window.netChatUserData?.privacy?.readReceipts !== false) {
-      await updateDoc(messageDoc.ref, { status: "read", readAt: serverTimestamp() });
-
-      if (messageDoc.id === lastMessageId) {
-        await updateDoc(conversationRef, {
-          lastMessageStatus: "read",
-          [`unreadCount.${currentUserId}`]: 0
-        });
-      }
-    }
+  if (!conversationId || document.hidden) return;
+  const me = window.netChatAuthUser.uid;
+  const chatRef = doc(window.netChatDB, "chats", conversationId);
+  const chat = (await getDoc(chatRef)).data();
+  if (!chat) return;
+  if (chat.unreadCount?.[me] > 0) await updateDoc(chatRef, { [`unreadCount.${me}`]: 0 });
+  if (window.netChatUserData?.privacy?.readReceipts === false) return;
+  // Only messages not yet read are fetched, not the whole history.
+  const unread = await getDocs(query(collection(chatRef, "messages"), where("status", "in", ["sent", "delivered"])));
+  for (const message of unread.docs) {
+    if (message.data().senderId === me) continue;
+    await updateDoc(message.ref, { status: "read", readAt: serverTimestamp() });
+    if (message.id === chat.lastMessageId) await updateDoc(chatRef, { lastMessageStatus: "read" });
   }
 }
+
+// Coming back to an open chat marks what arrived while the app was in the background.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && activeConversationId) markMessagesAsRead(activeConversationId).catch((error) => console.warn("Read state could not be updated:", error));
+});
 
 async function syncPendingMessagesToDelivered() {
   const currentUserId = window.netChatAuthUser.uid;
@@ -1182,7 +1256,8 @@ function listenForIncomingMessages() {
           const messageData = messageDoc.data({ serverTimestamps: "estimate" });
           if (messageData.senderId === currentUserId) continue;
 
-          const isViewingThisChat = activeConversationId === conversationId;
+          const isViewingThisChat = activeConversationId === conversationId && !document.hidden
+            && window.netChatUserData?.privacy?.readReceipts !== false;
 
           try {
             if (isViewingThisChat) {
@@ -1418,13 +1493,17 @@ window.netChatUserReady.then(() => {
     });
   });
 
-  listenForIncomingMessages(); // also marks waiting messages as delivered, without downloading every old message
+  // Delivery/read listeners (one per chat) wait until the chat list is on screen, or 8 s at most.
+  const waitedSince = Date.now();
+  const startIncoming = () => (window.netChatChatsDrawn || Date.now() - waitedSince > 8000) ? listenForIncomingMessages() : setTimeout(startIncoming, 500);
+  startIncoming(); // also marks waiting messages as delivered, without downloading every old message
   listenForIncomingCalls();
 
   const chatsRef = collection(window.netChatDB, "chats");
   const chatsQuery = query(chatsRef, where("participants", "array-contains", currentUserId));
 
   // One slow or failed lookup must never hold back the whole chat list.
+  let archiveChecked = false;
   let listTick = 0, latestChats = null, redrawTimer = null;
   const pending = new Map();
   const redrawSoon = () => { clearTimeout(redrawTimer); redrawTimer = setTimeout(() => renderChatList(latestChats), 150); };
@@ -1436,8 +1515,6 @@ window.netChatUserReady.then(() => {
       if (!snap.exists()) return null;
       const person = { ...snap.data(), ...(await getSenderProfile(otherUserId)), uid: otherUserId, isGroup: false };
       // A user who blocked the signed-in account must not expose their profile photo in this chat list.
-      const blockedMe = await fastDoc(doc(window.netChatDB, "user", otherUserId, "blockedUsers", currentUserId)).catch(() => null);
-      if (blockedMe?.exists()) person.profileImage = "default-avatar.png";
       return person;
     })();
     pending.set(otherUserId, job);
@@ -1450,6 +1527,8 @@ window.netChatUserReady.then(() => {
     return { uid, userFullname: name || "NetChat User", profileImage: "", isGroup: false }; // no photo until privacy is checked
   };
 
+  window.addEventListener("netchat:peer-changed", () => { if (latestChats) redrawSoon(); });
+  window.addEventListener("netchat:timer-changed", () => { if (latestChats) redrawSoon(); });
   if (chatList && !chatList.children.length) chatList.innerHTML = skeletonRows(6);
 
   const renderChatList = async (snapshot) => {
@@ -1460,7 +1539,8 @@ window.netChatUserReady.then(() => {
       let archivedSnapshot = await getDocsFromCache(archivedRef);
       const fresh = getDocs(archivedRef);
       fresh.catch(() => {});
-      if (archivedSnapshot.empty && navigator.onLine) {
+      if (archivedSnapshot.empty && navigator.onLine && !archiveChecked) {
+        archiveChecked = true; // wait for the server once, not on every redraw
         const quick = await soon(fresh);
         if (quick) archivedSnapshot = quick;
         else fresh.then((late) => { if (!late.empty) redrawSoon(); }).catch(() => {});
@@ -1545,7 +1625,12 @@ window.netChatUserReady.then(() => {
         clearedAt.toMillis() >= lastAt.toMillis());
       const lastMessageHiddenForMe = !!(chatData.lastMessageId &&
         chatData.hiddenLastMessageFor?.[currentUserId] === chatData.lastMessageId);
-      const previewText = clearedLastMessage
+      // The preview must not keep showing a message whose disappearing timer has run out.
+      const sentMs = chatData.lastMessageAt?.toMillis?.() || 0;
+      const secs = Number(chatData.disappearingSeconds || 0);
+      const counted = secs > 0 && sentMs >= Number(chatData.disappearingSince || 0) - 60000;
+      const disappeared = counted && !!sentMs && sentMs + secs * 1000 <= Date.now();
+      const previewText = clearedLastMessage || disappeared
         ? "No messages yet"
         : (lastMessageHiddenForMe ? "Message deleted for you" : (chatData.lastMessage || ""));
 
@@ -1569,6 +1654,8 @@ window.netChatUserReady.then(() => {
           ${unread > 0 ? `<span class="badge">${unread}</span>` : ""}
         </div>
       `;
+      window.netChatTimerBadge(chatCard, chatData);
+      if (counted && sentMs && !disappeared) chatCard.dataset.expires = sentMs + secs * 1000;
 
       const favoriteButton = document.createElement("button");
       favoriteButton.type = "button";
@@ -1769,7 +1856,10 @@ async function openProfileByNetChatID(searchValue) {
         activeTargetUser = { ...userData, uid: doc.id };
 
         const modalAvatar = document.getElementById("modalUserAvatar");
-        if (modalAvatar) modalAvatar.src = userData.profileImage || "default-avatar.png";
+        if (modalAvatar) {
+          modalAvatar.src = "default-avatar.png"; // shown only after privacy and blocking are checked
+          getSenderProfile(doc.id).then((p) => { if (activeTargetUser?.uid === doc.id && p.profileImage) modalAvatar.src = p.profileImage; });
+        }
 
         document.getElementById("modalNetchatId").textContent = userData.netChatID || "";
         document.getElementById("modalUserName").textContent = userData.userFullname || "NetChat User";
@@ -2221,7 +2311,8 @@ async function sendMessagePayload(payload = {}) {
         lastMessageSenderId: user.uid,
         lastMessageAt: serverTimestamp(),
         lastMessageStatus: "sent",
-        createdAt: serverTimestamp()
+        createdAt: serverTimestamp(),
+        ...window.netChatNewChatTimer()
       });
       conversationSnapshot = await getDoc(conversationRef);
     }
@@ -2637,6 +2728,8 @@ async function loadContactStatuses() {
         continue;
       }
 
+      if (await blockedEitherWay(contactUid)) continue;
+
       const [userSnap, privacy] = await Promise.all([
         getDoc(doc(db, "user", contactUid)),
         getStatusPrivacy(contactUid)
@@ -2680,6 +2773,17 @@ async function loadContactStatuses() {
     return [];
   }
 }
+
+// Apply a block (or its removal) to the status list and an open viewer straight away.
+window.addEventListener("netchat:peer-changed", (event) => {
+  const { uid, key, was } = event.detail;
+  if (key !== "iBlocked" && key !== "theyBlocked") return;
+  if (peerBlocked(uid)) {
+    realStatusContacts = realStatusContacts.filter((c) => c.id !== uid);
+    renderLists();
+    if (viewer.open && viewer.list[viewer.idx]?.author?.id === uid) closeViewer();
+  } else if (was === true) refreshStatusFeed();
+});
 
 /* Have I already viewed this specific status? (real viewer doc) */
 async function hasViewedStatus(ownerUid, statusId) {
@@ -3076,6 +3180,7 @@ async function buildQueue(contact) {
 }
 
 async function openViewer(contact, startIdx = 0) {
+  if (contact?.id && await blockedEitherWay(contact.id)) return toast('No active updates');
   viewer.mine = !contact;
   viewer.list = await buildQueue(contact);
   if (!viewer.list.length) return toast('No active updates');
@@ -3407,8 +3512,9 @@ async function sendStatusFeedbackToChat(it, text) {
     replyTo: { messageId: '', senderId: ownerUid, senderName: it.author?.name || '', text: statusPreviewText(it), statusRef: { ownerUid, statusId: it.id, type: it.type || 'text', thumb: String(thumb).slice(0, 500) } }
   };
   const existing = await getDoc(chatRef).catch(() => null);
-  if (!existing?.exists()) await setDoc(chatRef, { unreadCount: { [ownerUid]: 0, [me.uid]: 0 }, participants: [me.uid, ownerUid], lastMessage: '', lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', createdAt: serverTimestamp() });
-  const ref = await addDoc(collection(chatRef, 'messages'), msg);
+  if (!existing?.exists()) await setDoc(chatRef, { unreadCount: { [ownerUid]: 0, [me.uid]: 0 }, participants: [me.uid, ownerUid], lastMessage: '', lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', createdAt: serverTimestamp(), ...window.netChatNewChatTimer() });
+  const timed = await getDoc(chatRef);
+  const ref = await addDoc(collection(chatRef, 'messages'), { ...msg, ...window.netChatExpiry(timed.data()) });
   await updateDoc(chatRef, { lastMessage: `↩ ${text}`.slice(0, 120), lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', lastMessageId: ref.id, [`unreadCount.${ownerUid}`]: increment(1) }).catch(() => {});
   void myName;
 }
@@ -4750,31 +4856,7 @@ document.querySelectorAll("#chatDropdown .menu-item").forEach((item) => {
       } catch (error) { console.error("Mute preference save failed:", error); toast("Could not save notification setting"); }
     });
   }
-  if (label.startsWith("Disappearing messages")) {
-    item.addEventListener("click", async () => {
-      chatDropdown.classList.remove("active"); resetMenuView();
-      if (!activeConversationId) return toast("Open a chat first");
-      const choice = prompt("Set expiration for NEW messages:\n0 = Off\n1 = 24 hours\n2 = 7 days\n3 = 90 days", "1");
-      if (choice === null) return;
-      const secondsByChoice = { "0": 0, "1": 86400, "2": 604800, "3": 7776000 };
-      if (!(choice in secondsByChoice)) return toast("Choose 0, 1, 2, or 3");
-      const seconds = secondsByChoice[choice];
-      try {
-        const chatRef = doc(window.netChatDB, "chats", activeConversationId);
-        await updateDoc(chatRef, { disappearingSeconds: seconds });
-        const duration = seconds === 86400 ? "24 hours" : seconds === 604800 ? "7 days" : seconds === 7776000 ? "90 days" : "";
-        const actor = window.netChatAuthUser?.displayName || window.netChatUserData?.userFullname || "A participant";
-        await addDoc(collection(window.netChatDB, "chats", activeConversationId, "messages"), {
-          senderId: window.netChatAuthUser.uid,
-          text: seconds ? `${actor} turned on disappearing messages. New messages will disappear after ${duration}.` : `${actor} turned off disappearing messages.`,
-          type: "system",
-          timestamp: serverTimestamp(),
-          status: "sent"
-        });
-        toast(seconds ? `New messages will disappear after ${duration}` : "Disappearing messages turned off");
-      } catch (error) { console.error("Disappearing-message setting failed:", error); toast("Could not save disappearing-message setting or notify the conversation. Check Firestore permissions."); }
-    });
-  }
+
   // Per-conversation Chat Theme system
   const CHAT_THEMES = [
     { id:"ocean", name:"Ocean Glow", style:"Deep indigo", wall:"#071923", pattern:"radial-gradient(rgba(0,229,255,.10) 1px,transparent 1px)", incoming:"rgba(17,43,55,.88)", out1:"#4338CA", out2:"#6366F1", border:"rgba(129,140,248,.38)", shape:"round", fx:"" },
@@ -5340,7 +5422,8 @@ document.addEventListener("keydown", (e) => {
               lastMessageSenderId: user.uid,
               lastMessageAt: serverTimestamp(),
               lastMessageStatus: "sent",
-              createdAt: serverTimestamp()
+              createdAt: serverTimestamp(),
+              ...window.netChatNewChatTimer()
             });
             chatSnap = await getDoc(chatRef);
           }
@@ -5349,12 +5432,14 @@ document.addEventListener("keydown", (e) => {
                     let messageRef;
           try {
             messageRef = await addDoc(collection(chatRef, "messages"), {
+              ...window.netChatExpiry(chatSnap.data()),
               senderId: user.uid, text: message, media: [], timestamp: serverTimestamp(),
               status: "sent", broadcast: true, clientId: crypto.randomUUID()
             });
           } catch (firstError) {
             // Older deployed rules may not whitelist 'broadcast'/'clientId' — retry minimal.
             messageRef = await addDoc(collection(chatRef, "messages"), {
+              ...window.netChatExpiry(chatSnap.data()),
               senderId: user.uid, text: message, media: [], timestamp: serverTimestamp(), status: "sent"
             });
           }
@@ -5692,3 +5777,13 @@ Object.assign(window.NX, {
 Object.defineProperty(window.NX, "activeChatId", {
   get: () => (typeof activeConversationId !== "undefined" ? activeConversationId : null)
 });
+
+// Clear a chat-list preview as soon as its disappearing timer runs out, without waiting for another change.
+setInterval(() => {
+  document.querySelectorAll("[data-expires]").forEach((card) => {
+    if (Number(card.dataset.expires) > Date.now()) return;
+    const preview = card.querySelector(".chat-info p");
+    if (preview) preview.textContent = "No messages yet";
+    delete card.dataset.expires;
+  });
+}, 3000);

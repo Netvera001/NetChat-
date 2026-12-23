@@ -261,7 +261,7 @@ export async function renderStorage(body, h) {
       t.disabled = true; const msg = body.querySelector("#ncxCacheMsg");
       try {
         const before = (await navigator.storage?.estimate?.())?.usage ?? null; let removed = 0, entries = 0;
-        for (const k of await caches.keys()) { const c = await caches.open(k); entries += (await c.keys()).length; if (await caches.delete(k)) removed++; }
+        for (const k of (await caches.keys()).filter((k) => !k.startsWith("netchat-shell-"))) { const c = await caches.open(k); entries += (await c.keys()).length; if (await caches.delete(k)) removed++; }
         const after = (await navigator.storage?.estimate?.())?.usage ?? null;
         msg.className = "ncx-msg ok"; msg.textContent = `Cleared ${entries} entr${entries === 1 ? "y" : "ies"} from ${removed} cache${removed === 1 ? "" : "s"}.${before != null && after != null && before > after ? ` About ${fmt(before - after)} freed.` : ""}`;
       } catch (err) { msg.className = "ncx-msg err"; msg.textContent = "The cache could not be cleared completely in this browser."; t.disabled = false; }
