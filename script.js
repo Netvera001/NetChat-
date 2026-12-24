@@ -5738,7 +5738,7 @@ if (typeof window !== "undefined") {
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
     window.addEventListener("load", () => {
       let armed = !!navigator.serviceWorker.controller; // the very first install is not an "update"
-      let pending = false, lastCheck = 0, signature = null, touched = false;
+      let pending = false, lastCheck = 0, touched = false;
       const reloadOnce = () => { // never more than one automatic reload a minute
         try { if (Date.now() - Number(sessionStorage.getItem("nc_update_reload") || 0) < 60000) return; sessionStorage.setItem("nc_update_reload", String(Date.now())); } catch (_) {}
         location.reload();
@@ -5751,20 +5751,23 @@ if (typeof window !== "undefined") {
         return true;
       };
       const markPending = () => { pending = true; if (document.hidden ? safeToReload() : (!touched && safeToReload())) reloadOnce(); };
-      // Which release is the server on? index.html text plus the validators of the two main files.
-      const readSignature = async () => {
-        const part = async (u, head) => { const r = await fetch(u, { cache: "no-cache", method: head ? "HEAD" : "GET" }); return head ? [r.headers.get("etag"), r.headers.get("last-modified"), r.headers.get("content-length")].join("|") : await r.text(); };
-        return (await part("./index.html")) + "#" + (await part("./script.js", true)) + "#" + (await part("./style.css", true));
-      };
+      // Ask the service worker to download anything that changed on the server. true = a newer release is now saved.
+      const fetchRelease = () => new Promise((resolve) => {
+        const worker = navigator.serviceWorker.controller;
+        if (!worker) return resolve(false);
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => resolve(!!event.data?.changed);
+        worker.postMessage({ type: "nc-refresh" }, [channel.port2]);
+      });
       navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
         navigator.serviceWorker.addEventListener("controllerchange", () => { if (!armed) { armed = true; return; } markPending(); });
         const check = (force) => {
           if (!force && Date.now() - lastCheck < 5000) return;
           lastCheck = Date.now();
           reg.update().catch(() => {});
-          readSignature().then((now) => { if (signature === null) signature = now; else if (now !== signature) markPending(); }).catch(() => {});
+          fetchRelease().then((changed) => { if (changed) markPending(); });
         };
-        check(true); // remembers the release this page started with
+        check(true); // the app opens from the saved copy, so look for a newer one straight away
         // GitHub Pages needs 1-3 minutes to publish, so after the app comes back check again a little later too.
         let later = [];
         const stopLater = () => { later.forEach(clearTimeout); later = []; };
@@ -5786,7 +5789,12 @@ if (typeof window !== "undefined") {
             stop = onSnapshot(doc(getFirestore(app), "appConfig", "web"), (snap) => {
               if (snap.metadata.fromCache) return;
               const v = snap.exists() ? String(snap.data().version ?? "") : "";
-              if (remote === null) remote = v; else if (v !== remote) { remote = v; markPending(); }
+              if (remote === null) { remote = v; return; }
+              if (v === remote) return;
+              remote = v;
+              touched = false; // you asked for this update, so earlier taps must not hold it back
+              check(true);
+              setTimeout(() => check(true), 45000); // in case GitHub is still publishing
             }, () => { stop = null; });
           });
         } catch (_) {}
