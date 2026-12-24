@@ -1,0 +1,12 @@
+rules_version = '2';
+// NetChat does not use Firebase Storage (profile pictures and media are hosted on Cloudinary).
+// If the default bucket is enabled, keep it closed. To use this file, add
+//   "storage": { "rules": "storage.rules" }
+// to firebase.json and run: firebase deploy --only storage
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

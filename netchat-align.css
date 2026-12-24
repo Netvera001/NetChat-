@@ -1,0 +1,43 @@
+/* NetChat alignment and spacing pass. Loaded last; remove its <link> to undo. */
+
+/* Message box: full-size, evenly spaced buttons */
+.chat-input-bar .input-icon-btn{width:40px;height:40px;min-width:40px;padding:0;display:inline-grid;place-items:center;border-radius:50%}
+
+/* Settings profile card: Edit button clear of the corner */
+.hero-edit{top:14px!important;right:14px!important;min-width:68px;min-height:36px;padding:8px 16px!important}
+.hero-copy{min-width:32px;min-height:32px;display:inline-grid;place-items:center}
+
+/* Chat theme header: room around Reset */
+#chatThemeModal button{min-height:40px}
+
+/* Official messages header */
+#netChatSystemScreen header h2,#netChatSystemScreen header h3{margin:0;line-height:1.3}
+
+/* Status header: let the subtitle wrap instead of cutting it off */
+#updatesScreen .st2-head-text p{white-space:normal;overflow:visible;line-height:1.35}
+
+/* Disappearing-message icon, notice and default timer sheet */
+.nc-av,.chat-avatar-wrapper{position:relative;display:inline-flex;flex:none}
+.nc-timer.material-symbols-outlined{position:absolute;right:-3px;bottom:-3px;font-size:15px;padding:2px;border-radius:50%;background:#10181f;color:#cfe8ee;pointer-events:none;z-index:2}
+#ncTimerNote{display:flex;gap:8px;align-items:flex-start;align-self:center;flex:none;box-sizing:border-box;width:fit-content;max-width:88%;margin:8px auto 14px;padding:9px 14px;border:0;border-radius:10px;background:#182229;color:#ffd279;font:12.5px/1.5 system-ui,sans-serif;text-align:center;box-shadow:0 1px 2px #0006}
+#ncTimerNote .material-symbols-outlined{font-size:16px;margin-top:1px}
+#ncTimerSheet{position:fixed;inset:0;z-index:2147482000;background:#000b;display:flex;align-items:flex-end;justify-content:center}
+#ncTimerSheet form{width:100%;max-width:480px;max-height:90vh;overflow:auto;box-sizing:border-box;background:#111b21;color:#e9edef;border-radius:20px 20px 0 0;padding:22px 20px}
+#ncTimerSheet .nc-hero{display:block;text-align:center;font-size:48px;color:#00d9f5}
+#ncTimerSheet h3{margin:8px 0;text-align:center}
+#ncTimerSheet p{font-size:13px;line-height:1.5;color:#8696a0}
+#ncTimerSheet label{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:50px;border-bottom:1px solid #222d34}
+#ncTimerSheet input{width:20px;height:20px;accent-color:#00d9f5;flex:none}
+#ncTimerSheet summary{padding:14px 0;color:#00d9f5}
+#ncTimerSheet form>div{display:flex;gap:12px;justify-content:flex-end}
+#ncTimerSheet button{min-height:42px;padding:8px 22px;border-radius:21px;border:1px solid #2a3942;background:transparent;color:#e9edef}
+#ncTimerSheet button[type=submit]{background:#00d9f5;color:#04222a;border:0;font-weight:700}
+/* Verification tick only, with no glow behind it */
+.vb-slot,.vb-slot .vb,.vb{filter:none!important;box-shadow:none!important;background:transparent!important;text-shadow:none!important}
+
+/* Chat header: the timer icon sits fully on top, and the online dot moves out of its way */
+#chatHeaderUser .chat-avatar-wrapper{overflow:visible}
+#chatHeaderUser .chat-avatar-wrapper .nc-timer{width:17px;height:17px;line-height:17px;font-size:15px;right:-4px;bottom:-4px;z-index:5;overflow:hidden;box-sizing:content-box}
+
+/* The green dot on profile pictures is removed everywhere */
+.status-dot,.status-indicator,.nx-member-online,.ncs-online-dot{display:none!important}

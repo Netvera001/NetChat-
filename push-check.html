@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NetChat push check</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;padding:20px 16px 40px;background:#070b11;color:#e8eef5;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+  main{max-width:520px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  p.sub{margin:0 0 18px;color:#8ea3b8;font-size:13px}
+  .row{display:flex;gap:12px;align-items:flex-start;padding:14px;margin:0 0 10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;background:rgba(255,255,255,.04)}
+  .dot{flex:0 0 12px;height:12px;margin-top:6px;border-radius:50%;background:#64748b}
+  .ok .dot{background:#22c55e}.bad .dot{background:#ef4444}.warn .dot{background:#f59e0b}
+  b{display:block}small{color:#9fb2c6;display:block;margin-top:2px}
+  button{margin-top:10px;width:100%;min-height:46px;border:0;border-radius:12px;background:#00a884;color:#fff;font:inherit;font-weight:700}
+</style></head><body><main>
+<h1>NetChat push check</h1>
+<p class="sub">Shows which link of the notification chain is broken. Open this page from your app or browser.</p>
+<div id="out"></div>
+<button id="go">Run the check again</button>
+<script src="vera-config.js"></script>
+<script>
+(function(){
+  var ENDPOINT = window.NETCHAT_PUSH_API_URL || "https://netchat-vercel-push-pi.vercel.app/api/push";
+  var out = document.getElementById("out");
+  var token=0;
+  function row(kind, title, detail){ var d=document.createElement("div"); d.className="row "+kind; d.innerHTML='<span class="dot"></span><div><b></b><small></small></div>'; d.querySelector("b").textContent=title; d.querySelector("small").textContent=detail||""; out.appendChild(d); }
+  async function run(){
+    var id=++token; out.innerHTML="";
+    var say=function(){ if(id===token) row.apply(null,arguments); };
+    // 1. server
+    try {
+      var ctl = new AbortController(); var t = setTimeout(function(){ctl.abort()}, 15000);
+      var r = await fetch(ENDPOINT, { cache: "no-store", signal: ctl.signal }); clearTimeout(t);
+      var j = null; try { j = await r.json(); } catch(e){}
+      if (r.ok && j && j.ok && j.configured) say("ok","Push server is up and configured", ENDPOINT);
+      else if (r.ok && j && j.ok) say("bad","Push server is up but NOT configured","The Vercel project has no FIREBASE_SERVICE_ACCOUNT_JSON (or the 3 FIREBASE_* variables). Add it in Vercel > Settings > Environment Variables, then redeploy.");
+      else say("bad","Push server answered with an error (HTTP "+r.status+")","Open the Vercel project > Deployments / Logs. A 404 means the project was deleted or the URL changed; set window.NETCHAT_PUSH_API_URL in vera-config.js.");
+    } catch(e) { say("bad","Push server can't be reached","Check the Vercel project is deployed and not paused, and that the address is right: "+ENDPOINT); }
+    // 2. Android app
+    var N = window.NetChatPushNative;
+    if (!N) { say("warn","Not running inside the NetChat Android app","Open this page inside the app to check this phone too. (Browsers do not receive these notifications.)"); return; }
+    var info = null; try { info = JSON.parse(N.getPushInfo()); } catch(e){}
+    if (!info || !info.ready) { say("bad","Push is switched OFF in this app build","This APK was built without Firebase push (google-services.json did not match the app package). Install the newly built APK from the updated project."); return; }
+    say("ok","This app build supports push","Firebase is set up in the app.");
+    say(info.token ? "ok" : "bad","Phone push token", info.token ? "Token received from Google." : "No token yet. Check the phone is online, then reopen the app.");
+    say(info.notificationsEnabled ? "ok" : "bad","Android notification permission", info.notificationsEnabled ? "Allowed." : "Blocked. Phone Settings > Apps > NetChat > Notifications > Allow.");
+  }
+  document.getElementById("go").onclick = run; run();
+})();
+</script></main></body></html>

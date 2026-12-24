@@ -1,0 +1,63 @@
+// Paste this INSIDE  match /chats/{conversationId} { ... }  (e.g. just before the GROUP JOIN EVENTS block).
+// firestore.rules in this zip already contains it; this file is only for people who merge rules by hand.
+
+      // GROUP STORIES — photo / video / text stories posted INSIDE a group chat.
+      // Only the members of that group (chats/{id}.participants) can read or post them; nobody outside the group can.
+      // Media is uploaded with the existing Cloudinary flow; only the https URL is stored here.
+      //   chats/{id}/stories/{storyId}               the story (immutable once posted; the author or a group admin can delete it)
+      //   chats/{id}/stories/{storyId}/views/{uid}   "seen by" — written only by the viewer; read by the story's author and that viewer
+      //   chats/{id}/stories/{storyId}/reactions/{uid} one reaction per member
+      match /stories/{storyId} {
+        function groupStoryMember() {
+          return isChatParticipant(conversationId) && isGroupChat(chatData(conversationId));
+        }
+        function storyAuthor() {
+          return get(/databases/$(database)/documents/chats/$(conversationId)/stories/$(storyId)).data.uid == actor();
+        }
+        allow read: if groupStoryMember();
+        allow create: if groupStoryMember() && !isRestricted()
+          && (chatData(conversationId).get('onlyAdminsCanMessage', false) != true || isGroupAdminData(chatData(conversationId)))
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'photo', 'type', 'text', 'background', 'mediaUrl', 'mime', 'caption', 'createdAt', 'expiresAt'])
+          && request.resource.data.keys().hasAll(['uid', 'type', 'createdAt', 'expiresAt'])
+          && request.resource.data.uid == actor()
+          && request.resource.data.get('name', '') is string && request.resource.data.get('name', '').size() <= 120
+          && request.resource.data.get('photo', '') is string && request.resource.data.get('photo', '').size() <= 600
+          && request.resource.data.type in ['text', 'image', 'video']
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt <= request.time + duration.value(48, 'h')
+          && request.resource.data.get('caption', '') is string && request.resource.data.get('caption', '').size() <= 300
+          && request.resource.data.get('mime', '') is string && request.resource.data.get('mime', '').size() <= 120
+          && (request.resource.data.type == 'text'
+              ? (request.resource.data.get('text', '') is string
+                  && request.resource.data.get('text', '').size() > 0
+                  && request.resource.data.get('text', '').size() <= 300
+                  && request.resource.data.get('background', 0) is int
+                  && request.resource.data.get('background', 0) >= 0 && request.resource.data.get('background', 0) < 12)
+              : (request.resource.data.get('mediaUrl', '') is string
+                  && request.resource.data.get('mediaUrl', '').matches('^https://.*')
+                  && request.resource.data.get('mediaUrl', '').size() <= 700));
+        allow update: if false;
+        allow delete: if groupStoryMember()
+          && (resource.data.uid == actor() || isGroupAdminData(chatData(conversationId)));
+
+        match /views/{viewerUid} {
+          allow read: if groupStoryMember() && (actor() == viewerUid || storyAuthor());
+          allow create, update: if groupStoryMember() && actor() == viewerUid
+            && request.resource.data.keys().hasOnly(['uid', 'name', 'photo', 'viewedAt'])
+            && request.resource.data.uid == actor()
+            && request.resource.data.get('name', '') is string && request.resource.data.get('name', '').size() <= 120
+            && request.resource.data.get('photo', '') is string && request.resource.data.get('photo', '').size() <= 600;
+          allow delete: if groupStoryMember() && (actor() == viewerUid || storyAuthor());
+        }
+
+        match /reactions/{reactorUid} {
+          allow read: if groupStoryMember();
+          allow create, update: if groupStoryMember() && actor() == reactorUid
+            && request.resource.data.keys().hasOnly(['uid', 'emoji', 'createdAt'])
+            && request.resource.data.uid == actor()
+            && request.resource.data.emoji in ['❤️', '🔥', '👏', '😂', '😮'];
+          allow delete: if groupStoryMember() && actor() == reactorUid;
+        }
+      }
+
