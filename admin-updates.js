@@ -2,7 +2,7 @@ import { F, db, S, can, $, esc, toast, friendlyError, confirmDialog, auditInBatc
 
 const next = (v) => (v ? (/\d+$/.test(v) ? v.replace(/\d+$/, (n) => String(+n + 1)) : v + ".1") : "1");
 
-export default async function render(view) {
+export async function render(view) {
   if (!can("settings")) { view.innerHTML = `<p class="mute">Only owners and administrators can publish updates.</p>`; return; }
   const ref = F.doc(db, "appConfig", "web");
   view.innerHTML = `<section class="glass upd">

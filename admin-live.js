@@ -1,6 +1,6 @@
 import { F, db, S, can, $, esc, toast, friendlyError, confirmDialog, auditInBatch, lazyListener } from "./admin-core.js";
 
-export default async function render(view) {
+export async function render(view) {
   if (!can("settings")) { view.innerHTML = `<p class="mute">Only owners and administrators can change this.</p>`; return; }
   const ref = F.doc(db, "appConfig", "live");
   view.innerHTML = `<section class="glass upd">
