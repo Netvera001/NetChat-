@@ -15,9 +15,13 @@ const NAV = [
   ["analytics", "monitoring", "Analytics", "analytics"],
   ["health", "monitor_heart", "System health", "health"],
   ["audit", "history", "Activity log", "audit"],
+  ["live", "construction", "Maintenance", "settings"],
+  ["updates", "system_update", "App updates", "settings"],
   ["settings", "settings", "Settings", "settings"]
 ];
 const VIEWS = {
+  live: () => import("./admin-live.js"),
+  updates: () => import("./admin-updates.js"),
   overview: () => import("./admin-overview.js"), users: () => import("./admin-users.js"), reports: () => import("./admin-reports.js"),
   support: () => import("./admin-support.js"), verification: () => import("./admin-verification.js"), channels: () => import("./admin-channels.js"), vera: () => import("./admin-vera.js"), broadcast: () => import("./admin-broadcast.js"), analytics: () => import("./admin-analytics.js"),
   health: () => import("./admin-analytics.js"), audit: () => import("./admin-settings.js"), settings: () => import("./admin-settings.js")

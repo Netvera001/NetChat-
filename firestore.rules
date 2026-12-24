@@ -2086,7 +2086,20 @@ service cloud.firestore {
     // Signed-in users can only read it; you change "version" in the Firebase console (the console is not limited by rules).
     match /appConfig/{docId} {
       allow read: if signedIn();
-      allow write: if false;
+      allow create, update: if docId == 'web' && adminStaff()
+        && request.resource.data.keys().hasOnly(['version', 'updatedAt', 'updatedBy'])
+        && request.resource.data.version is string
+        && request.resource.data.version.size() > 0 && request.resource.data.version.size() <= 30
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow create, update: if docId == 'live' && adminStaff()
+        && request.resource.data.keys().hasOnly(['maintenance', 'message', 'notice', 'updatedAt', 'updatedBy'])
+        && request.resource.data.maintenance is bool
+        && request.resource.data.message is string && request.resource.data.message.size() <= 300
+        && request.resource.data.notice is string && request.resource.data.notice.size() <= 200
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
     }
 
   }
