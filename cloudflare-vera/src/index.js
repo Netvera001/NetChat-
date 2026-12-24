@@ -3,6 +3,7 @@ import { verifyFirebaseToken, getStaffRole } from "./auth.js";
 import { getLimits, getUsage, reserve, rateLimit, DEFAULT_LIMITS, FEATURES } from "./usage.js";
 import { loadAdminState, PROVIDERS, isConfigured, DEFAULT_ORDER } from "./providers.js";
 
+import { adminGate } from "./admin-gate.js";
 import { classifyWithLLM, buildSystem, cleanUserContext, runWithFallback, friendlyReset, extractAction } from "./router.js";
 
 
@@ -72,6 +73,11 @@ export async function handle(req, env, ctx = {}, deps = {}) {
   let user;
   try { user = await authenticate(req, env, fetchImpl); }
   catch (e) { return send(req, env, 401, { error: "Please sign in to NetChat again.", code: String(e.message).startsWith("unauthorized") ? e.message : "unauthorized" }); }
+  if (path.startsWith("/v1/admin-gate/") && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const [status, out] = await adminGate(path.slice(15), body || {}, env, user.uid, { fetchImpl, now, ip: req.headers.get("CF-Connecting-IP") || "" });
+    return send(req, env, status, out);
+  }
   const db = env.DB; if (!db) return send(req, env, 500, { error: "Vera storage is not configured." });
   const limits = await getLimits(db);
 

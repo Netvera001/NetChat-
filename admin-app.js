@@ -64,6 +64,8 @@ onAuthStateChanged(auth, async (user) => {
   S.user = user; S.role = d.role; S.roleDoc = d;
   try { if (!sessionStorage.getItem("nxadm:login:" + user.uid)) { await auditNow("admin_login", user.uid, "", { ua: navigator.userAgent.slice(0, 120) }, "admin"); sessionStorage.setItem("nxadm:login:" + user.uid, "1"); } }
   catch (e) { console.warn("login audit failed", e); toast("Sign-in could not be written to the audit log.", "err"); }
+  const { passGate } = await import("./admin-gate-ui.js");
+  if (!(await passGate(user, root))) return;
   S.profile = await getProfile(user.uid);
   buildShell(); route();
 });
