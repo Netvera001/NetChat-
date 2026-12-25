@@ -3065,13 +3065,18 @@ function renderStatusMediaEditor() {
     count.textContent = 'No media selected';
     $('#mediaCaption').value = '';
     $('#mediaCaptionDescription').value = '';
+    $('#statusMediaStrip')?.remove();
     return;
   }
   const media = item.type === 'video'
     ? `<video src="${item.data}" muted controls playsinline></video>`
     : `<img src="${item.data}" alt="Selected status media">`;
   preview.innerHTML = `${media}<div class="status-overlay-preview ${item.overlayBgEnabled ? 'has-bg' : ''} bg-${item.overlayBg || 'dark'}" style="display:${item.overlayText ? 'block' : 'none'};left:${item.overlayX ?? 50}%;top:${item.overlayY ?? 45}%">${escapeStatusText(item.overlayText)}</div><button type="button" class="status-remove-current" id="removeCurrentStatusMedia" aria-label="Remove selected media"><span class="material-symbols-outlined">delete</span></button>`;
-  count.textContent = `Item ${activeStatusMediaIndex + 1} of ${statusMediaItems.length}`;
+  count.textContent = `Item ${activeStatusMediaIndex + 1} of ${statusMediaItems.length} selected · tap the picture or highlighted thumbnail for full screen`;
+  const openFull = () => { saveCurrentStatusMediaEdits(); openChatMediaViewer(activeStatusMediaIndex, statusMediaItems.map((it) => it.file)); };
+  preview.insertAdjacentHTML('beforeend', '<button type="button" class="status-open-full" aria-label="Open full screen"><span class="material-symbols-outlined">fullscreen</span></button>');
+  preview.querySelector('.status-open-full').onclick = openFull;
+  const picture = preview.querySelector(':scope > img'); if (picture) picture.onclick = openFull;
   $('#mediaCaption').value = item.overlayText || '';
   $('#mediaCaptionDescription').value = item.caption || '';
   $('#overlayBackgroundToggle').checked = !!item.overlayBgEnabled;
@@ -3087,9 +3092,15 @@ function renderStatusMediaEditor() {
     strip = document.createElement('div'); strip.id = 'statusMediaStrip'; strip.className = 'status-media-strip';
     preview.insertAdjacentElement('afterend', strip);
   }
-  strip.innerHTML = statusMediaItems.map((it, i) => `<button type="button" class="status-media-thumb${i === activeStatusMediaIndex ? ' active' : ''}" data-index="${i}" aria-label="Edit item ${i + 1}">${it.type === 'video' ? `<video src="${it.data}" muted></video><span class="material-symbols-outlined thumb-video">play_circle</span>` : `<img src="${it.data}" alt="">`}<span class="thumb-number">${i + 1}</span></button>`).join('') + '<button type="button" class="status-media-add" id="addMoreStatusMedia" aria-label="Add more media"><span class="material-symbols-outlined">add</span></button>';
+  strip.innerHTML = statusMediaItems.map((it, i) => `<button type="button" class="status-media-thumb${i === activeStatusMediaIndex ? ' active' : ''}" data-index="${i}" aria-label="Edit item ${i + 1}">${it.type === 'video' ? `<img alt=""><span class="material-symbols-outlined thumb-video">play_circle</span>` : `<img src="${it.data}" alt="">`}<span class="thumb-number">${i + 1}</span></button>`).join('') + '<button type="button" class="status-media-add" id="addMoreStatusMedia" aria-label="Add more media"><span class="material-symbols-outlined">add</span></button>';
   strip.querySelectorAll('[data-index]').forEach(btn => btn.onclick = () => {
+    if (Number(btn.dataset.index) === activeStatusMediaIndex) return openFull();
     saveCurrentStatusMediaEdits(); activeStatusMediaIndex = Number(btn.dataset.index); renderStatusMediaEditor();
+  });
+  statusMediaItems.forEach((it, i) => {
+    if (it.type !== 'video') return;
+    const img = strip.querySelector(`[data-index="${i}"] img`);
+    thumbFor(it.file).then((u) => { if (u && img) img.src = u; });
   });
   $('#addMoreStatusMedia').onclick = () => $('#statusMediaPicker').click();
 }
@@ -3201,7 +3212,7 @@ $('#postStatusBtn').onclick = async () => {
 /* ============================================================
    STATUS VIEWER ENGINE
    ============================================================ */
-const viewer = { open: false, mine: false, list: [], idx: 0, raf: null, start: 0, remaining: 0, paused: false, videoEl: null, typing: false, userPaused: false, muted: false };
+const viewer = { open: false, pinned: false, mine: false, list: [], idx: 0, raf: null, start: 0, remaining: 0, paused: false, videoEl: null, typing: false, userPaused: false, muted: false };
 
 async function buildQueue(contact) {
   if (contact) {
@@ -3218,7 +3229,7 @@ async function buildQueue(contact) {
 
 async function openViewer(contact, startIdx = 0) {
   if (contact?.id && await blockedEitherWay(contact.id)) return toast('No active updates');
-  viewer.mine = !contact;
+  viewer.mine = !contact; viewer.pinned = false;
   viewer.list = await buildQueue(contact);
   if (!viewer.list.length) return toast('No active updates');
 
@@ -3289,6 +3300,7 @@ function showItem(idx) {
     div.className = 'v-media';
     div.innerHTML = `<img class="v-bg" src="${mediaSrc}" alt="" aria-hidden="true"><img class="v-fg" src="${mediaSrc}" alt="">`;
     const fg = div.querySelector('.v-fg');
+    if (viewer.pinned) fg.addEventListener('error', () => { if (!fg.isConnected) return; closeViewer(); showStatusUnavailable('The photo for this status could not be loaded.'); }, { once: true });
     const fit = () => div.classList.toggle('portrait', fg.naturalHeight > 0 && fg.naturalWidth / fg.naturalHeight <= 0.62);
     if (fg.complete) fit(); else fg.addEventListener('load', fit, { once: true });
     stage.prepend(div);
@@ -3313,7 +3325,10 @@ function showItem(idx) {
     v.addEventListener('play', () => paintVideoCtl(v));
     v.addEventListener('pause', () => paintVideoCtl(v));
     v.addEventListener('loadedmetadata', () => { paintVideoCtl(v); div.classList.toggle('portrait', v.videoHeight > 0 && v.videoWidth / v.videoHeight <= 0.62); }, { once: true });
-    v.addEventListener('error', () => startTimer(5000), { once: true });
+    v.addEventListener('error', () => {
+      if (!viewer.pinned) return startTimer(5000);
+      if (!v.isConnected) return; closeViewer(); showStatusUnavailable('The video for this status could not be played.');
+    }, { once: true });
     v.addEventListener('waiting', () => div.classList.add('buffering'));
     v.addEventListener('playing', () => div.classList.remove('buffering'));
     div.appendChild(v);
@@ -3524,6 +3539,7 @@ async function loadStatusViewers(ownerUid, statusId) {
 }
 
 async function refreshViewerQueue() {
+  if (viewer.pinned) return;
   viewer.list = await buildQueue(null);
   if (viewer.idx >= viewer.list.length) viewer.idx = 0;
   renderProgress();
@@ -3543,10 +3559,13 @@ async function sendStatusFeedbackToChat(it, text) {
   if (!me || !ownerUid || ownerUid === me.uid || !text) return;
   const chatId = [me.uid, ownerUid].sort().join('_'), chatRef = doc(db, 'chats', chatId);
   const myName = window.netChatUserData?.userFullname || 'NetChat user';
-  const thumb = it.type === 'image' ? (it.mediaUrl || it.content || '') : '';
+  // Small picture of the exact status (a poster frame for videos). A cut-off URL would be broken, so a too-long one is left out.
+  const source = it.type === 'image' || it.type === 'video' ? (it.mediaUrl || it.content || '') : '';
+  const small = source ? gridUrl(source, 240) : '';
+  const thumb = small.length <= 500 ? small : '';
   const msg = {
     clientId: `st_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, senderId: me.uid, text, media: [], timestamp: serverTimestamp(), status: 'sent',
-    replyTo: { messageId: '', senderId: ownerUid, senderName: it.author?.name || '', text: statusPreviewText(it), statusRef: { ownerUid, statusId: it.id, type: it.type || 'text', thumb: String(thumb).slice(0, 500) } }
+    replyTo: { messageId: '', senderId: ownerUid, senderName: it.author?.name || '', text: statusPreviewText(it), statusRef: { ownerUid, statusId: it.id, type: it.type || 'text', thumb } }
   };
   const existing = await getDoc(chatRef).catch(() => null);
   if (!existing?.exists()) await setDoc(chatRef, { unreadCount: { [ownerUid]: 0, [me.uid]: 0 }, participants: [me.uid, ownerUid], lastMessage: '', lastMessageSenderId: me.uid, lastMessageAt: serverTimestamp(), lastMessageStatus: 'sent', createdAt: serverTimestamp(), ...window.netChatNewChatTimer() });
@@ -3625,24 +3644,50 @@ vMenu?.addEventListener('click', async (e) => {
   }
 });
 
-/* open a specific status (from a reaction / reply card in a chat) */
+/* open a specific status (from a reaction / reply card in a chat).
+   Only the status with exactly this id is ever shown. If it is gone, the person is told; nothing else opens in its place. */
+function showStatusUnavailable(message, title = 'Status unavailable') {
+  document.getElementById('statusUnavailable')?.remove();
+  const box = document.createElement('div');
+  box.id = 'statusUnavailable'; box.className = 'status-unavailable';
+  box.innerHTML = `<div class="su-card" role="alertdialog" aria-modal="true" aria-labelledby="suTitle" aria-describedby="suText">
+    <span class="material-symbols-outlined su-icon">hide_image</span><h3 id="suTitle"></h3><p id="suText"></p><button type="button" class="su-ok">OK</button></div>`;
+  box.querySelector('h3').textContent = title; box.querySelector('p').textContent = message;
+  box.addEventListener('click', (e) => { if (e.target === box || e.target.closest('.su-ok')) box.remove(); });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') box.remove(); });
+  document.body.appendChild(box); box.querySelector('.su-ok').focus();
+}
+window.netChatStatusUnavailable = showStatusUnavailable;
+const STATUS_GONE = 'This status is no longer available. It was deleted or has expired.';
+let statusOpenToken = 0;
 window.netChatOpenStatus = async function (ownerUid, statusId) {
   const me = window.netChatAuthUser; if (!me || !ownerUid || !statusId) return;
+  const token = ++statusOpenToken;   // a quicker second tap wins over a slower first one
   try {
     const snap = await getDoc(doc(db, 'user', ownerUid, 'statuses', statusId));
-    if (!snap.exists()) return toast('This status is no longer available — it was deleted or has expired.');
-    if (!isLive(snap.data())) return toast('This status has expired — statuses last 24 hours.');
-    const data = { id: snap.id, ...snap.data() };
-    window.netChatCloseFeature?.();
-    if (ownerUid === me.uid) { viewer.mine = true; viewer.list = [{ ...data, author: null }]; }
-    else {
+    if (token !== statusOpenToken) return;
+    if (!snap.exists()) return showStatusUnavailable(STATUS_GONE);
+    if (!isLive(snap.data())) return showStatusUnavailable('This status has expired. Statuses last 24 hours.');
+    const data = { ...snap.data(), id: snap.id };
+    if (data.type !== 'text' && !(data.mediaUrl || data.content)) return showStatusUnavailable('The media for this status is no longer available.');
+    let author = null;
+    if (ownerUid !== me.uid) {
       const u = await getDoc(doc(db, 'user', ownerUid)).catch(() => null); const ud = u?.exists() ? u.data() : {};
-      viewer.mine = false; viewer.list = [{ ...data, author: { id: ownerUid, name: ud.userFullname || 'NetChat user', profileImage: ud.profileImage || '', color: '#00f0ff' } }];
+      if (token !== statusOpenToken) return;
+      author = { id: ownerUid, name: ud.userFullname || 'NetChat user', profileImage: ud.profileImage || '', color: '#00f0ff' };
     }
+    window.netChatCloseFeature?.();
+    if (viewer.open) closeViewer();
+    viewer.mine = !author; viewer.pinned = true; viewer.list = [{ ...data, author }];
     const host = document.getElementById('updatesScreen');
     if (host && getComputedStyle(host).display === 'none') host.classList.add('st-ghost');   // the viewer sits inside this screen: show only the viewer, not the page
     $('#viewer').classList.add('active'); $('#viewer').classList.toggle('mine', viewer.mine); viewer.open = true; showItem(0);
-  } catch (error) { document.getElementById('updatesScreen')?.classList.remove('st-ghost'); console.error('STATUS: could not open status:', error); toast(error?.code === 'permission-denied' ? 'You can’t view this status.' : 'Could not open this status.'); }
+  } catch (error) {
+    if (token !== statusOpenToken) return;
+    document.getElementById('updatesScreen')?.classList.remove('st-ghost'); console.error('STATUS: could not open status:', error);
+    if (error?.code === 'permission-denied') showStatusUnavailable('You can’t view this status.');
+    else showStatusUnavailable('Could not load this status. Check your connection and try again.', 'Could not open status');
+  }
 };
 document.getElementById('chatMessagesBody')?.addEventListener('click', (e) => {
   const card = e.target.closest('.message-reply[data-status-id]'); if (!card) return;
@@ -3775,7 +3820,7 @@ $('#confirmYes').onclick = async () => {
     return toast('Failed to delete status');
   }
 
-  viewer.list = await buildQueue(null);
+  viewer.list = viewer.pinned ? [] : await buildQueue(null);
   $('#confirmBk').classList.remove('show');
 
   if (!viewer.list.length) {
@@ -4007,71 +4052,59 @@ chatGalleryInput?.addEventListener("change", () => {
 // ===============================
 
 function renderChatMediaPreview() {
-  if (!chatMediaPreviewList) return;
-  
-  chatMediaPreviewList.innerHTML = "";
-  let counter = chatMediaPreview?.querySelector(".chat-media-count");
-  if (chatMediaPreview && !counter) { counter = document.createElement("div"); counter.className = "chat-media-count"; chatMediaPreview.prepend(counter); }
-  if (counter) counter.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · up to ${selectionCap(selectedChatMedia)}` : "";
-  
-  selectedChatMedia.forEach((file) => {
-    const item = document.createElement("div");
-    
-    item.className = "chat-media-preview-item";
-    
+  if (!chatMediaPreview || !chatMediaPreviewList) return;
+  const scrolled = chatMediaPreviewList.scrollLeft;
+  let counter = chatMediaPreview.querySelector(".chat-media-count");
+  if (!counter) { counter = document.createElement("div"); counter.className = "chat-media-count"; counter.setAttribute("aria-live", "polite"); chatMediaPreview.prepend(counter); }
+  const total = selectedChatMedia.length;
+  counter.textContent = total ? `${total} selected${describeCounts(selectedChatMedia) ? ` · ${describeCounts(selectedChatMedia)}` : ""} · tap to preview` : "";
+
+  chatMediaPreviewList.replaceChildren(...selectedChatMedia.map((file, index) => {
     const kind = kindOfFile(file);
+    const item = document.createElement("div");
+    item.className = "chat-media-preview-item";
+
+    const open = document.createElement("button");
+    open.type = "button"; open.className = "chat-media-open";
+    open.setAttribute("aria-label", `Preview ${index + 1} of ${total}: ${file.name || kind}`);
     if (kind === "image" || kind === "video") {
-      item.innerHTML = `<span class="nx-pg-skel"></span><img alt="" hidden>${kind === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}`;
+      open.innerHTML = `<span class="nx-pg-skel"></span><img alt="" hidden>${kind === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}`;
       thumbFor(file).then((u) => {
-        const img = item.querySelector("img"); if (!img) return;
-        img.onerror = () => { item.classList.add("ready", "no-preview"); img.remove(); item.insertAdjacentHTML("afterbegin", `<span class="nx-pg-fallback-icon"><span class="material-symbols-outlined">${kind === "video" ? "videocam" : "image"}</span></span>`); };
-        img.src = u || URL.createObjectURL(file); img.hidden = false; item.classList.add("ready");
+        const img = open.querySelector("img"); if (!img) return;
+        const noPicture = () => { item.classList.add("ready"); img.remove(); open.insertAdjacentHTML("afterbegin", `<span class="nx-pg-fallback-icon"><span class="material-symbols-outlined">${kind === "video" ? "videocam" : "image"}</span></span>`); };
+        if (!u && kind === "video") return noPicture();
+        img.onload = () => item.classList.add("ready");
+        img.onerror = noPicture;
+        img.src = u || URL.createObjectURL(file); img.hidden = false;
       });
+    } else {
+      open.innerHTML = `<span class="chat-media-file"><span class="material-symbols-outlined">description</span><small></small></span>`;
+      open.querySelector("small").textContent = file.name || "File";
     }
-    
+    open.addEventListener("click", () => openChatMediaViewer(selectedChatMedia.indexOf(file)));
+
+    const number = document.createElement("span");
+    number.className = "chat-media-number"; number.textContent = index + 1;
+
     const removeBtn = document.createElement("button");
-    
-    removeBtn.type = "button";
-    removeBtn.className = "chat-media-remove";
-    
-    removeBtn.innerHTML = `
-      <span class="material-symbols-outlined">close</span>
-    `;
-    
+    removeBtn.type = "button"; removeBtn.className = "chat-media-remove";
+    removeBtn.setAttribute("aria-label", `Remove ${index + 1}: ${file.name || kind}`);
+    removeBtn.innerHTML = `<span class="material-symbols-outlined">close</span>`;
     removeBtn.addEventListener("click", (event) => {
       event.stopPropagation();
-      
+      const at = selectedChatMedia.indexOf(file);   // by the file itself, so no other selection can be removed
+      if (at === -1) return;
       releaseThumbs([file]);
-      
-      const mediaIndex = selectedChatMedia.indexOf(file);
-      
-      if (mediaIndex !== -1) {
-        selectedChatMedia.splice(mediaIndex, 1);
-      }
-      
-      item.remove();
-      
-      if (!selectedChatMedia.length) {
-        chatMediaPreview.hidden = true;
-      }
-      const c = chatMediaPreview?.querySelector(".chat-media-count"); if (c) c.textContent = selectedChatMedia.length ? `${describeCounts(selectedChatMedia)} selected · up to ${selectionCap(selectedChatMedia)}` : "";
+      selectedChatMedia = selectedChatMedia.filter((f) => f !== file);
+      renderChatMediaPreview();
     });
-    
-    item.appendChild(removeBtn);
-    
-    // Tap thumbnail → open full-screen viewer
-    item.addEventListener("click", () => {
-      const mediaIndex = selectedChatMedia.indexOf(file);
-      
-      if (mediaIndex !== -1) {
-        openChatMediaViewer(mediaIndex);
-      }
-    });
-    
-    chatMediaPreviewList.appendChild(item);
-  });
-  
-  chatMediaPreview.hidden = selectedChatMedia.length === 0;
+
+    item.append(open, number, removeBtn);
+    return item;
+  }));
+
+  chatMediaPreview.hidden = total === 0;
+  chatMediaPreviewList.scrollLeft = scrolled;
 }
 
 // Allow the sticker picker (loaded as a separate module) to add media to the
@@ -4086,59 +4119,39 @@ window.netChatSetComposerMedia = function (files, { append = true } = {}) {
 
 
 // ===============================
-// OPEN MEDIA VIEWER
+// OPEN MEDIA VIEWER  (chat selection and status selection share it)
 // ===============================
 
-function openChatMediaViewer(index) {
-  if (!selectedChatMedia.length) return;
-  
-  const file = selectedChatMedia[index];
-  
+let chatMediaViewerFiles = [];
+
+function openChatMediaViewer(index, files = selectedChatMedia) {
+  const file = files[index];
   if (!file) return;
-  
+  if (chatMediaViewer.parentElement !== document.body) document.body.appendChild(chatMediaViewer);   // full screen, never boxed in by a panel
+  closeChatMediaViewer();
+  chatMediaViewerFiles = [...files];
   chatMediaViewerIndex = index;
-  
-  chatMediaViewerContent.innerHTML = "";
-  
-  if (chatMediaViewerUrl) {
-    URL.revokeObjectURL(chatMediaViewerUrl);
-  }
-  
   chatMediaViewerUrl = URL.createObjectURL(file);
-  
-  if (file.type.startsWith("image/")) {
+
+  const kind = kindOfFile(file);
+  const cannot = (text) => { const p = document.createElement("p"); p.className = "chat-media-viewer-note"; p.textContent = text; chatMediaViewerContent.replaceChildren(p); };
+  if (kind === "image") {
     const image = document.createElement("img");
-    
+    image.alt = file.name || "Selected image";
+    image.onerror = () => { if (image.isConnected) cannot("This photo format can’t be previewed on this device. It is still selected."); };
     image.src = chatMediaViewerUrl;
-    image.alt = "Selected image";
-    
     chatMediaViewerContent.appendChild(image);
-  }
-  
-if (file.type.startsWith("video/")) {
-  const video = document.createElement("video");
-  
-  video.controls = true;
-  video.muted = true;
-  video.playsInline = true;
-  
-  video.addEventListener("error", () => {
-    alert(
-      "Chrome could not play this video.\n\n" +
-      "File type: " + file.type + "\n" +
-      "Error code: " + (video.error?.code || "unknown")
-    );
-  });
-  
-  chatMediaViewerContent.appendChild(video);
-  
-  video.src = chatMediaViewerUrl;
-  video.load();
-}
-  
-  chatMediaViewerCounter.textContent =
-    `${chatMediaViewerIndex + 1} / ${selectedChatMedia.length}`;
-  
+  } else if (kind === "video") {
+    const video = document.createElement("video");
+    video.controls = true; video.playsInline = true; video.preload = "metadata";
+    video.addEventListener("error", () => { if (video.isConnected) cannot("This video can’t be played on this device. It is still selected."); });
+    chatMediaViewerContent.appendChild(video);
+    video.src = chatMediaViewerUrl;
+  } else cannot(file.name || "File");
+
+  chatMediaViewerCounter.textContent = `${index + 1} of ${files.length}`;
+  $("#chatMediaViewerPrev").hidden = index === 0;
+  $("#chatMediaViewerNext").hidden = index === files.length - 1;
   chatMediaViewer.hidden = false;
 }
 
@@ -4149,15 +4162,10 @@ if (file.type.startsWith("video/")) {
 
 function closeChatMediaViewer() {
   chatMediaViewer.hidden = true;
-  
+  chatMediaViewerContent.querySelector("video")?.pause();
   chatMediaViewerContent.innerHTML = "";
-  
-  if (chatMediaViewerUrl) {
-    URL.revokeObjectURL(chatMediaViewerUrl);
-    chatMediaViewerUrl = null;
-  }
+  if (chatMediaViewerUrl) { URL.revokeObjectURL(chatMediaViewerUrl); chatMediaViewerUrl = null; }
 }
-
 
 let chatMediaTouchStartX = 0;
 let chatMediaTouchEndX = 0;
@@ -4172,8 +4180,8 @@ chatMediaViewerContent.addEventListener("touchend", (event) => {
   const swipeDistance =
     chatMediaTouchEndX - chatMediaTouchStartX;
 
-  // Ignore very small movements
-  if (Math.abs(swipeDistance) < 50) return;
+  // Ignore very small movements, and drags on a video (seeking)
+  if (Math.abs(swipeDistance) < 50 || event.target.closest("video")) return;
 
   if (swipeDistance < 0) {
     // Swipe left → next media
@@ -4186,27 +4194,21 @@ chatMediaViewerContent.addEventListener("touchend", (event) => {
 
 
 function showNextChatMedia() {
-  if (!selectedChatMedia.length) return;
-
-  const nextIndex =
-    chatMediaViewerIndex + 1;
-
-  if (nextIndex >= selectedChatMedia.length) return;
-
-  openChatMediaViewer(nextIndex);
+  openChatMediaViewer(chatMediaViewerIndex + 1, chatMediaViewerFiles);
 }
-
 
 function showPreviousChatMedia() {
-  if (!selectedChatMedia.length) return;
-
-  const previousIndex =
-    chatMediaViewerIndex - 1;
-
-  if (previousIndex < 0) return;
-
-  openChatMediaViewer(previousIndex);
+  openChatMediaViewer(chatMediaViewerIndex - 1, chatMediaViewerFiles);
 }
+
+document.getElementById("chatMediaViewerPrev")?.addEventListener("click", showPreviousChatMedia);
+document.getElementById("chatMediaViewerNext")?.addEventListener("click", showNextChatMedia);
+document.addEventListener("keydown", (event) => {
+  if (chatMediaViewer.hidden) return;
+  if (event.key === "Escape") closeChatMediaViewer();
+  if (event.key === "ArrowRight") showNextChatMedia();
+  if (event.key === "ArrowLeft") showPreviousChatMedia();
+});
 
 chatMediaViewerClose?.addEventListener(
   "click",
@@ -4288,7 +4290,7 @@ function openMediaFeed(mediaList, senderName, messageId) {
       <div class="media-feed-item" data-index="${index}">
         ${
           isVideo
-            ? `<video src="${escapeHTML(media.url)}" controls playsinline></video>`
+            ? `<video src="${escapeHTML(media.url)}#t=0.1" preload="metadata" muted playsinline></video><span class="material-symbols-outlined media-feed-play">play_arrow</span>`
             : `<img src="${escapeHTML(media.url)}" alt="Media item">`
         }
       </div>
@@ -4316,7 +4318,7 @@ function openMediaFeed(mediaList, senderName, messageId) {
 
     // Tap Handler (Open Lightbox)
     item.addEventListener("click", (e) => {
-      if (e.target.tagName.toLowerCase() === "video" || e.target.closest(".media-feed-reply")) return;
+      if (e.target.closest(".media-feed-reply")) return;
       openLightbox(index);
     });
   });
@@ -4326,8 +4328,7 @@ function openMediaFeed(mediaList, senderName, messageId) {
 window.netChatOpenMediaAt = (list, index, messageId) => {
   const d = (window.currentChatSnapshotDocs || []).find((x) => x.id === messageId);
   const who = d?.data().senderId === window.netChatAuthUser?.uid ? "You" : (senderProfileCache.get(d?.data().senderId)?.userFullname || activeTargetUser?.userFullname || "Media");
-  openMediaFeed(list, who, messageId);
-  setTimeout(() => mediaFeedBody.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "start" }), 80);
+  openMediaViewer(list, index, who, messageId);
 };
 
 // Close Vertical Feed
@@ -4361,6 +4362,68 @@ document.addEventListener("click", (e) => {
 // ------------------------------------------------------------
 // 3. FULL-SCREEN LIGHTBOX GALLERY (SWIPE VIEW)
 // ------------------------------------------------------------
+function openMediaViewer(list, index, senderName, messageId) {
+  if (!list?.[index]) return;
+  currentFeedMedia = list; currentFeedSender = senderName || "Media"; currentFeedMessageId = messageId || null;
+  mediaFeedModal.hidden = true;
+  mediaLightboxModal.classList.remove("lb-bare");
+  openLightbox(index);
+}
+function lbWhen(index) {
+  const sent = lbMessageDoc()?.data({ serverTimestamps: "estimate" }).timestamp?.toDate?.();
+  let when = "";
+  if (sent) {
+    const time = sent.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    when = Date.now() - sent.getTime() < 60000 ? "Just now" : sent.toDateString() === new Date().toDateString() ? `Today, ${time}` : `${sent.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${time}`;
+  }
+  const place = currentFeedMedia.length > 1 ? `${index + 1} of ${currentFeedMedia.length}` : "";
+  return [when, place].filter(Boolean).join(" · ");
+}
+/* ---- video controls: centre play/pause, time, seek bar, speed ---- */
+const lbVideo = () => lightboxMediaContent.querySelector("video");
+const lbClock = (t) => { t = Number.isFinite(t) ? Math.floor(t) : 0; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+const LB_SPEEDS = [1, 1.5, 2];
+let lbSpeed = 1;
+function lbPaintVideo() {
+  const v = lbVideo(); if (!v) return;
+  const length = Number.isFinite(v.duration) ? v.duration : 0, seek = document.getElementById("lbSeek");
+  document.getElementById("lbCur").textContent = lbClock(v.currentTime);
+  document.getElementById("lbDur").textContent = lbClock(length);
+  seek.value = length ? Math.round((v.currentTime / length) * 1000) : 0;
+  seek.style.setProperty("--done", `${seek.value / 10}%`);
+  const play = document.getElementById("lbPlay");
+  play.querySelector("span").textContent = v.paused ? "play_arrow" : "pause";
+  play.setAttribute("aria-label", v.paused ? "Play" : "Pause");
+}
+function lbSetupVideo() {
+  const v = lbVideo();
+  document.getElementById("lbPlay").hidden = document.getElementById("lbVideoBar").hidden = !v;
+  if (!v) return;
+  v.playbackRate = lbSpeed;
+  ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended"].forEach((name) => v.addEventListener(name, lbPaintVideo));
+  v.addEventListener("loadedmetadata", () => { v.playbackRate = lbSpeed; });
+  v.addEventListener("error", () => {
+    if (!v.isConnected) return;
+    v.replaceWith(Object.assign(document.createElement("div"), { className: "lb-missing", textContent: "This video can’t be played" }));
+    lbSetupVideo();
+  });
+  lbPaintVideo();
+  v.play().catch(() => lbPaintVideo());
+}
+document.getElementById("lbPlay")?.addEventListener("click", () => { const v = lbVideo(); if (!v) return; if (v.paused) v.play().catch(() => {}); else v.pause(); });
+document.getElementById("lbSeek")?.addEventListener("input", (e) => { const v = lbVideo(); if (v && Number.isFinite(v.duration)) { v.currentTime = (e.target.value / 1000) * v.duration; lbPaintVideo(); } });
+document.getElementById("lbSpeed")?.addEventListener("click", (e) => {
+  lbSpeed = LB_SPEEDS[(LB_SPEEDS.indexOf(lbSpeed) + 1) % LB_SPEEDS.length];
+  e.currentTarget.textContent = `${lbSpeed.toFixed(1)}x`;
+  if (lbVideo()) lbVideo().playbackRate = lbSpeed;
+});
+/* one tap on the photo or video hides every button, the next tap brings them back */
+document.getElementById("lightboxViewport")?.addEventListener("click", (e) => {
+  if (e.target.closest("button")) return;
+  const typing = document.activeElement?.id === "lightboxReplyInput";
+  if (typing) return document.activeElement.blur();
+  mediaLightboxModal.classList.toggle("lb-bare");
+});
 function openLightbox(index) {
   if (index < 0 || index >= currentFeedMedia.length) return;
 
@@ -4369,14 +4432,15 @@ function openLightbox(index) {
   const isVideo = media.resourceType === "video";
 
   lightboxSenderName.textContent = currentFeedSender;
-  lightboxTimestamp.textContent = `${index + 1} of ${currentFeedMedia.length}`;
+  lightboxTimestamp.textContent = lbWhen(index);
 
   lightboxMediaContent.innerHTML = isVideo
-    ? `<video src="${escapeHTML(media.url)}" controls autoplay playsinline></video>`
+    ? `<video src="${escapeHTML(media.url)}" preload="auto" playsinline></video>`
     : `<img src="${escapeHTML(media.url)}" alt="Full view" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'lb-missing',textContent:'This file is no longer available'}))">`;
 
   mediaLightboxModal.hidden = false;
   paintLightbox();
+  lbSetupVideo();
 }
 /* ---- lightbox controls: star · forward · more · reactions · reply (all real actions) ---- */
 const lbMessageDoc = () => (window.currentChatSnapshotDocs || []).find((d) => d.id === currentFeedMessageId);
@@ -4391,7 +4455,7 @@ function paintLightbox() {
   if (prev) prev.hidden = currentFeedMedia.length < 2 || currentLightboxIndex <= 0;
   if (next) next.hidden = currentFeedMedia.length < 2 || currentLightboxIndex >= currentFeedMedia.length - 1;
   const isVideo = currentFeedMedia[currentLightboxIndex]?.resourceType === "video";
-  const input = document.getElementById("lightboxReplyInput"); if (input) input.placeholder = `Reply to this ${isVideo ? "video" : "photo"}…`;
+  const input = document.getElementById("lightboxReplyInput"); if (input) input.placeholder = "Reply";
   const lbMenu = document.getElementById("lbMenu"); if (lbMenu) lbMenu.hidden = true;
 }
 function closeLightboxAll(alsoFeed = true) {
@@ -4504,8 +4568,12 @@ document.getElementById("chatMessagesBody")?.addEventListener("click", (e) => {
   if (!visualMedia.length) return;
   if (e.target.closest(".nxc-download")) return;                       // the "download this photo" button of held media handles itself
   const tapped = Number(e.target.closest(".chat-media-container")?.dataset.mediaIndex || 0);
-  openMediaFeed(visualMedia, senderName, messageId);
-  if (tapped > 0) setTimeout(() => mediaFeedBody.querySelector(`[data-index="${tapped}"]`)?.scrollIntoView({ block: "start" }), 60);
+  if (!e.target.closest(".chat-media-container")) return;
+  if (e.target.closest(".chat-media-container").querySelector(".media-overflow-overlay")) {   // "+N": show the whole set
+    openMediaFeed(visualMedia, senderName, messageId);
+    return;
+  }
+  openMediaViewer(visualMedia, tapped, senderName, messageId);
 });
 
 

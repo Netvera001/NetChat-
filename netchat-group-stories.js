@@ -7,6 +7,7 @@
              except one normal text message when someone replies to a story. */
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { esc, segmentedRing, floatReaction } from "./netchat-status-ui.js";
+import { gridUrl } from "./netchat-media.js";
 
 const DAY = 86400000;
 const GRADS = [
@@ -254,9 +255,9 @@ async function findStory(groupId, hint) {
   const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const before = all.filter((x) => !hint.ts || ms(x.createdAt) <= hint.ts + 15000);
   const exact = before.filter((x) => previewOf(x).slice(0, 280) === want);
-  const pool = exact.length ? exact : [];
-  pool.sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
-  return pool[0] || null;
+  // Older replies carry no story id: open only when exactly one story can be the original. "Photo story" alone identifies nothing.
+  if (/^(Photo|Video|Text) story$/.test(want)) return null;
+  return exact.length === 1 ? exact[0] : null;
 }
 async function openStoryById(groupId, storyId, hint = {}) {
   if (!groupId) return;
@@ -265,8 +266,9 @@ async function openStoryById(groupId, storyId, hint = {}) {
     let story = null;
     if (storyId) { const snap = await F.getDoc(F.doc(db(), "chats", groupId, "stories", storyId)); if (snap.exists()) story = { id: snap.id, ...snap.data() }; }
     else if (hint.owner) story = await findStory(groupId, hint);
-    if (!story) return toast("This story was deleted or has expired.");
-    if (!live(story)) return toast("This story has expired.");
+    const gone = (text) => (window.netChatStatusUnavailable ? window.netChatStatusUnavailable(text, "Story unavailable") : toast(text));
+    if (!story) return gone("This story is no longer available. It was deleted or has expired.");
+    if (!live(story)) return gone("This story has expired.");
     const cached = S.stories.find((x) => x.id === story.id);
     const v = buildViewer(); S.q = [cached || story]; S.open = true; v.classList.add("active"); document.documentElement.classList.add("gs-lock");
     show(0);
@@ -366,6 +368,10 @@ async function react(emoji) {
   catch (e) { console.warn("GROUP STORIES: reaction failed:", e?.code || e); toast("Could not send reaction"); }
 }
 
+function storyThumb(s) {
+  const url = s.type === "text" || !s.mediaUrl ? "" : gridUrl(String(s.mediaUrl), 240);
+  return url.length <= 500 ? url : "";
+}
 async function sendReply(e) {
   e.preventDefault();
   const s = cur(), uid = me(), input = $("#gsReplyInput"), text = input.value.trim(); if (!s || !uid || !text) return;
@@ -375,9 +381,9 @@ async function sendReply(e) {
     const snap = await F.getDoc(chatRef); const participants = (snap.exists() && snap.data().participants) || S.chat?.participants || [];
     const preview = s.type === "text" ? (s.text || "Text story") : (s.caption || (s.type === "video" ? "Video story" : "Photo story"));
     const msg = { clientId: `gs_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, senderId: uid, text, media: [], timestamp: F.serverTimestamp(), status: "sent",
-      replyTo: { messageId: "", senderId: s.uid, senderName: String(s.name || "").slice(0, 100), text: `Story · ${preview}`.slice(0, 300), type: s.type === "image" ? "image" : "text", thumb: s.type === "image" ? String(s.mediaUrl || "").slice(0, 500) : "",
+      replyTo: { messageId: "", senderId: s.uid, senderName: String(s.name || "").slice(0, 100), text: `Story · ${preview}`.slice(0, 300), type: s.type === "image" ? "image" : "text", thumb: storyThumb(s),
         // lets the reply card open this exact story later (same allowed field the Status replies use, so no rules change is needed)
-        statusRef: { ownerUid: s.uid, statusId: s.id, groupId: S.gid, type: s.type, thumb: s.type === "image" ? String(s.mediaUrl || "").slice(0, 500) : "" } } };
+        statusRef: { ownerUid: s.uid, statusId: s.id, groupId: S.gid, type: s.type, thumb: storyThumb(s) } } };
     const ref = await F.addDoc(F.collection(chatRef, "messages"), { ...msg, ...window.netChatExpiry(snap.data()) });
     const upd = { lastMessage: `↩ ${text}`.slice(0, 120), lastMessageSenderId: uid, lastMessageAt: F.serverTimestamp(), lastMessageStatus: "sent", lastMessageId: ref.id };
     participants.filter((p) => p !== uid).forEach((p) => { upd[`unreadCount.${p}`] = F.increment(1); });

@@ -46,6 +46,7 @@
   <link rel="stylesheet" href="netchat-align.css?v=57">
 
 <link rel="stylesheet" href="netchat-voice.css">
+<link rel="stylesheet" href="netchat-media-preview.css?v=20261225c">
 </head>
 <body>
 
@@ -975,6 +976,9 @@
     class="chat-media-viewer-content"
   ></div>
 
+  <button type="button" id="chatMediaViewerPrev" class="chat-media-viewer-nav prev" aria-label="Previous"><span class="material-symbols-outlined">chevron_left</span></button>
+  <button type="button" id="chatMediaViewerNext" class="chat-media-viewer-nav next" aria-label="Next"><span class="material-symbols-outlined">chevron_right</span></button>
+
   <div
     id="chatMediaViewerCounter"
     class="chat-media-viewer-counter"
@@ -1194,21 +1198,25 @@
     <button type="button" id="lbNext" class="lb-nav next" aria-label="Next"><span class="material-symbols-outlined">chevron_right</span></button>
   </div>
 
+  <button type="button" id="lbPlay" class="lb-play" aria-label="Play" hidden><span class="material-symbols-outlined">play_arrow</span></button>
+
   <div class="lightbox-bottom-bar">
-    <div class="lb-reactions" aria-label="React">
-      <button type="button" class="lb-react" data-emoji="❤️" aria-label="Love">❤️</button>
-      <button type="button" class="lb-react" data-emoji="😂" aria-label="Laugh">😂</button>
-      <button type="button" class="lb-react" data-emoji="😮" aria-label="Wow">😮</button>
-      <button type="button" class="lb-react" data-emoji="🙏" aria-label="Thanks">🙏</button>
-      <button type="button" class="lb-react" data-emoji="👍" aria-label="Like">👍</button>
-      <button type="button" class="lb-react plus" id="lbMoreEmoji" aria-label="More reactions"><span class="material-symbols-outlined">add_reaction</span></button>
+    <div id="lbVideoBar" class="lb-video-bar" hidden>
+      <span id="lbCur">00:00</span>
+      <input type="range" id="lbSeek" min="0" max="1000" value="0" step="1" aria-label="Seek">
+      <span id="lbDur">00:00</span>
+      <button type="button" id="lbSpeed" aria-label="Playback speed">1.0x</button>
     </div>
     <form id="lightboxReplyForm" class="lb-form" autocomplete="off">
       <div class="lb-pill">
-        <button type="button" id="lbEmojiBtn" class="lb-pill-btn" aria-label="Emoji"><span class="material-symbols-outlined">mood</span></button>
-        <input type="text" id="lightboxReplyInput" placeholder="Reply…" maxlength="1000" enterkeyhint="send">
+        <input type="text" id="lightboxReplyInput" placeholder="Reply" maxlength="1000" enterkeyhint="send">
+        <div class="lb-reactions" aria-label="React">
+          <button type="button" class="lb-react" data-emoji="❤️" aria-label="Love">❤️</button>
+          <button type="button" class="lb-react" data-emoji="🙏" aria-label="Thanks">🙏</button>
+          <button type="button" class="lb-react plus" id="lbMoreEmoji" aria-label="More reactions"><span class="material-symbols-outlined">add_reaction</span></button>
+        </div>
+        <button type="submit" class="lb-send" aria-label="Send reply"><span class="material-symbols-outlined">send</span></button>
       </div>
-      <button type="submit" class="lb-send" aria-label="Send reply"><span class="material-symbols-outlined">send</span></button>
     </form>
   </div>
 </div>
@@ -1216,7 +1224,7 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261225"></script>
+<script type="module" src="script.js?v=20261225c"></script>
 <script type="module" src="admin-gate-search.js"></script>
 <script type="module" src="netchat-voice.js"></script>
 
@@ -1229,7 +1237,7 @@
 <script type="module" src="netchat-messaging.js?v=20261220b"></script>
 <script type="module" src="netchat-growth.js?v=20261209a"></script>
 <script type="module" src="netchat-voice-status.js?v=20261220a"></script>
-<script type="module" src="netchat-group-stories.js?v=20261220c"></script>
+<script type="module" src="netchat-group-stories.js?v=20261225b"></script>
 <script type="module" src="netchat-pins.js?v=20261224b"></script>
 <script type="module" src="netchat-qr.js?v=20261218b"></script>
 <script type="module" src="netchat-channels.js?v=20261221a"></script>

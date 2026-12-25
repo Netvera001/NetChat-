@@ -1,0 +1,85 @@
+/* NetChat: selected photo/video tray, full-screen preview, and the "status unavailable" message. */
+
+/* ---------- chat selection tray ---------- */
+#chatMediaPreview.chat-media-preview { flex: 0 0 auto; box-sizing: border-box; min-width: 0; padding: 10px 12px 12px; overflow: hidden; }
+#chatMediaPreview[hidden] { display: none; }
+#chatMediaPreview .chat-media-count { padding: 0 0 10px; font-size: 12px; line-height: 1.4; color: #9fb0c8; }
+#chatMediaPreviewList { display: flex; align-items: flex-start; gap: 10px; overflow-x: auto; padding: 0 0 2px; }
+#chatMediaPreview .chat-media-preview-item { position: relative; flex: 0 0 96px; width: 96px; height: 96px; box-sizing: border-box; border-radius: 14px; overflow: hidden; }
+#chatMediaPreview .chat-media-open { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; color: #8d9ab0; cursor: pointer; }
+#chatMediaPreview .chat-media-open img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#chatMediaPreview .chat-media-open img[hidden] { display: none; }
+#chatMediaPreview .chat-media-preview-item.ready .nx-pg-skel { display: none; }
+#chatMediaPreview .chat-media-open:focus-visible { outline: 2px solid #00e0f0; outline-offset: -3px; }
+#chatMediaPreview .chat-media-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; padding: 8px; box-sizing: border-box; }
+#chatMediaPreview .chat-media-file small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+#chatMediaPreview .chat-media-remove { position: absolute; top: 5px; right: 5px; z-index: 2; width: 28px; height: 28px; min-width: 28px; min-height: 28px; margin: 0; padding: 0; }
+.chat-media-number { position: absolute; right: 5px; bottom: 5px; z-index: 1; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; background: #00d7e8; color: #03131a; font-size: 11px; font-weight: 800; line-height: 20px; text-align: center; pointer-events: none; }
+
+/* ---------- full-screen preview ---------- */
+body > #chatMediaViewer.chat-media-viewer { z-index: 13000; }
+#chatMediaViewer .chat-media-viewer-content { box-sizing: border-box; padding: calc(70px + env(safe-area-inset-top)) 0 calc(70px + env(safe-area-inset-bottom)); }
+#chatMediaViewer .chat-media-viewer-content img,
+#chatMediaViewer .chat-media-viewer-content video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+#chatMediaViewer .chat-media-viewer-close { top: calc(14px + env(safe-area-inset-top)); }
+#chatMediaViewer .chat-media-viewer-counter { bottom: calc(20px + env(safe-area-inset-bottom)); white-space: nowrap; }
+.chat-media-viewer-note { max-width: 300px; margin: 0; padding: 0 24px; color: #cfd8e6; text-align: center; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-media-viewer-nav { position: absolute; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
+.chat-media-viewer-nav[hidden] { display: none; }
+.chat-media-viewer-nav.prev { left: 16px; }
+.chat-media-viewer-nav.next { right: 16px; }
+
+/* ---------- status composer selection ---------- */
+#statusMediaStrip.status-media-strip { align-items: center; min-height: 96px; padding: 6px 2px; gap: 10px; }
+#statusMediaStrip .status-media-thumb,
+#statusMediaStrip .status-media-add { flex: 0 0 72px; width: 72px; height: 84px; box-sizing: border-box; }
+#statusMediaStrip .status-media-thumb img { width: 100%; height: 100%; object-fit: cover; }
+#statusMediaStrip .status-media-thumb .thumb-video { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.status-open-full { position: absolute; left: 10px; top: 10px; z-index: 6; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.22); border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; }
+
+/* ---------- status reply card ---------- */
+.message-reply.status-reply { min-width: min(220px, 100%); box-sizing: border-box; }
+
+/* ---------- unavailable status ---------- */
+.status-unavailable { position: fixed; inset: 0; z-index: 14000; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: rgba(3,6,12,.72); }
+.su-card { width: 100%; max-width: 320px; box-sizing: border-box; padding: 26px 22px 20px; border: 1px solid rgba(255,255,255,.1); border-radius: 22px; background: #111a28; color: #eef3fb; text-align: center; }
+.su-card .su-icon { font-size: 40px; color: #00d7e8; }
+.su-card h3 { margin: 12px 0 8px; font-size: 18px; line-height: 1.3; }
+.su-card p { margin: 0 0 20px; font-size: 14px; line-height: 1.55; color: #aebbd0; }
+.su-card .su-ok { width: 100%; min-height: 46px; border: 0; border-radius: 14px; background: #00d7e8; color: #03131a; font-size: 15px; font-weight: 800; cursor: pointer; }
+
+/* ---------- full-screen chat photo / video viewer: media fills the screen, buttons float over it ---------- */
+#mediaLightboxModal.media-lightbox-modal { position: fixed; inset: 0; background: #000; }
+#mediaLightboxModal .lightbox-viewport { position: absolute; inset: 0; }
+#mediaLightboxModal .lightbox-media-content img,
+#mediaLightboxModal .lightbox-media-content video { width: 100%; height: 100%; object-fit: contain; }
+#mediaLightboxModal .lightbox-header { position: absolute; top: 0; left: 0; right: 0; z-index: 6; }
+#mediaLightboxModal .lightbox-bottom-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; gap: 8px; padding: 24px 12px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(0,0,0,.75), rgba(0,0,0,0)); }
+#mediaLightboxModal .lb-play { position: absolute; top: 50%; left: 50%; z-index: 4; width: 76px; height: 76px; margin: -38px 0 0 -38px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; cursor: pointer; }
+#mediaLightboxModal .lb-play[hidden], #mediaLightboxModal .lb-video-bar[hidden] { display: none; }
+#mediaLightboxModal .lb-play .material-symbols-outlined { font-size: 46px; font-variation-settings: "FILL" 1; }
+
+.lb-video-bar { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 4px; color: #fff; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lb-video-bar span { flex: 0 0 auto; }
+#lbSeek { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+#lbSeek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #00d7e8 var(--done, 0%), rgba(255,255,255,.45) var(--done, 0%)); }
+#lbSeek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: #00d7e8; }
+#lbSeek::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.45); }
+#lbSeek::-moz-range-progress { height: 4px; border-radius: 2px; background: #00d7e8; }
+#lbSeek::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #00d7e8; }
+#lbSpeed { flex: 0 0 auto; min-width: 44px; height: 36px; padding: 0 4px; border: 0; background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+
+#mediaLightboxModal .lb-pill { height: 54px; gap: 4px; padding: 0 6px 0 12px; border: 0; border-radius: 28px; background: #1f272c; }
+#mediaLightboxModal .lb-pill .lb-reactions { flex: 0 0 auto; gap: 2px; }
+#mediaLightboxModal .lb-pill .lb-react { flex: 0 0 42px; width: 42px; height: 42px; background: transparent; font-size: 25px; }
+#mediaLightboxModal .lb-pill .lb-send { flex: 0 0 42px; width: 42px; height: 42px; display: none; }
+/* while writing, the quick reactions make room for the send button */
+#mediaLightboxModal .lb-pill input:not(:placeholder-shown) ~ .lb-reactions { display: none; }
+#mediaLightboxModal .lb-pill input:not(:placeholder-shown) ~ .lb-send { display: grid; }
+
+#mediaLightboxModal .lightbox-header, #mediaLightboxModal .lightbox-bottom-bar, #mediaLightboxModal .lb-play, #mediaLightboxModal .lb-nav { transition: opacity .18s, visibility .18s; }
+#mediaLightboxModal.lb-bare .lightbox-header, #mediaLightboxModal.lb-bare .lightbox-bottom-bar, #mediaLightboxModal.lb-bare .lb-play, #mediaLightboxModal.lb-bare .lb-nav { opacity: 0; visibility: hidden; pointer-events: none; }
+
+.media-feed-item { position: relative; }
+.media-feed-item video { pointer-events: none; }
+.media-feed-play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.55); color: #fff; font-size: 38px !important; pointer-events: none; }
