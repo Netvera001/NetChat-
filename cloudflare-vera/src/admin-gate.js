@@ -15,13 +15,18 @@ async function mac(env, v) {
   return hex(await crypto.subtle.sign("HMAC", k, te.encode(v)));
 }
 const NEEDED = ["MAIN_OWNER_UID", "GATE_PEPPER", "OWNER_PASSWORD_HASH", "INITIAL_CODE_HASH"];
-const PROVIDERS = ["BREVO_API_KEY", "EMAIL_FROM", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SID"];
+// Android sends a DER signature; WebCrypto wants raw r||s.
+async function signed(pub, sig, challenge) {
+  try {
+    const bytes = (v) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0));
+    const d = bytes(sig), raw = new Uint8Array(64); let i = 2;
+    for (const end of [32, 64]) { const n = d[i + 1]; let v = d.slice(i + 2, i + 2 + n); i += 2 + n; if (v.length > 32) v = v.slice(-32); raw.set(v, end - v.length); }
+    const key = await crypto.subtle.importKey("spki", bytes(pub), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, raw, te.encode(challenge));
+  } catch { return false; }
+}
 const codeOk = (c) => typeof c === "string" && /^\S{8,64}$/.test(c);
 const pwOk = (p) => typeof p === "string" && p.length >= 10 && p.length <= 128;
-
-const twilio = (env, f, path, data) => f(`https://verify.twilio.com/v2/Services/${env.TWILIO_VERIFY_SID}/${path}`, {
-  method: "POST", body: new URLSearchParams(data),
-  headers: { Authorization: "Basic " + btoa(env.TWILIO_ACCOUNT_SID + ":" + env.TWILIO_AUTH_TOKEN), "Content-Type": "application/x-www-form-urlencoded" } });
 
 export async function adminGate(action, b, env, uid, { fetchImpl = fetch, now = Date.now(), ip = "" } = {}) {
   const db = env.DB;
@@ -55,41 +60,27 @@ export async function adminGate(action, b, env, uid, { fetchImpl = fetch, now = 
 
   if (action === "register") {
     if (admin) return fail("An admin account already exists.", 409);
-    const missing = PROVIDERS.filter((k) => !env[k]);
-    if (missing.length) return fail("Not configured in Cloudflare: " + missing.join(", "), 503);
-    const phone = String(b.phone || "").replace(/[\s-]/g, ""), email = String(b.email || "").trim();
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return fail("Use the international format, e.g. +2348012345678.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Enter a valid email address.");
     if (!pwOk(b.password) || b.password !== b.confirm) return fail("Passwords must match and have at least 10 characters.");
     if (!codeOk(b.code)) return fail("Secret code: 8 to 64 characters, no spaces.");
-    const emailCode = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
-    await run("INSERT OR REPLACE INTO gate_pending (id, phone, email, pass_hash, code_hash, email_hash, expires, tries, phone_ok, email_ok) VALUES (1,?,?,?,?,?,?,0,0,0)",
-      phone, email, await hashPw(b.password), await mac(env, b.code), await mac(env, emailCode), now + 600000);
-    const mail = await fetchImpl("https://api.brevo.com/v3/smtp/email", { method: "POST", headers: { "api-key": env.BREVO_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ sender: { email: env.EMAIL_FROM, name: "NetChat" }, to: [{ email }], subject: "NetChat verification code", textContent: `Your code is ${emailCode}. It expires in 10 minutes.` }) });
-    if (!mail.ok) return fail("The email provider refused the message.", 502);
-    if (!(await twilio(env, fetchImpl, "Verifications", { To: phone, Channel: "sms" })).ok) return fail("The SMS provider refused the message.", 502);
-    await audit(true); return [200, { sent: true }];
+    const challenge = rand();
+    // Columns reused (no new SQL): phone = fingerprint public key, email_hash = challenge, phone_ok = verified.
+    await run("INSERT OR REPLACE INTO gate_pending (id, phone, email, pass_hash, code_hash, email_hash, expires, tries, phone_ok, email_ok) VALUES (1,'','',?,?,?,?,0,0,0)",
+      await hashPw(b.password), await mac(env, b.code), challenge, now + 600000);
+    await audit(true); return [200, { challenge }];
   }
 
   if (action === "verify" || action === "finish") {
     if (admin) return fail("An admin account already exists.", 409);
     const p = await get("SELECT * FROM gate_pending WHERE id=1 AND expires>?", now);
-    if (!p) return fail("Codes expired. Start registration again.", 410);
+    if (!p) return fail("Expired. Start registration again.", 410);
     if (action === "verify") {
-      if (p.tries >= 5) return fail("Too many wrong codes. Start again.", 429);
-      await run("UPDATE gate_pending SET tries=tries+1 WHERE id=1");
-      const emailOk = p.email_ok || same(await mac(env, String(b.emailCode || "")), p.email_hash);
-      let phoneOk = p.phone_ok;
-      if (!phoneOk) { const r = await twilio(env, fetchImpl, "VerificationCheck", { To: p.phone, Code: String(b.smsCode || "") }); phoneOk = r.ok && (await r.json()).status === "approved"; }
-      await run("UPDATE gate_pending SET phone_ok=?, email_ok=? WHERE id=1", phoneOk ? 1 : 0, emailOk ? 1 : 0);
-      if (!emailOk || !phoneOk) return fail(`Wrong ${!emailOk ? "email" : "SMS"} code.`);
-      await run("UPDATE gate_pending SET expires=? WHERE id=1", now + 600000);
+      if (!(await signed(b.pub, b.sig, p.email_hash))) return fail("Fingerprint check failed.", 403);
+      await run("UPDATE gate_pending SET phone=?, phone_ok=1 WHERE id=1", b.pub);
       await audit(true); return [200, { verified: true }];
     }
-    if (!p.phone_ok || !p.email_ok) return fail("Verify your phone and email first.", 403);
+    if (!p.phone_ok) return fail("Confirm your fingerprint first.", 403);
     if (!(await checkPw(b.ownerPassword, env.OWNER_PASSWORD_HASH))) return fail("Wrong owner password.", 403);
-    await run("INSERT INTO gate_admin (id, phone, email, pass_hash, code_hash) VALUES (1,?,?,?,?)", p.phone, p.email, p.pass_hash, p.code_hash);
+    await run("INSERT INTO gate_admin (id, phone, email, pass_hash, code_hash) VALUES (1,?,'',?,?)", p.phone, p.pass_hash, p.code_hash);
     await run("DELETE FROM gate_pending");
     await audit(true); return [200, { registered: true, token: await newSession("admin", 60) }];
   }

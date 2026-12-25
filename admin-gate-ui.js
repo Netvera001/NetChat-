@@ -33,9 +33,14 @@ export async function passGate(user, root) {
       return;
     }
     const owner = () => step("Owner check", field("ownerPassword", "Original owner password"), "Finish registration", async (v) => open((await gate(user, "finish", v)).token));
-    const codes = () => step("Enter both codes", field("smsCode", "SMS code", "text") + field("emailCode", "Email code", "text"), "Verify", async (v) => { await gate(user, "verify", v); owner(); });
-    const form = step("Create admin account", field("phone", "Phone number (+234…)", "tel") + field("email", "Email address", "email") + field("password", "Admin password") + field("confirm", "Confirm password") + field("code", "Secret access code", "text"),
-      "Send codes", async (v) => { await gate(user, "register", v); codes(); });
+    const finger = (challenge) => step("Fingerprint", "<p>Tap the button, then touch the sensor.</p>", "Scan fingerprint", async () => {
+      if (!window.NetChatBio) throw new Error("Open this in the updated NetChat Android app.");
+      const r = await new Promise((res) => { window.ncBio = res; window.NetChatBio.enroll(challenge); });
+      if (r.error) throw new Error(r.error);
+      await gate(user, "verify", { ...r, ticket: entry.ticket }); owner();
+    });
+    const form = step("Create admin account", field("password", "Admin password") + field("confirm", "Confirm password") + field("code", "Secret access code", "text"),
+      "Continue", async (v) => finger((await gate(user, "register", v)).challenge));
     form.code.value = entry.code;
   });
 }
