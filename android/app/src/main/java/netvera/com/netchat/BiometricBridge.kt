@@ -54,5 +54,7 @@ class BiometricBridge(private val activity: Activity, private val web: WebView) 
         }
     }
 
-    private fun reply(o: JSONObject) = web.post { web.evaluateJavascript("window.ncBio && window.ncBio($o)", null) }
+    private fun reply(o: JSONObject) {
+        web.post { web.evaluateJavascript("window.ncBio && window.ncBio($o)", null) }
+    }
 }
