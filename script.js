@@ -699,15 +699,15 @@ function renderVoiceOrAudio(media, index) {
   const url = safeMessageMediaUrl(media.url);
   if (!url) return `<div class="chat-message-media-failed"><span class="material-symbols-outlined">error</span><span>Audio unavailable</span></div>`;
   const duration = Number(media.duration || 0);
-  const bars = Array.from({ length: 30 }, (_, bar) => {
-    const height = 6 + ((bar * 11 + index * 7 + Number(media.bytes || 0)) % 19);
-    return `<i style="--h:${height}px"></i>`;
-  }).join("");
+  const shape = [30, 62, 44, 86, 68, 34, 58, 94, 78, 46, 72, 88, 52, 28, 64, 82, 48, 38, 76, 60, 42, 68, 36, 24];
+  const shift = Number(media.bytes || 0) % shape.length;
+  const bars = shape.map((_, bar) => `<i style="--h:${shape[(bar + shift) % shape.length]}%"></i>`).join("");
   const label = media.fileName && !/^voice-\d+\.webm$/i.test(media.fileName) ? `<span class="nx-audio-name">${escapeHTML(media.fileName)}</span>` : "";
-  return `<div class="nx-voice-note" data-audio-index="${index}" data-duration="${duration || 0}">
+  return `<div class="nx-voice-note" data-audio-index="${index}" data-duration="${duration || 0}" data-url="${escapeHTML(url)}">
     <audio preload="metadata" src="${escapeHTML(url)}"></audio>
-    <button type="button" class="nx-voice-play" aria-label="Play audio"><span class="material-symbols-outlined">play_arrow</span></button>
-    <div class="nx-voice-track">${label}<div class="nx-voice-wave" aria-hidden="true">${bars}</div><progress max="100" value="0" aria-label="Audio progress"></progress><small>0:00${duration ? ` / ${formatAudioSeconds(duration)}` : ""}</small></div>
+    <span class="nx-voice-face"><span class="material-symbols-outlined">person</span></span>
+    <button type="button" class="nx-voice-play" aria-label="Play voice message"><span class="material-symbols-outlined">play_arrow</span></button>
+    <div class="nx-voice-track">${label}<div class="nx-voice-line"><div class="nx-voice-wave" aria-hidden="true">${bars}</div><div class="nx-voice-wave on" aria-hidden="true">${bars}</div><input type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek"></div><small>${duration ? formatAudioSeconds(duration) : "0:00"}</small></div>
     <button type="button" class="nx-voice-speed" aria-label="Change playback speed">1×</button>
   </div>`;
 }
@@ -916,7 +916,8 @@ function listenToConversationMessages(conversationId) {
         : plainReplyHTML;
 
       const mediaArray = isDeleted ? [] : (Array.isArray(messageData.media) ? messageData.media : []);
-      const visualMedia = mediaArray.filter((media) => media.resourceType === "image" || media.resourceType === "video" || (!media.resourceType && media.url));
+      const isVoice = (media) => media.resourceType === "audio" || String(media.mimeType || "").startsWith("audio/") || /^voice-\d+\./i.test(media.fileName || "");
+      const visualMedia = mediaArray.filter((media) => !isVoice(media) && (media.resourceType === "image" || media.resourceType === "video" || (!media.resourceType && media.url)));
       const otherMedia = mediaArray.filter((media) => !visualMedia.includes(media));
       const maxVisible = 4;
       const overflowCount = Math.max(0, visualMedia.length - maxVisible);
@@ -932,7 +933,7 @@ function listenToConversationMessages(conversationId) {
         return `<div class="chat-media-container" data-kind="${isVideo ? "video" : "image"}" data-media-index="${index}" data-raw-index="${mediaArray.indexOf(media)}"${isVideo && visualMedia.length === 1 && media.width > 0 && media.height > 0 ? ` style="aspect-ratio:${Number(media.width)}/${Number(media.height)}"` : ""}><img class="chat-message-image" src="${escapeHTML(shown)}" data-full="${escapeHTML(url)}" alt="${isVideo ? "Video" : "Photo"}" loading="lazy" decoding="async" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src=this.dataset.full}else{this.closest('.chat-media-container').classList.add('is-broken');this.remove()}">${isVideo ? `<span class="nx-vid-badge"><span class="material-symbols-outlined">play_arrow</span></span>` : ""}${isUploading ? `<div class="media-upload-overlay"><span class="material-symbols-outlined spin">progress_activity</span></div>` : ""}${showOverflowBadge ? `<div class="media-overflow-overlay"><span>+${overflowCount}</span></div>` : ""}</div>`;
       }).join("");
       const mediaHTML = visualMedia.length ? `<div class="chat-media-grid nx-media-grid" data-count="${Math.min(visualMedia.length, maxVisible)}">${mediaItemsHTML}</div>` : "";
-      const attachmentsHTML = otherMedia.map((media, index) => media.resourceType === "audio" ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
+      const attachmentsHTML = otherMedia.map((media, index) => isVoice(media) ? renderVoiceOrAudio(media, index) : renderDocumentMessage(media)).join("");
       const pollHTML = !isDeleted && messageData.type === "poll" ? renderPollMessage(messageData, messageId) : "";
       const locationHTML = !isDeleted && messageData.type === "location" && messageData.location && window.NetChatLocation ? window.NetChatLocation.cardHTML(messageData, messageId, conversationId, myUid) : "";
       const readButton = fullText.length > 500 ? `<button class="read-more-btn" data-message-id="${escapeHTML(messageId)}">${hasMore ? "Read more" : "Read less"}</button>` : "";
@@ -950,8 +951,14 @@ function listenToConversationMessages(conversationId) {
 
     const groupInfo = activeChatData || activeTargetUser || {};
     const welcomeHTML = ""; // the "View group info" card was removed: Group info lives in the ⋮ menu
+    const liveNotes = new Map();
+    chatMessagesBody.querySelectorAll("[data-message-id] .nx-voice-note").forEach((n) => liveNotes.set(`${n.closest("[data-message-id]").dataset.messageId}:${n.dataset.audioIndex}:${n.dataset.url}`, n));
     chatMessagesBody.innerHTML = welcomeHTML + (messagesHTML || `<div class="chat-empty-state"><span class="material-symbols-outlined">forum</span><b>No messages yet</b><p>Start the conversation with your first message.</p></div>`);
     optimisticRows.forEach((row) => chatMessagesBody.appendChild(row));
+    chatMessagesBody.querySelectorAll("[data-message-id] .nx-voice-note").forEach((n) => {
+      const old = liveNotes.get(`${n.closest("[data-message-id]").dataset.messageId}:${n.dataset.audioIndex}:${n.dataset.url}`);
+      if (old) n.replaceWith(old);
+    });
 
     chatMessagesBody.querySelectorAll(".message-reply:not(.nxq):not(.status-reply)").forEach((replyElement) => {
       replyElement.addEventListener("click", () => {
@@ -1666,7 +1673,9 @@ window.netChatUserReady.then(() => {
                    </span>`
                 : ""
             }
-            ${escapeHTML(previewText)}
+            ${!clearedLastMessage && !disappeared && !lastMessageHiddenForMe && chatData.lastMessageSenderId !== currentUserId && !/^([\p{Extended_Pictographic}↩]|This message was deleted$|Group created$)/u.test(previewText)
+              ? `<span data-tr-preview="${escapeHTML(previewText.slice(0, 200))}">${escapeHTML(previewText)}</span>`
+              : escapeHTML(previewText)}
           </p>
         </div>
         <div class="chat-right">
@@ -2095,7 +2104,7 @@ async function uploadChatMediaToCloudinary(file, onProgress = null) {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("upload_preset", "My_NetChat_chat");
-    const isAudio = file.type.startsWith("audio/") || file.name.toLowerCase().endsWith(".webm");
+    const isAudio = file.type.startsWith("audio/") || (!file.type.startsWith("video/") && file.name.toLowerCase().endsWith(".webm"));
     const isVideo = file.type.startsWith("video/");
     const isImage = file.type.startsWith("image/");
     const endpoint = isAudio || isVideo ? "video" : isImage ? "image" : "raw";
@@ -2217,7 +2226,7 @@ function renderOptimisticMessage(clientId, text, files, extra = {}) {
   const shown = visual.slice(0, 4), hiddenCount = visual.length - shown.length;
   const gridTiles = shown.map((file, i) => `<div class="nx-pg-tile" data-fi="${i}"><span class="nx-pg-skel"></span><img alt="" hidden>${kindOfFile(file) === "video" ? `<span class="material-symbols-outlined nx-pg-play">play_arrow</span>` : ""}<div class="nx-pg-state" aria-hidden="true"><span class="nx-pg-pct">Waiting</span></div>${i === 3 && hiddenCount > 0 ? `<span class="nx-pg-more">+${hiddenCount}</span>` : ""}</div>`).join("");
   const previews = (visual.length ? `<div class="nx-pending-grid n${Math.min(visual.length, 4)}">${gridTiles}</div>` : "") + files.filter((file) => !visual.includes(file)).map((file) => {
-    if (file.type.startsWith("audio/") || file.name.endsWith(".webm")) return `<span class="material-symbols-outlined">graphic_eq</span><span>${escapeHTML(file.name)}</span>`;
+    if (file.type.startsWith("audio/") || file.name.endsWith(".webm")) return `<div class="nx-voice-note pending"><audio></audio><span class="nx-voice-face"><span class="material-symbols-outlined">person</span></span><button type="button" class="nx-voice-play" disabled aria-label="Sending voice message"><span class="material-symbols-outlined">play_arrow</span></button><div class="nx-voice-track"><div class="nx-voice-line"><div class="nx-voice-wave">${[30,62,44,86,68,34,58,94,78,46,72,88,52,28,64,82,48,38,76,60,42,68,36,24].map((h) => `<i style="--h:${h}%"></i>`).join("")}</div></div><small>Sending…</small></div><button type="button" class="nx-voice-speed" disabled>1×</button></div>`;
     return `<span class="material-symbols-outlined">description</span><span>${escapeHTML(file.name)}</span>`;
   }).join("");
   row.innerHTML = `<div class="msg-bubble">${previews}${text ? `<p class="msg-text">${escapeHTML(text)}</p>` : ""}${extra.poll ? `<p class="msg-text">${escapeHTML(extra.poll.question)}</p>` : ""}${extra.location ? `<p class="nl-pending">📍 ${extra.location.live ? "Live location" : "Location"}</p>` : ""}<div class="msg-meta"><span class="pending-label">Sending…</span><span class="material-symbols-outlined msg-status">schedule</span></div><div class="send-failure" hidden><p></p><button type="button">Retry</button></div><div class="send-progress" hidden><i></i><small></small></div></div>`;

@@ -69,6 +69,6 @@ const play = HTMLMediaElement.prototype.play; // also covers voice notes made wi
 HTMLMediaElement.prototype.play = function () {
   const url = this.getAttribute("src") || "";
   if (!remote(url)) return play.call(this);
-  return local(url).then((hit) => { if (hit) this.src = hit; else download(url); return play.call(this); });
+  return local(url).then((hit) => { if (hit) { const at = this.currentTime; this.src = hit; if (at) this.currentTime = at; } else download(url); return play.call(this); });
 };
 document.addEventListener("play", (e) => { const u = e.target.currentSrc; if (remote(u)) download(u); }, true);

@@ -45,6 +45,7 @@
   <link rel="stylesheet" href="netchat-layout-fixes.css?v=20261220d">
   <link rel="stylesheet" href="netchat-align.css?v=57">
 
+<link rel="stylesheet" href="netchat-voice.css">
 </head>
 <body>
 
@@ -65,7 +66,7 @@
   <div class="fixed-top-zone">
     <header class="app-header">
       <div class="brand-zone">
-        <h1>Toochukwu</h1>
+        <h1>NetChat</h1>
         <span class="pulse-dot"></span>
       </div> 
             <div class="header-actions">
@@ -615,6 +616,13 @@
         </div>
 
 
+    <div class="set-group">
+    <button type="button" class="set-row nx-t-cyan" data-nf-translation>
+      <span class="ic"><span class="material-symbols-outlined">translate</span></span>
+      <span>Translation language</span>
+    </button>
+    </div>
+
         <!-- Profile -->
     <div class="set-sec nx-t-cyan">Profile</div>
     <div class="set-group">
@@ -901,7 +909,8 @@
       <li class="menu-item"><span class="material-symbols-outlined">search</span> Search</li>
       <li class="menu-item"><span class="material-symbols-outlined">perm_media</span> Media, links, and docs</li>
       <li class="menu-item" id="muteChatMenuItem"><span class="material-symbols-outlined">notifications_off</span> Mute notifications</li>
-      <li class="menu-item" id="disappearingMenuItem"><span class="material-symbols-outlined">timer</span> Disappearing messages</li>
+      <li class="menu-item" data-nf-translation><span class="material-symbols-outlined">translate</span> Auto-translate</li>
+                <li class="menu-item" id="disappearingMenuItem"><span class="material-symbols-outlined">timer</span> Disappearing messages</li>
       <li class="menu-item"><span class="material-symbols-outlined">palette</span> Chat theme</li>
       <li class="menu-item" id="openMoreBtn">
         <div class="menu-item-content">
@@ -1207,13 +1216,14 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261224e"></script>
+<script type="module" src="script.js?v=20261225"></script>
 <script type="module" src="admin-gate-search.js"></script>
+<script type="module" src="netchat-voice.js"></script>
 
-<script type="module" src="netchat-upgrades.js?v=20261224b"></script>
+<script type="module" src="netchat-upgrades.js?v=20261225"></script>
 <script type="module" src="netchat-avatar-fallback.js?v=1"></script>
 <script type="module" src="netchat-complete.js?v=20261221a"></script>
-<script type="module" src="netchat-features.js?v=20261210e"></script>
+<script type="module" src="netchat-features.js?v=20261225"></script>
 <script type="module" src="netchat-devices.js?v=20261218a"></script>
 <script type="module" src="netchat-backup.js?v=20261211a"></script>
 <script type="module" src="netchat-messaging.js?v=20261220b"></script>
@@ -1228,7 +1238,6 @@
 <script src="netchat-ice-config.js?v=20261215a"></script>
 <script type="module" src="netchat-calls.js?v=20261215a"></script>
 <script type="module" src="netchat-location.js?v=20261215a"></script>
-<script type="module" src="netchat-transcribe.js?v=20261215a"></script>
 <script src="emoji-picker-bridge.js?v=20261210d" defer></script>
 <script src="vera-config.js?v=20261216b" defer></script>
 <script src="veraai-render.js?v=20261219a" defer></script>

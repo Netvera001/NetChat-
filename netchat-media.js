@@ -15,7 +15,8 @@ const thumbs = new WeakMap();                       // File -> Promise<string bl
 const thumbUrls = new WeakMap();                    // File -> blobURL (once ready)
 
 const isImg = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif|avif)$/i.test(f.name || "");
-const isVid = (f) => /^video\//.test(f.type) || /\.(mp4|mov|webm|mkv|3gp)$/i.test(f.name || "");
+const isVoiceFile = (f) => /^audio\//.test(f.type) || /^voice-\d+\./i.test(f.name || "");
+const isVid = (f) => !isVoiceFile(f) && (/^video\//.test(f.type) || /\.(mp4|mov|webm|mkv|3gp)$/i.test(f.name || ""));
 export const kindOfFile = (f) => (isVid(f) ? "video" : isImg(f) ? "image" : "other");
 
 export function validateMediaSelection(existing = [], incoming = []) {

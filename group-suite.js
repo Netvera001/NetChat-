@@ -182,7 +182,7 @@ function notifyTyping(conversationId) {
 function renderMessage(data, messageId) {
   if (data.type === "poll" && data.poll) return renderPoll(data, messageId);
   if (data.type === "voice" && data.audio?.url) {
-    return `<div class="ncs-voice-message"><span class="material-symbols-outlined">mic</span><audio controls preload="metadata" src="${esc(data.audio.url)}"></audio><small>${formatDuration(data.audio.duration)}</small></div>`;
+    return `<div class="nx-voice-note" data-duration="${Number(data.audio.duration) || 0}"><audio preload="metadata" src="${esc(data.audio.url)}"></audio><span class="nx-voice-face"><span class="material-symbols-outlined">mic</span></span><button type="button" class="nx-voice-play" aria-label="Play voice message"><span class="material-symbols-outlined">play_arrow</span></button><div class="nx-voice-track"><div class="nx-voice-line"><div class="nx-voice-wave">${Array.from({length:30},(_,i)=>`<i style="--h:${6+(i*11)%19}px"></i>`).join("")}</div><div class="nx-voice-wave on">${Array.from({length:30},(_,i)=>`<i style="--h:${6+(i*11)%19}px"></i>`).join("")}</div><input type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek"></div><small>${formatDuration(data.audio.duration)}</small></div><button type="button" class="nx-voice-speed" aria-label="Change playback speed">1×</button></div>`;
   }
   if (data.type === "file" && data.attachment?.url) {
     const file = data.attachment;

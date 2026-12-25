@@ -878,36 +878,6 @@ $("#sendMsgBtn")?.addEventListener("click", (event) => {
   if (recorder || empty) { event.preventDefault(); event.stopImmediatePropagation(); startVoiceRecording(); }
 }, true);
 
-/* custom voice-note playback */
-$("#chatMessagesBody")?.addEventListener("click", (event) => {
-  const note = event.target.closest(".nx-voice-note"); if (!note) return;
-  const audio = $("audio", note); if (!audio) return;
-  const progress = event.target.closest("progress");
-  if (progress && Number.isFinite(audio.duration)) {
-    const rect = progress.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    audio.currentTime = ratio * audio.duration;
-    return;
-  }
-  if (event.target.closest(".nx-voice-speed")) { audio.playbackRate = audio.playbackRate === 1 ? 1.5 : audio.playbackRate === 1.5 ? 2 : 1; $(".nx-voice-speed", note).textContent = `${audio.playbackRate}×`; return; }
-  if (!event.target.closest(".nx-voice-play")) return;
-  $$(".nx-voice-note audio").forEach((other) => { if (other !== audio) other.pause(); });
-  if (audio.paused) audio.play().catch(() => notify("Audio playback was blocked by the browser")); else audio.pause();
-});
-$("#chatMessagesBody")?.addEventListener("timeupdate", () => {}, true);
-setInterval(() => {
-  $$(".nx-voice-note").forEach((note) => {
-    const audio = $("audio", note); if (!audio) return;
-    // Recordings made in the browser often report "Infinity" as their length: fall back to the length saved with the message.
-    const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Number(note.dataset.duration) || 0;
-    const progress = $("progress", note); if (progress && total) progress.value = Math.min(100, audio.currentTime / total * 100);
-    const playing = !audio.paused; const glyph = $(".nx-voice-play .material-symbols-outlined", note); if (glyph) glyph.textContent = playing ? "pause" : "play_arrow";
-    const playButton = $(".nx-voice-play", note); if (playButton) playButton.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
-    const clock = (v) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}`;
-    const time = $(".nx-voice-track small", note); if (time) time.textContent = total ? `${clock(audio.currentTime)} / ${clock(total)}` : clock(audio.currentTime);
-  });
-}, 300);
-
 /* ---------- generated sound cues and preferences ---------- */
 const soundDefaults = { sent: true, received: true, typing: false, call: true };
 function soundPreferences() { try { return { ...soundDefaults, ...JSON.parse(localStorage.getItem("nx:sounds") || "{}") }; } catch { return { ...soundDefaults }; } }

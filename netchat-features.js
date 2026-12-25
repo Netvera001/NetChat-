@@ -154,7 +154,7 @@ const Folders = (() => {
   }
 
   function openManager() {
-    const s = sheet("Chat folders", `<div class="nf-note">Folders sync to your NetChat account, so they follow you across devices. All, Personal, Groups and Unread are automatic. <b>Work</b> and your own folders hold the chats you choose.</div><div id="nfFoldList" style="display:flex;flex-direction:column;gap:9px"></div><label class="nf-field">New folder<input id="nfNewName" maxlength="30" placeholder="e.g. Family, Church, Clients" autocomplete="off"></label><div class="nf-actions"><button class="nf-btn primary" id="nfCreate">${icon("create_new_folder")} Create folder</button></div>`);
+    const s = sheet("Chat folders", `<div class="nf-note">Folders sync to your NetChat account, so they follow you across devices. All, Personal, Groups and Unread are automatic. <b>Work</b> and your own folders hold the chats you choose.</div><div id="nfFoldList" style="display:flex;flex-direction:column;gap:9px"></div><label style="display:flex;gap:8px;margin:8px 0"><input type="checkbox" id="nfAuto" ${auto()?.on ? "checked" : ""}> Translate all incoming messages automatically (private and groups)</label><label class="nf-field">New folder<input id="nfNewName" maxlength="30" placeholder="e.g. Family, Church, Clients" autocomplete="off"></label><div class="nf-actions"><button class="nf-btn primary" id="nfCreate">${icon("create_new_folder")} Create folder</button></div>`);
     const draw = () => {
       const rows = [...(workList() ? [] : [{ id: null, name: "Work", ids: new Set() }]), ...lists].sort((a, b) => (a.name.toLowerCase() === "work" ? -1 : b.name.toLowerCase() === "work" ? 1 : a.name.localeCompare(b.name)));
       $("#nfFoldList", s.root).innerHTML = rows.map((l) => `<div class="nf-fold-row" data-id="${esc(l.id || "")}" data-name="${esc(l.name)}"><div class="nf-fn"><b>${esc(l.name)}</b><small>${l.ids.size} chat${l.ids.size === 1 ? "" : "s"}</small></div><button type="button" class="nf-btn small" data-act="add">${icon("playlist_add")} Chats</button>${l.id ? `<button type="button" class="nf-btn small danger" data-act="del" aria-label="Delete folder">${icon("delete")}</button>` : ""}</div>`).join("");
@@ -463,9 +463,18 @@ const Translate = (() => {
   const mem = new Map();
   const cacheKey = (t, l) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `${l}:${t.length}:${h}`; };
   function cacheGet(k) { if (mem.has(k)) return mem.get(k); const c = store.get("nf:tr", {}); return c[k]?.t || null; }
-  function cacheSet(k, t) { mem.set(k, t); const c = store.get("nf:tr", {}); c[k] = { t, at: Date.now() }; const keys = Object.keys(c); if (keys.length > 150) keys.sort((a, b) => c[a].at - c[b].at).slice(0, keys.length - 150).forEach((x) => delete c[x]); store.set("nf:tr", c); }
+  function cacheSet(k, t) { mem.set(k, t); const c = store.get("nf:tr", {}); c[k] = { t, at: Date.now() }; const keys = Object.keys(c); if (keys.length > 600) keys.sort((a, b) => c[a].at - c[b].at).slice(0, keys.length - 600).forEach((x) => delete c[x]); store.set("nf:tr", c); }
   const decode = (s) => new DOMParser().parseFromString(String(s), "text/html").documentElement.textContent || "";
-  function chunks(text) { const out = []; let rest = text; while (rest.length > 450) { let cut = Math.max(rest.lastIndexOf(". ", 450), rest.lastIndexOf("\n", 450), rest.lastIndexOf(" ", 450)); if (cut < 100) cut = 450; out.push(rest.slice(0, cut + 1)); rest = rest.slice(cut + 1); } if (rest.trim()) out.push(rest); return out; }
+  function chunks(text) {
+    const out = [], size = (v) => new TextEncoder().encode(v).length; let cur = "";
+    for (const piece of text.split(/(?<=[\s.!?。！？])/u)) {
+      if (cur && size(cur + piece) > 450) { out.push(cur); cur = ""; }
+      if (size(piece) <= 450) { cur += piece; continue; }
+      for (const ch of piece) { if (size(cur + ch) > 450) { out.push(cur); cur = ""; } cur += ch; }
+    }
+    if (cur.trim()) out.push(cur);
+    return out;
+  }
   async function one(q, lang) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
     try {
@@ -514,8 +523,9 @@ const Translate = (() => {
     const b = barOf(row, p);
     b.className = "nf-tl-bar" + (st.status === "error" ? " error" : st.status === "loading" ? " loading" : "");
     if (st.status === "ok") {
-      p.textContent = st.text; p.setAttribute("lang", st.lang); row.classList.add("nf-translated");
-      b.innerHTML = `<span class="nf-tl-lang">${icon("translate")}${esc(name(st.lang))}</span><button type="button" data-t="orig">Show original</button><button type="button" data-t="change">Change language</button>`;
+      if (st.orig) { p.innerHTML = p.__nfOrig; p.removeAttribute("lang"); row.classList.remove("nf-translated"); }
+      else { p.textContent = st.text; p.setAttribute("lang", st.lang); row.classList.add("nf-translated"); }
+      b.innerHTML = `<span class="nf-tl-lang">${icon("translate")}${esc(name(st.lang))}</span><button type="button" data-t="orig">${st.orig ? "Show translation" : "Show original"}</button><button type="button" data-t="change">Change language</button>`;
     } else if (st.status === "loading") {
       p.innerHTML = p.__nfOrig; row.classList.remove("nf-translated");
       b.innerHTML = `<span class="nf-spin" aria-hidden="true"></span><span>Translating to ${esc(name(st.lang))}…</span>`;
@@ -523,10 +533,11 @@ const Translate = (() => {
       p.innerHTML = p.__nfOrig; row.classList.remove("nf-translated");
       b.innerHTML = `<span class="nf-tl-err">${icon("error")}${esc(st.err)}</span><button type="button" data-t="retry">Try again</button><button type="button" data-t="change">Change language</button><button type="button" data-t="hide">Dismiss</button>`;
     }
-    $$(".read-more-btn", row).forEach((x) => st.status === "ok" ? x.setAttribute("hidden", "") : x.removeAttribute("hidden"));
+    $$(".read-more-btn", row).forEach((x) => st.status === "ok" && !st.orig ? x.setAttribute("hidden", "") : x.removeAttribute("hidden"));
     b.onclick = (e) => {
       const a = e.target.closest("[data-t]")?.dataset.t; if (!a) return; e.stopPropagation();
-      if (a === "orig" || a === "hide") { STATE.delete(id); restore(id); }
+      if (a === "orig") { st.orig = !st.orig; paint(id); }
+      else if (a === "hide") { skip.add(id); STATE.delete(id); restore(id); }
       else if (a === "change") pickLang(id, st.original, st.lang);
       else if (a === "retry") run(id, st.original, st.lang);
     };
@@ -542,16 +553,17 @@ const Translate = (() => {
     } catch (e) {
       if (STATE.get(id)?.token !== token) return;
       console.warn("Translate:", e.code || e);
-      STATE.set(id, { lang, original, status: "error", err: reason(e), token }); paint(id);
+      STATE.set(id, { lang, original, status: "error", code: e.code, err: reason(e), token }); paint(id);
     }
   }
   function pickLang(id, text, current) {
     const last = current || store.get("nf:lang", "en");
-    const s = sheet("Translate message", `<div class="nf-note">Translation is shown only to you. The original message is never changed and nothing is sent to the chat.</div><label class="nf-field"><input id="nfLangQ" type="search" placeholder="Search languages" autocomplete="off"></label><div class="nf-lang-list" id="nfLangList"></div><div class="nf-note">Powered by the free <b>MyMemory</b> service. Quality varies, especially for Igbo, Yoruba and Hausa, and there is a daily free limit.</div>`);
+    const s = sheet("Translate message", `<div class="nf-note">Translation is shown only to you. The original message is never changed and nothing is sent to the chat.</div><label class="nf-field"><input id="nfLangQ" type="search" placeholder="Search languages" autocomplete="off"></label><label class="nf-auto" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input id="nfAuto" type="checkbox" ${auto()?.on ? "checked" : ""}><span>Automatically translate incoming messages</span></label><div class="nf-lang-list" id="nfLangList"></div><div class="nf-note">Powered by the free <b>MyMemory</b> service. Quality varies, especially for Igbo, Yoruba and Hausa, and there is a daily free limit.</div>`);
     const draw = (q = "") => { const f = LANGS.filter((l) => (l[1] + " " + (l[2] || "") + " " + l[0]).toLowerCase().includes(q.toLowerCase())); $("#nfLangList", s.root).innerHTML = f.length ? f.map((l) => `<button type="button" class="nf-lang ${l[0] === last ? "on" : ""}" data-c="${esc(l[0])}"><span>${esc(l[1])}</span>${l[2] && l[2] !== l[1] ? `<small>${esc(l[2])}</small>` : ""}</button>`).join("") : `<div class="nf-empty">No language matches “${esc(q)}”.</div>`; };
     draw(); $("#nfLangQ", s.root).oninput = (e) => draw(e.target.value.trim());
     setTimeout(() => $("#nfLangQ", s.root)?.focus(), 80);
-    s.root.addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (!b) return; s.close(); run(id, text, b.dataset.c); });
+    s.root.addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (!b) return; const on = $("#nfAuto", s.root).checked; store.set("nf:auto", { on, lang: b.dataset.c }); pauseUntil = 0; queue.length = 0; s.close(); skip.delete(id); previews(); if (!on) [...STATE.keys()].forEach((k) => { STATE.delete(k); restore(k); }); run(id, text, b.dataset.c).then(() => on && collect()); });
+    $("#nfAuto", s.root).onchange = (e) => { if (!e.target.checked) { store.set("nf:auto", { on: false }); queue.length = 0; } };
   }
   function open(id, text) {
     text = String(text || "").trim();
@@ -563,10 +575,73 @@ const Translate = (() => {
     }
     pickLang(id, text);
   }
+  /* ----- automatic translation (private and group chats) ----- */
+  const skip = new Set(), queue = []; let busy = false, pauseUntil = 0;
+  const auto = () => store.get("nf:auto", null);
+  function collect(e) {
+    if (!auto()?.on) return;
+    const docs = new Map((e?.detail?.snapshot?.docs || window.currentChatSnapshotDocs || []).map((d) => [d.id, d.data()]));
+    $$("#chatMessagesBody .msg-row.incoming[data-message-id]").slice(-30).forEach((row) => {
+      const id = row.dataset.messageId, p = textEl(row);
+      if (!p || STATE.has(id) || skip.has(id) || queue.some((q) => q.id === id)) return;
+      const text = String(docs.get(id)?.text || p.textContent).trim();
+      if (/\p{L}{2}/u.test(text)) queue.push({ id, text });
+    });
+    drain();
+  }
+  async function drain() {
+    if (busy) return; busy = true;
+    while (queue.length && auto()?.on && Date.now() >= pauseUntil) {
+      const { id, text } = queue.shift(), lang = auto().lang;
+      if (!rowOf(id) || STATE.has(id)) continue;
+      await run(id, text, lang);
+      const st = STATE.get(id); if (!st) continue;
+      if (st.code === "quota") pauseUntil = Date.now() + 3600000;
+      else if (st.code === "network" || st.code === "timeout") pauseUntil = Date.now() + 30000;
+      else if (st.code === "same" || (st.status === "ok" && st.text.trim().toLowerCase() === text.toLowerCase())) { cacheSet(cacheKey(text, lang), text); skip.add(id); STATE.delete(id); restore(id); }
+    }
+    busy = false;
+  }
+  window.addEventListener("netchat:messages-rendered", collect);
+  window.addEventListener("netchat:chat-closed", () => { queue.length = 0; skip.clear(); });
+  window.addEventListener("online", () => { pauseUntil = 0; collect(); previews(); });
+  let previewing = false, again = false;
+  async function previews() {
+    if (previewing) { again = true; return; }
+    previewing = true;
+    do {
+      again = false;
+      for (const el of $$("#chatList [data-tr-preview]")) {
+        const p = auto(), want = p?.on ? p.lang : "", text = el.dataset.trPreview;
+        if ((el.dataset.trDone || "") === want) continue;
+        if (!want || !/\p{L}{2}/u.test(text)) { if (el.dataset.trDone) el.textContent = text; el.dataset.trDone = want; continue; }
+        if (Date.now() < pauseUntil && !cacheGet(cacheKey(text, want))) continue;
+        try { el.textContent = await translateText(text, want); }
+        catch (e) { el.textContent = text; if (e.code === "quota") pauseUntil = Date.now() + 3600000; else if (e.code === "network" || e.code === "timeout") { pauseUntil = Date.now() + 30000; continue; } }
+        el.dataset.trDone = want;
+      }
+    } while (again);
+    previewing = false;
+  }
+  const list = document.getElementById("chatList");
+  if (list) new MutationObserver(previews).observe(list, { childList: true, subtree: true });
+  previews();
+  function setAuto(on, lang) {
+    store.set("nf:auto", { on, lang }); store.set("nf:lang", lang); if (on) store.set("nf:trOk", true);
+    queue.length = 0; pauseUntil = 0; skip.clear();
+    [...STATE.keys()].forEach((k) => { STATE.delete(k); restore(k); });
+    collect(); previews();
+  }
+  function settings() {
+    const p = auto() || { on: false, lang: store.get("nf:lang", "en") };
+    const s = sheet("Translation", `<div class="nf-note">When on, incoming message text is sent to <b>MyMemory</b>, a free third-party service. Originals are never changed. Saved on this device.</div><label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" data-on ${p.on ? "checked" : ""}><span>Translate incoming messages automatically</span></label><label class="nf-field"><span>Preferred language</span><select data-lang style="width:100%;padding:10px;border-radius:10px;background:#111826;color:#fff">${LANGS.map((l) => `<option value="${esc(l[0])}" ${l[0] === p.lang ? "selected" : ""}>${esc(l[1])}</option>`).join("")}</select></label>`);
+    s.root.addEventListener("change", () => setAuto($("[data-on]", s.root).checked, $("[data-lang]", s.root).value));
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-nf-translation]")) settings(); }, true);
   window.netChatTranslate = open;
   window.addEventListener("netchat:messages-rendered", () => STATE.forEach((v, id) => paint(id)));
   window.addEventListener("netchat:chat-closed", () => STATE.clear());
-  return { translateText, LANGS };
+  return { translateText, LANGS, settings, setAuto, getAuto: () => auto() || { on: false, lang: store.get("nf:lang", "en") } };
 })();
 window.NFTranslate = Translate;
 
