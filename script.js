@@ -5917,3 +5917,27 @@ window.netChatAddMembers = async (groupRef, ids) => {
   }
   return refused;
 };
+
+/* NC-VIDEO-POSTER: stop Android WebView drawing its grey "play" picture on videos that have no poster.
+   Cloudinary videos get a real first-frame thumbnail; anything else gets a blank (transparent) one. */
+(() => {
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  const posterFor = (src) => {
+    const url = String(src || "").split(/[?#]/)[0];
+    if (!/^https:\/\/res\.cloudinary\.com\/.+\/video\/upload\//.test(url)) return BLANK;
+    return url.replace("/video/upload/", "/video/upload/so_0,w_480,c_limit,q_auto/").replace(/(\.[a-z0-9]+)?$/i, ".jpg");
+  };
+  const fix = (v) => {
+    if (v.hasAttribute("poster") && !v.dataset.ncPoster) return; // keep a poster set elsewhere
+    const next = posterFor(v.getAttribute("src"));
+    v.dataset.ncPoster = "1";
+    if (v.getAttribute("poster") !== next) v.setAttribute("poster", next);
+  };
+  const scan = (node) => {
+    if (node.nodeName === "VIDEO") fix(node);
+    node.querySelectorAll?.("video").forEach(fix);
+  };
+  new MutationObserver((list) => list.forEach((m) => (m.type === "attributes" ? scan(m.target) : m.addedNodes.forEach(scan))))
+    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+  scan(document.documentElement);
+})();
