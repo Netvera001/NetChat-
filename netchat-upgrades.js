@@ -387,11 +387,6 @@ $("#chatMessagesBody")?.addEventListener("click", (event) => {
   const button = event.target.closest("[data-sender-id]");
   if (button) openMemberActions(button.dataset.senderId);
 });
-["startCallBtn", "startVoiceCallBtn"].forEach((id) => $("#" + id)?.addEventListener("click", (event) => {
-  if (!state.isGroup) return;
-  event.preventDefault(); event.stopImmediatePropagation();
-  notify("Group calls need multi-party WebRTC signaling. This build supports two-party calls only.", { duration: 5200 });
-}, true));
 
 function editGroupInfo() {
   const data = state.chatData;

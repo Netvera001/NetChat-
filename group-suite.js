@@ -588,11 +588,6 @@ document.addEventListener("click", event => {
     }
     setTimeout(updateComposerButton, 50);
   }
-  const call = event.target.closest("#startCallBtn, #startVoiceCallBtn");
-  if (call && suite.target?.isGroup) {
-    event.preventDefault(); event.stopPropagation();
-    openCallPicker();
-  }
 }, true);
 
 $("#attachFileBtn")?.addEventListener("click", openAttachments);

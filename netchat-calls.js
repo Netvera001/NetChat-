@@ -13,7 +13,10 @@ import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestor
 
 const { doc, collection, setDoc, updateDoc, getDoc, getDocs, addDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, arrayRemove, arrayUnion } = F;
 
-const MAX_PARTICIPANTS = 6;          // mesh: every participant uploads to every other one
+const MAX_PARTICIPANTS = 6;          // direct (mesh) calls: every participant uploads to every other one
+const MAX_GROUP = 12;                // group calls go through the LiveKit server (firestore.rules must allow 12)
+const TOKEN_URL = window.NETCHAT_TOKEN_URL || "https://netchat-calls.netchat37.workers.dev/token";
+const SDK_URL = "https://cdn.jsdelivr.net/npm/livekit-client@2.15.0/dist/livekit-client.umd.min.js";
 const RING_MS = Number(window.NETCHAT_CALL_RING_MS) || 45000;               // unanswered calls become "missed" after this
 const STALE_RING_MS = 90000;         // ignore ringing records older than this (caller crashed)
 const RESTART_LIMIT = 3;             // ICE restarts per outage before a peer is marked failed
@@ -132,9 +135,80 @@ function flushCandidates(p) {
   const batch = p.candBuf.splice(0); sendSignal(p, "candidates", batch).catch((e) => console.warn("NetChat call: candidate send failed", e));
 }
 
+/* ---------- group calls: one upload to the LiveKit server (SFU) ---------- */
+let sdk = null;
+function loadSdk() {
+  if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+  return sdk ||= new Promise((ok, no) => {
+    const el = document.createElement("script"); el.src = SDK_URL;
+    el.onload = () => ok(window.LivekitClient);
+    el.onerror = () => { sdk = null; el.remove(); no(new Error("Could not load the group call library")); };
+    document.head.appendChild(el);
+  });
+}
+function sfuPeer(uid) {
+  let p = S.peers.get(uid);
+  if (!p) { p = { uid, sfu: true, remote: new MediaStream(), state: "connected" }; S.peers.set(uid, p); }
+  if (!S.startedAt) { S.startedAt = Date.now(); S.everConnected = true; stopTone(); }
+  return p;
+}
+function sfuTrack(uid, track, add) {
+  const p = sfuPeer(uid), t = track.mediaStreamTrack;
+  p.remote = new MediaStream([...p.remote.getTracks().filter((x) => x.kind !== t.kind), ...(add ? [t] : [])]);
+  scheduleRender();
+}
+/* keep what the server has in step with my microphone and camera */
+function sfuSync(s = S) {
+  if (!s?.room) return;
+  s.syncChain = (s.syncChain || Promise.resolve()).then(async () => {
+    if (S !== s || s.room.state !== "connected") return;
+    for (const [kind, source] of [["audio", "microphone"], ["video", "camera"]]) {
+      const want = s.local[kind], have = s.sent[kind];
+      if (want === have) continue;
+      if (have) await s.room.localParticipant.unpublishTrack(have, false);
+      s.sent[kind] = null;
+      if (want) { await s.room.localParticipant.publishTrack(want, { source, stream: "netchat", simulcast: kind === "video" }); s.sent[kind] = want; }
+    }
+  }).catch((e) => { console.warn("NetChat call: publish failed", e); toast("Your camera or microphone couldn’t be sent."); });
+}
+async function connectRoom(s, attempt = 1) {
+  try {
+    const LK = await loadSdk();
+    const res = await fetch(TOKEN_URL, { method: "POST", headers: { Authorization: "Bearer " + await window.netChatAuthUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify({ callId: s.id }) });
+    const pass = await res.json();
+    if (!res.ok) throw new Error(pass.error || "Could not get a call pass");
+    if (S !== s) return;
+    const room = new LK.Room({ dynacast: true }), E = LK.RoomEvent;
+    s.room = room; s.sent = { audio: null, video: null };
+    const live = (fn) => (...a) => { if (S === s && s.room === room) fn(...a); };
+    const all = (state) => { s.peers.forEach((p) => { p.state = state; }); setStatusLine(); scheduleRender(); };
+    room.on(E.ParticipantConnected, live((who) => { sfuPeer(who.identity); scheduleRender(); }))
+      .on(E.ParticipantDisconnected, live((who) => { s.peers.delete(who.identity); scheduleRender(); }))
+      .on(E.TrackPublished, live((pub) => { if (s.peers.size > 3) pub.setVideoQuality?.(LK.VideoQuality.LOW); }))
+      .on(E.TrackSubscribed, live((track, pub, who) => { if (track.kind === "video" && s.peers.size > 3) pub.setVideoQuality?.(LK.VideoQuality.LOW); sfuTrack(who.identity, track, true); }))
+      .on(E.TrackUnsubscribed, live((track, pub, who) => { if (s.peers.has(who.identity)) sfuTrack(who.identity, track, false); }))
+      .on(E.TrackMuted, live(scheduleRender)).on(E.TrackUnmuted, live(scheduleRender))
+      .on(E.Reconnecting, live(() => all("reconnecting"))).on(E.Reconnected, live(() => { all("connected"); sfuSync(s); }))
+      .on(E.Disconnected, live(() => {
+        s.room = null; s.peers.clear(); scheduleRender(); showBanner("Connection lost. Reconnecting…");
+        setTimeout(() => { if (S === s) connectRoom(s, 1); }, 3000);
+      }));
+    await room.connect(pass.url, pass.token);
+    if (S !== s) { room.disconnect(); return; }
+    hideBanner(); room.remoteParticipants.forEach((who) => sfuPeer(who.identity));
+    sfuSync(s); setStatusLine(); scheduleRender();
+  } catch (e) {
+    console.warn("NetChat call: group connection failed", e);
+    if (S !== s) return;
+    s.room?.disconnect(); s.room = null;
+    if (attempt < 4) { showBanner("Connecting to the group call…"); setTimeout(() => { if (S === s) connectRoom(s, attempt + 1); }, attempt * 2500); }
+    else leave("Couldn’t join the group call. " + (e.message || ""));
+  }
+}
+
 /* ---------- peers ---------- */
 function ensurePeer(uid) {
-  if (!S || uid === S.myUid) return null;
+  if (!S || S.sfu || uid === S.myUid) return null;
   const m = S.members.get(uid);
   if (!m || m.state !== "joined" || !m.sid) return null;
   let p = S.peers.get(uid);
@@ -233,7 +307,7 @@ function armFail(p) {
   }, FAIL_GRACE);
 }
 function requestRestart(p) {
-  if (!S || p.restarts >= RESTART_LIMIT) return; p.restarts++; p.lastRestart = Date.now();
+  if (!S || p.sfu || p.restarts >= RESTART_LIMIT) return; p.restarts++; p.lastRestart = Date.now();
   if (p.initiator) makeOffer(p, true).catch((e) => peerError(p, e));
   else sendSignal(p, "restart", {}).catch(() => {});
 }
@@ -253,7 +327,7 @@ async function watchdog() {
   for (const t of [ui.self, ...ui.tiles.values()]) if (t?.video.srcObject && t.video.paused) t.video.play().catch(() => {});
   for (const p of S.peers.values()) {
     if (p.state === "reconnecting" && navigator.onLine && Date.now() - (p.lastRestart || 0) > 8000) { p.restarts = 0; requestRestart(p); }
-    if (p.state !== "connected" || S.members.get(p.uid)?.camOn !== true) { p.still = 0; p.frozen = false; continue; }
+    if (p.sfu || p.state !== "connected" || S.members.get(p.uid)?.camOn !== true) { p.still = 0; p.frozen = false; continue; }
     let frames = null;
     try { (await p.pc.getStats()).forEach((x) => { if (x.type === "inbound-rtp" && x.kind === "video") frames = (frames || 0) + (x.framesDecoded || 0); }); } catch { continue; }
     if (frames === null) continue;
@@ -274,9 +348,9 @@ async function setCamera(on) {
   if (!on) {
     const v = S.local.video;
     S.local.video = null; S.local.camOn = false;
-    S.peers.forEach((p) => p.pc.getSenders().filter((s) => s.track && s.track.kind === "video").forEach((s) => s.replaceTrack(null).catch(() => {})));
+    S.peers.forEach((p) => p.pc?.getSenders().filter((s) => s.track && s.track.kind === "video").forEach((s) => s.replaceTrack(null).catch(() => {})));
     if (v) { try { v.stop(); } catch { /* */ } S.local.stream.removeTrack(v); }   // releases the camera hardware (LED off)
-    await pushMember({ camOn: false }); scheduleRender(); return;
+    sfuSync(); await pushMember({ camOn: false }); scheduleRender(); return;
   }
   try {
     const group = S.participantsCount() > 2;
@@ -284,8 +358,8 @@ async function setCamera(on) {
     const track = stream.getVideoTracks()[0];
     track.onended = () => { if (S?.local.video === track) setCamera(false); };
     S.local.video = track; S.local.camOn = true; S.local.stream.addTrack(track);
-    S.peers.forEach((p) => p.pc.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => { try { t.direction = "sendrecv"; } catch { /* */ } t.sender.replaceTrack(track).catch(() => {}); }));
-    await pushMember({ camOn: true }); scheduleRender();
+    S.peers.forEach((p) => p.pc?.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => { try { t.direction = "sendrecv"; } catch { /* */ } t.sender.replaceTrack(track).catch(() => {}); }));
+    sfuSync(); await pushMember({ camOn: true }); scheduleRender();
   } catch (e) { toast(mediaErrorText(e, true)); }
 }
 async function switchCamera() {
@@ -310,8 +384,8 @@ async function switchCamera() {
     }
     const track = stream.getVideoTracks()[0]; track.onended = () => { if (S?.local.video === track) setCamera(false); };
     if (old) S.local.stream.removeTrack(old); S.local.stream.addTrack(track); S.local.video = track;
-    S.peers.forEach((p) => p.pc.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => t.sender.replaceTrack(track).catch(() => {})));
-    const real = track.getSettings?.().facingMode; if (real) S.local.facing = real;
+    S.peers.forEach((p) => p.pc?.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => t.sender.replaceTrack(track).catch(() => {})));
+    sfuSync(); const real = track.getSettings?.().facingMode; if (real) S.local.facing = real;
     scheduleRender();
   } catch (e) { toast(mediaErrorText(e, true)); }
   finally { if (S) { S.switching = false; ui.switchBtn.disabled = false; } }
@@ -327,6 +401,7 @@ function newSession(id, data, local, camError) {
     id, myUid: me(), sid: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
     type: data.callType || data.offer?.callType || "video", title: data.title || "", creator: data.createdBy || data.offer?.callerId,
     participants: [...(data.participants || [data.offer?.callerId, data.offer?.receiverId])], local,
+    sfu: !!data.title, conversationId: data.offer?.conversationId || "", room: null,
     peers: new Map(), members: new Map(), unsubs: [], earlySignals: [], sigChain: Promise.resolve(),
     startedAt: 0, everConnected: false, leaving: false, status: data.status || "calling", ringTimer: 0, switching: false,
     names: new Map(), camError,
@@ -353,6 +428,7 @@ async function joinSession(id, data, media, role) {
     if (batch.length) consumeSignals(batch);
   }, (e) => console.warn("NetChat call: signal listener", e)));
   await setDoc(memberRef(id, S.myUid), { uid: S.myUid, state: "joined", sid: S.sid, micOn: true, camOn: !!video, joinedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (S?.sfu) connectRoom(S);
 }
 function onCallDoc(snap) {
   if (!S || !snap.exists()) return;
@@ -373,11 +449,11 @@ function onMembers(snap) {
   snap.docChanges().forEach((c) => {
     const d = c.doc.data(); const prev = S.members.get(c.doc.id);
     if (c.type === "removed") S.members.delete(c.doc.id); else S.members.set(c.doc.id, { ...d, uid: c.doc.id });
-    if (prev && prev.sid !== d.sid && c.doc.id !== S.myUid) closePeer(c.doc.id);
+    if (!S.sfu && prev && prev.sid !== d.sid && c.doc.id !== S.myUid) closePeer(c.doc.id);
   });
   for (const [uid, m] of S.members) {
     if (uid === S.myUid) continue;
-    if (m.state === "joined") ensurePeer(uid); else if (S.peers.has(uid)) closePeer(uid);
+    if (m.state === "joined") ensurePeer(uid); else if (!S.sfu && S.peers.has(uid)) closePeer(uid);
   }
   replayEarlySignals();
   // 1:1 caller: the callee declined / was busy → finish cleanly
@@ -399,7 +475,7 @@ function onMembers(snap) {
 async function start({ type, uids, conversationId, title }) {
   if (S || incoming) { toast("You’re already in a call."); return false; }
   const myUid = me(); if (!myUid || !db()) { toast("Sign in to make calls."); return false; }
-  uids = [...new Set(uids)].filter((u) => u && u !== myUid).slice(0, MAX_PARTICIPANTS - 1);
+  uids = [...new Set(uids)].filter((u) => u && u !== myUid).slice(0, (title ? MAX_GROUP : MAX_PARTICIPANTS) - 1);
   if (!uids.length) { toast("There’s nobody to call."); return false; }
   const group = uids.length > 1;
   if (!group) {
@@ -433,13 +509,34 @@ async function onRingTimeout() {
 async function startDirect({ conversationId, peerUid, type }) { return start({ type, uids: [peerUid], conversationId }); }
 async function startGroup({ conversationId, members, type, title }) {
   const myUid = me(); const others = [...new Set(members || [])].filter((u) => u !== myUid);
+  if (conversationId && !S && !incoming && await rejoin(conversationId, type)) return true;
   if (!others.length) { toast("There are no other members to call."); return false; }
   let chosen = others;
-  if (others.length > MAX_PARTICIPANTS - 1) {
-    chosen = await pickPeople({ title: `Choose up to ${MAX_PARTICIPANTS - 1} people to call`, uids: others, max: MAX_PARTICIPANTS - 1 });
+  if (others.length > MAX_GROUP - 1) {
+    chosen = await pickPeople({ title: `Choose up to ${MAX_GROUP - 1} people to call`, uids: others, max: MAX_GROUP - 1 });
     if (!chosen?.length) return false;
   }
-  return start({ type, uids: chosen, conversationId, title });
+  return start({ type, uids: chosen, conversationId, title: title || "Group call" });
+}
+/* a group call of this kind is already running: join it (e.g. after leaving) instead of ringing everyone again */
+async function rejoin(conversationId, type) {
+  let found = null;
+  try {
+    const snap = await getDocs(query(collection(db(), "calls"), where("participants", "array-contains", me())));
+    for (const d of snap.docs) {
+      const c = d.data();
+      if (c.offer?.conversationId !== conversationId || c.callType !== type || !["calling", "connected"].includes(c.status) || (c.participants || []).length < 3 || Date.now() - ms(c.createdAt) > 4 * 3600e3) continue;
+      const members = await getDocs(collection(db(), "calls", d.id, "members"));
+      if (members.docs.some((m) => m.id !== me() && m.data().state === "joined")) { found = { id: d.id, data: c }; break; }
+    }
+  } catch (e) { console.warn("NetChat call: could not check for a running call", e); }
+  if (!found) return false;
+  let media;
+  try { media = await acquireMedia(type === "video", true); }
+  catch (e) { toast(mediaErrorText(e, type === "video")); return true; }
+  try { await joinSession(found.id, found.data, media, "callee"); await updateDoc(callRef(found.id), { ringing: arrayRemove(me()) }).catch(() => {}); }
+  catch (e) { console.error(e); destroy("Couldn’t join the call"); }
+  return true;
 }
 
 /* ---------- incoming calls ---------- */
@@ -520,6 +617,7 @@ async function leave(message) {
 async function destroy(message, opts = {}) {
   const s = S; if (!s) return;
   S = null;
+  try { s.room?.disconnect(); } catch { /* */ }
   clearTimeout(s.ringTimer); clearTimeout(s.aloneTimer); stopTone(); clearInterval(tick); tick = null; releaseWake();
   if (opts.end && !opts.skipDoc) updateDoc(callRef(s.id), { status: opts.end, ringing: [], endedAt: serverTimestamp(), endedBy: s.myUid }).catch(() => {});
   s.unsubs.forEach((u) => { try { u(); } catch { /* */ } });
@@ -562,9 +660,11 @@ async function pickPeople({ title, uids, max, exclude = [] }) {
   });
 }
 async function addPeople() {
-  if (!S) return; const room = MAX_PARTICIPANTS - S.participantsCount();
-  if (room <= 0) { toast(`Calls support up to ${MAX_PARTICIPANTS} people.`); return; }
-  const picked = await pickPeople({ title: "Add people to this call", max: room, exclude: S.participants });
+  if (!S) return; const limit = S.sfu ? MAX_GROUP : MAX_PARTICIPANTS, room = limit - S.participantsCount();
+  if (room <= 0) { toast(`Calls support up to ${limit} people.`); return; }
+  let uids;   // in a group call only members of that group can be added
+  if (S.sfu && S.conversationId) { try { uids = (await getDoc(doc(db(), "chats", S.conversationId))).data()?.participants || []; } catch { uids = []; } }
+  const picked = await pickPeople({ title: "Add people to this call", uids, max: room, exclude: S.participants });
   if (!picked?.length || !S) return;
   try { await updateDoc(callRef(S.id), { participants: arrayUnion(...picked), ringing: arrayUnion(...picked) }); toast(`Calling ${picked.length} ${picked.length === 1 ? "person" : "people"}…`); }
   catch (e) { console.warn(e); toast("Couldn’t add those people."); }
@@ -729,7 +829,7 @@ function render() {
   // controls
   const mic = ui.mic; mic.classList.toggle("off", !S.local.micOn); mic.setAttribute("aria-pressed", String(!S.local.micOn)); mic.setAttribute("aria-label", S.local.micOn ? "Mute microphone" : "Unmute microphone"); mic.innerHTML = icon(S.local.micOn ? "mic" : "mic_off") + `<small>${S.local.micOn ? "Mute" : "Unmute"}</small>`;
   const cam = ui.cam; cam.classList.toggle("off", !S.local.camOn); cam.setAttribute("aria-pressed", String(!S.local.camOn)); cam.setAttribute("aria-label", S.local.camOn ? "Turn camera off" : "Turn camera on"); cam.innerHTML = icon(S.local.camOn ? "videocam" : "videocam_off") + `<small>${S.local.camOn ? "Camera" : "Camera off"}</small>`;
-  ui.switchBtn.hidden = !S.local.camOn; ui.add.hidden = S.participantsCount() >= MAX_PARTICIPANTS;
+  ui.switchBtn.hidden = !S.local.camOn; ui.add.hidden = S.participantsCount() >= (S.sfu ? MAX_GROUP : MAX_PARTICIPANTS);
   // roster
   ui.rosterList.innerHTML = S.participants.map((u) => {
     const m = u === S.myUid ? { state: "joined", micOn: S.local.micOn, camOn: S.local.camOn } : (S.members.get(u) || {}); const prof = S.names.get(u) || { name: "Participant", avatar: "" };
