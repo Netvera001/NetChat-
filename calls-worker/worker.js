@@ -1,0 +1,93 @@
+// NetChat call tokens: gives a LiveKit pass only to a signed-in person who belongs to the call.
+const PROJECT = "example-48a2b";
+const ORIGIN = "https://netvera001.github.io";
+const CORS = { "Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", Vary: "Origin" };
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const enc = (obj) => b64(new TextEncoder().encode(JSON.stringify(obj)));
+const claims = (jwt) => JSON.parse(atob(jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+
+// Read a Firestore document AS THE USER: Google checks the sign-in token and your security rules.
+async function read(path, token) {
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  return r.ok ? (await r.json()).fields || {} : null;
+}
+const list = (f) => (f?.arrayValue?.values || []).map((v) => v.stringValue);
+
+async function sign(payload, secret) {
+  const data = `${enc({ alg: "HS256", typ: "JWT" })}.${enc(payload)}`;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `${data}.${b64(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)))}`;
+}
+
+/* ---------- Live Rooms ---------- */
+const DEFAULT_LIMITS = { enabled: true, maxListeners: 30, maxMinutes: 60 };
+const num = (f, d) => Number(f?.integerValue ?? f?.doubleValue ?? d);
+
+async function livekit(env, method, body) {   // LiveKit's server API: create or delete a room
+  const now = Math.floor(Date.now() / 1000);
+  const admin = await sign({ iss: env.LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60, video: { roomCreate: true } }, env.LIVEKIT_API_SECRET);
+  const base = env.LIVEKIT_URL.trim().replace(/^ws/, "http").replace(/\/$/, "");
+  return fetch(`${base}/twirp/livekit.RoomService/${method}`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+async function liveRoom(path, roomId, token, user, env) {
+  const room = await read(`liveRooms/${roomId}`, token);   // security rules refuse private rooms to people not invited
+  if (!room) return reply({ error: "This room is private or no longer exists" }, 403);
+  const name = `live_${roomId}`, host = room.hostId?.stringValue === user.sub;
+  if (path === "/room-end") {
+    if (room.status?.stringValue !== "ended") return reply({ error: "The room is still live" }, 409);
+    await livekit(env, "DeleteRoom", { room: name });        // disconnects everyone
+    return reply({ ok: true });
+  }
+  const config = await read("appConfig/liveRooms", token);
+  const limits = { enabled: config?.enabled?.booleanValue ?? DEFAULT_LIMITS.enabled, maxListeners: num(config?.maxListeners, DEFAULT_LIMITS.maxListeners), maxMinutes: num(config?.maxMinutes, DEFAULT_LIMITS.maxMinutes) };
+  if (!limits.enabled) return reply({ error: "Live Rooms are switched off at the moment" }, 403);
+  const left = Math.floor((Date.parse(room.createdAt?.timestampValue) + limits.maxMinutes * 60000 - Date.now()) / 1000);
+  if (room.status?.stringValue !== "live" || !(left > 0)) return reply({ error: "This room has ended" }, 410);
+  if (!host && Date.now() - Date.parse(room.lastSeen?.timestampValue) > 90000) return reply({ error: "The host is not in the room" }, 410);
+  if (host) {
+    const made = await livekit(env, "CreateRoom", { name, max_participants: limits.maxListeners + 1, empty_timeout: 60, departure_timeout: 30 });
+    if (!made.ok) return reply({ error: "The audio server refused to open the room" }, 502);
+  }
+  const profile = await read(`user/${user.sub}`, token);
+  const now = Math.floor(Date.now() / 1000);
+  const pass = await sign({ iss: env.LIVEKIT_API_KEY, sub: user.sub, nbf: now - 10, exp: now + left,
+    name: (profile?.userFullname?.stringValue || "NetChat user").slice(0, 60),
+    video: { room: name, roomJoin: true, canSubscribe: true, canPublish: host, canPublishData: false, ...(host ? { canPublishSources: ["microphone"] } : {}) } }, env.LIVEKIT_API_SECRET);
+  return reply({ url: env.LIVEKIT_URL.trim(), token: pass, host, maxMinutes: limits.maxMinutes });
+}
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    // Health check: says only whether each secret exists, never its value.
+    if (request.method === "GET") return reply({ ok: true, url: !!env.LIVEKIT_URL, key: !!env.LIVEKIT_API_KEY, secret: !!env.LIVEKIT_API_SECRET });
+    if (request.method !== "POST" || !["/token", "/room", "/room-end"].includes(pathname)) return reply({ error: "Not found" }, 404);
+    try {
+      const token = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
+      const { callId, roomId } = await request.json();
+      const id = pathname === "/token" ? callId : roomId;
+      if (!token || !/^[A-Za-z0-9_-]{1,100}$/.test(id || "")) return reply({ error: "Bad request" }, 400);
+      const user = claims(token);
+      if (user.aud !== PROJECT) return reply({ error: "Wrong project" }, 401);
+      if (pathname !== "/token") return await liveRoom(pathname, id, token, user, env);
+      const call = await read(`calls/${callId}`, token);
+      if (!call || !list(call.participants).includes(user.sub)) return reply({ error: "You are not in this call" }, 403);
+      if (!["calling", "connected"].includes(call.status?.stringValue)) return reply({ error: "This call has ended" }, 410);
+      const chatId = call.offer?.mapValue?.fields?.conversationId?.stringValue;
+      if (list(call.participants).length > 2 && chatId) {
+        const chat = await read(`chats/${encodeURIComponent(chatId)}`, token);
+        if (!chat || !list(chat.participants).includes(user.sub)) return reply({ error: "You are not in this group" }, 403);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const pass = await sign({ iss: env.LIVEKIT_API_KEY, sub: user.sub, nbf: now - 10, exp: now + 3600,
+        video: { room: callId, roomJoin: true, canPublish: true, canSubscribe: true } }, env.LIVEKIT_API_SECRET);
+      return reply({ url: env.LIVEKIT_URL.trim(), token: pass });
+    } catch {
+      return reply({ error: "Could not create a pass" }, 500);
+    }
+  }
+};

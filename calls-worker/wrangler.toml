@@ -1,0 +1,5 @@
+name = "netchat-calls"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# The LiveKit secrets stay in the Cloudflare dashboard. Never write them here.
