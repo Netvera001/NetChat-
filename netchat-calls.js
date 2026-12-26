@@ -206,6 +206,8 @@ async function connectRoom(s, attempt = 1) {
   }
 }
 
+const alertCall = (callId, kind) => { window.NCPush?.notifyCall?.(callId, kind)?.catch?.(() => {}); };
+
 /* ---------- peers ---------- */
 function ensurePeer(uid) {
   if (!S || S.sfu || uid === S.myUid) return null;
@@ -563,14 +565,15 @@ async function start({ type, uids, conversationId, title }) {
   if (!S || S.id !== ref.id) return false;          // already ended (e.g. the callee was busy and answered instantly)
   startTone("ringback");
   S.ringTimer = setTimeout(onRingTimeout, RING_MS);
+  alertCall(ref.id, "invite");
   return true;
 }
 async function onRingTimeout() {
   if (!S || S.role !== "caller") return;
   const unanswered = S.original.filter((u) => S.members.get(u)?.state !== "joined" && (S.ringing || []).includes(u));
   const invitedLater = (S.ringing || []).some((u) => !S.original.includes(u));
-  if (S.otherJoined().length === 0 && !invitedLater) { await updateDoc(callRef(S.id), { status: "missed", ringing: [], endedAt: serverTimestamp(), endedBy: S.myUid }).catch(() => {}); destroy("No answer", { skipDoc: true }); }
-  else if (unanswered.length) { await updateDoc(callRef(S.id), { ringing: arrayRemove(...unanswered) }).catch(() => {}); scheduleRender(); }
+  if (S.otherJoined().length === 0 && !invitedLater) { await updateDoc(callRef(S.id), { status: "missed", ringing: [], endedAt: serverTimestamp(), endedBy: S.myUid }).catch(() => {}); alertCall(S.id, "missed"); destroy("No answer", { skipDoc: true }); }
+  else if (unanswered.length) { await updateDoc(callRef(S.id), { ringing: arrayRemove(...unanswered) }).catch(() => {}); alertCall(S.id, "missed"); scheduleRender(); }
 }
 async function startDirect({ conversationId, peerUid, type }) { return start({ type, uids: [peerUid], conversationId }); }
 async function startGroup({ conversationId, members, type, title }) {
@@ -691,6 +694,7 @@ async function leave(message) {
   if (s.participantsCount() <= 2 || others === 0) {
     const status = s.everConnected ? "ended" : "missed";
     try { await updateDoc(callRef(s.id), { status, ringing: [], endedAt: serverTimestamp(), endedBy: s.myUid }); } catch { /* the other side may already have ended it */ }
+    if (status === "missed") alertCall(s.id, "missed");
   }
   destroy(message || "Call ended", { skipDoc: true });
 }
@@ -748,11 +752,13 @@ async function addPeople() {
   if (!picked?.length || !S) return;
   try { const s = S;
     await updateDoc(callRef(s.id), { participants: arrayUnion(...picked), ringing: arrayUnion(...picked) });
+    alertCall(s.id, "invite");
     s.inviteTimers.push(setTimeout(async () => {
       if (S !== s) return;
       const unanswered = picked.filter((u) => s.members.get(u)?.state !== "joined" && (s.ringing || []).includes(u));
       if (!unanswered.length) return;
       await updateDoc(callRef(s.id), { ringing: arrayRemove(...unanswered) }).catch(() => {});
+      alertCall(s.id, "missed");
       toast(`No answer from ${unanswered.map((u) => s.nameOf(u)).join(", ")}`);
     }, RING_MS)); toast(`Calling ${picked.length} ${picked.length === 1 ? "person" : "people"}…`); }
   catch (e) { console.warn(e); toast("Couldn’t add those people."); }

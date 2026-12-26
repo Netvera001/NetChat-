@@ -127,6 +127,11 @@
     if (!channelId || !postId) return Promise.resolve(null);
     return signedPost({ action: "notifyChannel", channelId: String(channelId), postId: String(postId) });
   }
+  /** Ring (or "missed call") alert for a call; the server works out who should get it. */
+  function notifyCall(callId, kind) {
+    if (!callId) return Promise.resolve(null);
+    return signedPost({ action: "notifyCall", callId: String(callId), kind: kind === "missed" ? "missed" : "invite" });
+  }
   /** Items just written to people's systemInbox: [{uid, id}, ...]. The server reads the text and picture itself. */
   async function notifySystem(items) {
     var list = (items || []).filter(function (x) { return x && x.uid && x.id; });
@@ -266,6 +271,6 @@
     if (document.visibilityState === "visible") { registerDevice(false); scan(); }
   });
 
-  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice, notifyChannel: notifyChannel, notifySystem: notifySystem };
+  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice, notifyChannel: notifyChannel, notifySystem: notifySystem, notifyCall: notifyCall };
   start();
 })();

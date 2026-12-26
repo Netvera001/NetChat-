@@ -306,9 +306,9 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
   }
 
   /** Sends data-only pushes. Returns counts; dead tokens are switched off. */
-  async function deliver(devices, dataFor, result) {
+  async function deliver(devices, dataFor, result, ttl = TTL_MS) {
     const t = now();
-    const messages = devices.map((d) => ({ token: d.token, data: dataFor(d), android: { priority: 'high', ttl: TTL_MS } }));
+    const messages = devices.map((d) => ({ token: d.token, data: dataFor(d), android: { priority: 'high', ttl } }));
     let transient = 0, offset = 0;
     for (const c of chunk(messages, 500)) {
       const res = await messaging.sendEach(c);
@@ -479,6 +479,63 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     return { status: 200, json: result };
   }
 
+  /** Incoming / missed call alerts. The caller names only the call; who is told, and what it says, comes from Firestore.
+   *  Sent as type 'system' so the installed Android app can already display it. */
+  async function notifyCall(body) {
+    const actor = await actorFrom(body.idToken);
+    const callId = need(ID_RE, body.callId, 'call id');
+    const missed = body.kind === 'missed';
+    const snap = await db.doc(`calls/${callId}`).get();
+    if (!snap.exists) throw fail(404, 'Call not found.');
+    const call = snap.data();
+    const people = (Array.isArray(call.participants) ? call.participants : []).filter((p) => typeof p === 'string');
+    if (!people.includes(actor.uid)) throw fail(403, 'You are not part of this call.');
+    const t = now();
+    const result = { ok: true, recipients: 0, eligible: 0, sent: 0, failed: 0, removed: 0 };
+    if (!missed && !['calling', 'connected'].includes(call.status)) return { status: 200, json: result };
+
+    const others = people.filter((p) => p !== actor.uid);
+    const states = others.length ? await db.getAll(...others.map((u) => db.doc(`calls/${callId}/members/${u}`))) : [];
+    const ringing = Array.isArray(call.ringing) ? call.ringing : [];
+    const targets = others.filter((uid, i) => {
+      const state = states[i].exists ? states[i].data().state : '';
+      if (['joined', 'declined', 'busy', 'left'].includes(state)) return false;
+      return missed ? !ringing.includes(uid) : ringing.includes(uid);
+    });
+    result.recipients = targets.length;
+    if (!targets.length) return { status: 200, json: result };
+
+    const settings = await userSettings(targets);
+    const blocks = await db.getAll(...targets.map((u) => db.doc(`user/${u}/blockedUsers/${actor.uid}`)));
+    const eligible = [];
+    for (let i = 0; i < targets.length; i++) {
+      const uid = targets[i];
+      if (blocks[i].exists || (settings[uid] && settings[uid].callNotif === false)) continue;
+      const key = `${missed ? 'missed' : 'call'}_${callId}__${uid}`;
+      try { await db.doc(`pushSent/${key}`).create({ at: t, by: actor.uid }); eligible.push(uid); }   // once per person
+      catch (e) { if (!isExists(e)) throw e; }
+    }
+    result.eligible = eligible.length;
+    if (!eligible.length) return { status: 200, json: result };
+
+    const me = await db.doc(`user/${actor.uid}`).get();
+    const name = String((me.exists && me.data().userFullname) || 'Someone').trim().slice(0, 60);
+    const kind = call.callType === 'voice' ? 'voice' : 'video';
+    const group = call.title ? ` in ${String(call.title).slice(0, 60)}` : '';
+    const devices = await activeDevices(eligible);
+    const transient = await deliver(devices, (d) => ({
+      type: 'system', kind: missed ? 'missed_call' : 'incoming_call', itemId: `${missed ? 'missed' : 'call'}_${callId}`,
+      recipientUid: d.uid, ts: String(t),
+      title: missed ? `Missed ${kind} call` : `Incoming ${kind} call`,
+      preview: missed ? `You missed a call from ${name}${group}` : `${name} is calling you${group}. Tap to answer.`
+    }), result, missed ? TTL_MS : 45000);       // a ringing alert is useless once the ringing has stopped
+    if (result.sent === 0 && transient > 0) {
+      for (const uid of eligible) await db.doc(`pushSent/${missed ? 'missed' : 'call'}_${callId}__${uid}`).delete().catch(() => {});
+      throw fail(502, 'Push service temporarily unavailable.');
+    }
+    return { status: 200, json: result };
+  }
+
   async function handle(body) {
     try {
       if (!body || typeof body !== 'object') throw fail(400, 'Invalid request.');
@@ -488,6 +545,7 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
         case 'notify': return await notify(body);
         case 'notifyChannel': return await notifyChannel(body);
         case 'notifySystem': return await notifySystem(body);
+        case 'notifyCall': return await notifyCall(body);
         default: throw fail(400, 'Unknown action.');
       }
     } catch (e) {
