@@ -18,7 +18,7 @@ const RING_MS = Number(window.NETCHAT_CALL_RING_MS) || 45000;               // u
 const STALE_RING_MS = 90000;         // ignore ringing records older than this (caller crashed)
 const RESTART_LIMIT = 3;             // ICE restarts per outage before a peer is marked failed
 const DISCONNECT_GRACE = 4000;       // wait before restarting a "disconnected" peer
-const FAIL_GRACE = 20000;            // an outage this long marks the peer failed
+const FAIL_GRACE = 45000;            // an outage this long marks the peer failed
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -105,8 +105,8 @@ async function acquireMedia(wantVideo, group) {
   catch (e) {
     if (!wantVideo) throw e;
     // Camera failed but the microphone may still work: join with the camera off instead of failing the call.
-    const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
-    return { stream, camError: e };
+    try { return { stream: await navigator.mediaDevices.getUserMedia({ audio, video: true }), camError: null }; } catch { /* camera really unavailable */ }
+    return { stream: await navigator.mediaDevices.getUserMedia({ audio, video: false }), camError: e };
   }
 }
 
@@ -143,13 +143,13 @@ function ensurePeer(uid) {
   p = { uid, sid: m.sid, initiator: S.myUid < uid, pc: null, remote: new MediaStream(), candBuf: [], pendingRemote: [], state: "connecting", restarts: 0, making: false, disc: 0, fail: 0, candTimer: 0 };
   const pc = new RTCPeerConnection(iceConfig()); p.pc = pc;
   pc.onicecandidate = (e) => { if (e.candidate) queueCandidate(p, e.candidate.toJSON()); else flushCandidates(p); };
-  pc.ontrack = (e) => { if (!p.remote.getTracks().includes(e.track)) p.remote.addTrack(e.track); e.track.onunmute = e.track.onmute = () => scheduleRender(); scheduleRender(); };
+  pc.ontrack = (e) => { p.remote = new MediaStream([...p.remote.getTracks().filter((x) => x.kind !== e.track.kind), e.track]); e.track.onunmute = e.track.onmute = e.track.onended = () => scheduleRender(); scheduleRender(); };
   pc.oniceconnectionstatechange = () => onIce(p);
   pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") onIce(p); };
   S.peers.set(uid, p);
   if (p.initiator) {                 // initiator creates the m-lines; the video sender starts empty when the camera is off
-    pc.addTransceiver("audio", { direction: "sendrecv" });
-    pc.addTransceiver("video", { direction: "sendrecv" });
+    pc.addTransceiver("audio", { direction: "sendrecv", streams: [S.local.stream] });
+    pc.addTransceiver("video", { direction: "sendrecv", streams: [S.local.stream] });
     attachLocal(p);
     makeOffer(p, false).catch((e) => peerError(p, e));
   }
@@ -157,11 +157,14 @@ function ensurePeer(uid) {
   return p;
 }
 function attachLocal(p) {
+  const jobs = [];
   for (const t of p.pc.getTransceivers()) {
     const kind = t.receiver?.track?.kind; if (!kind) continue;
     try { t.direction = "sendrecv"; } catch { /* */ }
-    t.sender.replaceTrack(kind === "audio" ? S.local.audio : S.local.video || null).catch(() => {});
+    try { t.sender.setStreams?.(S.local.stream); } catch { /* */ }
+    jobs.push(t.sender.replaceTrack(kind === "audio" ? S.local.audio : S.local.video || null).catch((e) => console.warn("NetChat call: could not send " + kind, e)));
   }
+  return Promise.all(jobs);
 }
 async function makeOffer(p, iceRestart) {
   if (p.making || !S || p.pc.signalingState === "closed") return; p.making = true;
@@ -179,7 +182,7 @@ async function handleSignal(sig) {
   const pc = p.pc;
   if (sig.type === "offer") {
     if (p.initiator && pc.signalingState !== "stable") return;       // glare is impossible by construction; ignore stray offers
-    await pc.setRemoteDescription(data); attachLocal(p); await flushRemote(p);
+    await pc.setRemoteDescription(data); await attachLocal(p); await flushRemote(p);
     const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
     await sendSignal(p, "answer", { type: answer.type, sdp: answer.sdp });
   } else if (sig.type === "answer") {
@@ -209,7 +212,7 @@ function onIce(p) {
   if (!S || S.peers.get(p.uid) !== p) return;
   const st = p.pc.iceConnectionState;
   if (st === "connected" || st === "completed") {
-    clearTimeout(p.disc); clearTimeout(p.fail); p.restarts = 0; p.state = "connected";
+    clearTimeout(p.disc); clearTimeout(p.fail); p.fail = 0; p.restarts = 0; p.state = "connected";
     if (!S.startedAt) { S.startedAt = Date.now(); S.everConnected = true; stopTone(); }
     setStatusLine(); scheduleRender();
   } else if (st === "disconnected") {
@@ -230,7 +233,7 @@ function armFail(p) {
   }, FAIL_GRACE);
 }
 function requestRestart(p) {
-  if (!S || p.restarts >= RESTART_LIMIT) return; p.restarts++;
+  if (!S || p.restarts >= RESTART_LIMIT) return; p.restarts++; p.lastRestart = Date.now();
   if (p.initiator) makeOffer(p, true).catch((e) => peerError(p, e));
   else sendSignal(p, "restart", {}).catch(() => {});
 }
@@ -243,6 +246,22 @@ function closePeer(uid) {
 }
 window.addEventListener("online", () => { if (!S) return; hideBanner(); S.peers.forEach((p) => { if (p.state !== "connected") { p.restarts = 0; requestRestart(p); } }); });
 window.addEventListener("offline", () => { if (S) showBanner("You’re offline. Trying to reconnect…"); });
+
+/* every 3 s: resume paused players, keep retrying a dropped link, never leave a frozen picture on screen */
+async function watchdog() {
+  if (!S || !ui) return;
+  for (const t of [ui.self, ...ui.tiles.values()]) if (t?.video.srcObject && t.video.paused) t.video.play().catch(() => {});
+  for (const p of S.peers.values()) {
+    if (p.state === "reconnecting" && navigator.onLine && Date.now() - (p.lastRestart || 0) > 8000) { p.restarts = 0; requestRestart(p); }
+    if (p.state !== "connected" || S.members.get(p.uid)?.camOn !== true) { p.still = 0; p.frozen = false; continue; }
+    let frames = null;
+    try { (await p.pc.getStats()).forEach((x) => { if (x.type === "inbound-rtp" && x.kind === "video") frames = (frames || 0) + (x.framesDecoded || 0); }); } catch { continue; }
+    if (frames === null) continue;
+    p.still = frames === p.frames ? (p.still || 0) + 1 : 0; p.frames = frames;
+    const frozen = p.still >= 3; if (frozen !== !!p.frozen) { p.frozen = frozen; scheduleRender(); }
+    if (p.still >= 5 && Date.now() - (p.lastRestart || 0) > 30000) { p.restarts = 0; requestRestart(p); }
+  }
+}
 
 /* ---------- local controls (independent per user) ---------- */
 async function setMic(on) {
@@ -291,7 +310,7 @@ async function switchCamera() {
     }
     const track = stream.getVideoTracks()[0]; track.onended = () => { if (S?.local.video === track) setCamera(false); };
     if (old) S.local.stream.removeTrack(old); S.local.stream.addTrack(track); S.local.video = track;
-    S.peers.forEach((p) => p.pc.getSenders().filter((s) => s.track?.kind === "video" || s.track === null).forEach((s) => s.replaceTrack(track).catch(() => {})));
+    S.peers.forEach((p) => p.pc.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => t.sender.replaceTrack(track).catch(() => {})));
     const real = track.getSettings?.().facingMode; if (real) S.local.facing = real;
     scheduleRender();
   } catch (e) { toast(mediaErrorText(e, true)); }
@@ -520,7 +539,7 @@ function releaseWake() { try { wakeLock?.release(); } catch { /* */ } wakeLock =
 document.addEventListener("visibilitychange", async () => {
   if (!S || document.hidden) return;
   requestWake();
-  if (S.local.camOn && (!S.local.video || S.local.video.readyState === "ended")) { S.local.camOn = true; await setCamera(true); }
+  if (S.local.camOn && (!S.local.video || S.local.video.readyState === "ended" || S.local.video.muted)) { const old = S.local.video; if (old) { old.stop(); S.local.stream.removeTrack(old); } await setCamera(true); }
 });
 
 /* ---------- add people ---------- */
@@ -555,7 +574,7 @@ async function addPeople() {
 let raf = 0;
 function scheduleRender() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }
 function fmtDur(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); }
-function startTicker() { clearInterval(tick); tick = setInterval(() => { if (S) setStatusLine(); }, 1000); }
+function startTicker() { clearInterval(tick); let n = 0; tick = setInterval(() => { if (S) { setStatusLine(); if (++n % 3 === 0) watchdog(); } }, 1000); }
 function showBanner(t) { if (ui) { ui.banner.textContent = t; ui.banner.hidden = false; } }
 function hideBanner() { if (ui) ui.banner.hidden = true; }
 function setStatusLine() {
@@ -630,12 +649,13 @@ function buildUI() {
   ui.speaker.onclick = openOutputMenu;
   makeDraggable(ui.mini);
   makeDraggable(ui.pipHost);
-  ui.pipHost.addEventListener("click", () => { if (ui.pipHost.classList.contains("collapsed")) ui.pipHost.classList.remove("collapsed"); });
+  ui.pipHost.addEventListener("click", () => { if (ui.pipHost.classList.contains("collapsed")) { ui.pipHost.classList.remove("collapsed"); return; } ui.swapped = !ui.swapped; scheduleRender(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !ui.picker.hidden) ui.pickCancel.click(); });
 }
 function showCallUI() {
   ui.root.hidden = false; ui.mini.hidden = true; document.body.classList.add("ncc-active");
   ui.stage.innerHTML = ""; ui.pipHost.innerHTML = ""; ui.tiles.clear(); ui.self = null; ui.root.classList.remove("roster-open");
+  ui.swapped = false; ui.pipHost.classList.remove("collapsed"); ui.pipHost.style.left = ui.pipHost.style.top = ui.pipHost.style.right = "";
   ui.self = makeTile(S.myUid, true);
   ui.speaker.hidden = true; detectOutputs();
   scheduleRender();
@@ -648,7 +668,7 @@ function makeTile(uid, isSelf) {
   const v = $("video", el); if (isSelf) v.muted = true;
   const t = { el, video: v, ph: $(".ncc-ph", el), img: $("img", el), ini: $(".ncc-ph-av b", el), nm: $(".ncc-nm", el), flags: $(".ncc-flags", el), state: $(".ncc-state", el), retry: $(".ncc-retry", el), src: null };
   t.img.onerror = () => { t.img.hidden = true; };
-  if (!isSelf) t.retry.onclick = () => { const p = S?.peers.get(uid); if (p) { p.restarts = 0; p.state = "reconnecting"; requestRestart(p); armFail(p); scheduleRender(); } };
+  if (!isSelf) t.retry.onclick = (e) => { e.stopPropagation(); const p = S?.peers.get(uid); if (p) { p.restarts = 0; p.state = "reconnecting"; requestRestart(p); armFail(p); scheduleRender(); } };
   else $(".ncc-pip-min", el).onclick = (e) => { e.stopPropagation(); ui.pipHost.classList.toggle("collapsed"); };
   return t;
 }
@@ -678,11 +698,11 @@ function render() {
     const m = S.members.get(u) || {}; const prof = S.names.get(u) || { name: "Participant", avatar: "" }; const p = S.peers.get(u);
     t.nm.textContent = prof.name; t.ini.textContent = initials(prof.name);
     if (prof.avatar) { if (t.img.getAttribute("src") !== prof.avatar) { t.img.hidden = false; t.img.src = prof.avatar; } } else t.img.hidden = true;
-    const hasVideo = !!p && m.state === "joined" && m.camOn === true && p.remote.getVideoTracks().some((x) => x.readyState === "live");
+    const hasVideo = !!p && !p.frozen && m.state === "joined" && m.camOn === true && p.remote.getVideoTracks().some((x) => x.readyState === "live");
     t.el.classList.toggle("has-video", hasVideo); if (hasVideo || p) setVideo(t, p?.remote || null);
     t.flags.innerHTML = (m.state === "joined" && m.micOn === false ? icon("mic_off") : "") + (m.state === "joined" && m.camOn === false ? icon("videocam_off") : "");
     let st = ""; const ringing = m.state !== "joined" && ((S.ringing || []).includes(u) || m.state === "ringing" || !m.state);
-    if (m.state === "joined") st = p?.state === "failed" ? "Couldn’t connect" : p?.state === "reconnecting" ? "Reconnecting…" : p?.state === "connected" ? "" : "Connecting…";
+    if (m.state === "joined") st = p?.state === "failed" ? "Couldn’t connect" : p?.state === "reconnecting" ? "Reconnecting…" : p?.state === "connected" ? (p.frozen ? "Video paused" : "") : "Connecting…";
     else if (m.state === "declined") st = "Declined"; else if (m.state === "busy") st = "Busy"; else if (ringing) st = m.state === "ringing" ? "Ringing…" : "Calling…";
     t.state.textContent = st; t.state.hidden = !st; t.retry.hidden = p?.state !== "failed";
     t.el.classList.toggle("muted-remote", m.micOn === false);
@@ -696,8 +716,11 @@ function render() {
   // layout
   const n = visible.length + 1; ui.root.dataset.layout = direct ? "direct" : "grid"; ui.stage.dataset.count = String(direct ? 1 : n);
   if (direct) {
-    visible.forEach((u) => { const t = ui.tiles.get(u); if (t.el.parentNode !== ui.stage) ui.stage.appendChild(t.el); });
-    if (st.el.parentNode !== ui.pipHost) ui.pipHost.appendChild(st.el); ui.pipHost.hidden = false;
+    const other = ui.tiles.get(visible[0]);
+    const big = ui.swapped && other ? other : st, small = big === st ? other : st;
+    if (big.el.parentNode !== ui.stage) { ui.stage.appendChild(big.el); big.video.play?.().catch(() => {}); }
+    if (small && small.el.parentNode !== ui.pipHost) { ui.pipHost.appendChild(small.el); small.video.play?.().catch(() => {}); }
+    ui.pipHost.hidden = !small;
   } else {
     ui.pipHost.hidden = true; ui.pipHost.classList.remove("collapsed");
     if (st.el.parentNode !== ui.stage) ui.stage.insertBefore(st.el, ui.stage.firstChild);
@@ -746,6 +769,8 @@ function makeDraggable(el) {
   });
   el.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); e.preventDefault(); moved = false; } }, true);
 }
+
+window.addEventListener("resize", () => { if (ui) ui.pipHost.style.left = ui.pipHost.style.top = ui.pipHost.style.right = ""; });
 
 /* ---------- boot ---------- */
 (async function boot() {

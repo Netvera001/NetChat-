@@ -13,7 +13,7 @@
 .ncc[hidden] { display: none; }
 .ncc-stage { position: absolute; inset: 0; display: grid; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 72px) 10px calc(env(safe-area-inset-bottom, 0px) + 112px); min-height: 0; }
 .ncc[data-layout="direct"] .ncc-stage { padding: 0; gap: 0; grid-template: 1fr / 1fr; }
-.ncc[data-layout="direct"] .ncc-tile:not(.self) { border-radius: 0; border: 0; }
+.ncc[data-layout="direct"] .ncc-stage .ncc-tile { border-radius: 0; border: 0; }
 /* group grid: 2 columns on phones, 3 on wide screens; never fewer than a readable tile */
 .ncc-stage[data-count="2"] { grid-template-columns: 1fr; grid-auto-rows: 1fr; }
 .ncc-stage[data-count="3"], .ncc-stage[data-count="4"] { grid-template-columns: repeat(2, 1fr); grid-auto-rows: 1fr; }
@@ -160,3 +160,11 @@ body.ncc-active, body.ncc-ringing { overscroll-behavior: none; }
 .ncc[data-layout="direct"] .ncc-stage .ncc-tag { left: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 128px); }
 .ncc[data-layout="direct"] .ncc-stage .ncc-tag:has(.ncc-flags:empty) .ncc-nm { display: none; }
 .ncc[data-layout="direct"] .ncc-stage .ncc-tag:has(.ncc-flags:empty) { display: none; }
+
+/* small floating window: either person can be inside it */
+.ncc-pip-host { cursor: pointer; }
+.ncc-pip-host .ncc-state { top: auto; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; font-size: 11px; padding: 3px 8px; }
+.ncc-pip-host .ncc-retry { bottom: 34px; padding: 6px 10px; font-size: 12px; }
+.ncc[data-layout="direct"] .ncc-pip-host .ncc-tag:has(.ncc-flags:empty) { display: none; }
+/* large window status sits under the header, clear of the floating window */
+.ncc[data-layout="direct"] .ncc-stage .ncc-tile.has-video .ncc-state { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 128px); }
