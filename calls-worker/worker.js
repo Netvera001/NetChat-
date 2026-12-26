@@ -1,4 +1,4 @@
-// NetChat call tokens: gives a LiveKit pass only to a signed-in person who belongs to the call.
+// NetChat call tokens:   gives a LiveKit pass only to a signed-in person who belongs to the call.
 const PROJECT = "example-48a2b";
 const ORIGIN = "https://netvera001.github.io";
 const CORS = { "Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", Vary: "Origin" };
