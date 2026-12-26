@@ -1487,7 +1487,7 @@ service cloud.firestore {
         && request.resource.data.offer.callerId == actor()
         && request.resource.data.createdBy == actor()
         && request.resource.data.participants is list
-        && request.resource.data.participants.size() >= 2 && request.resource.data.participants.size() <= 6
+        && request.resource.data.participants.size() >= 2 && request.resource.data.participants.size() <= 12
         && request.resource.data.participants[0] == actor()
         && request.resource.data.ringing is list
         && request.resource.data.participants.hasAll(request.resource.data.ringing)
@@ -1532,7 +1532,7 @@ service cloud.firestore {
             && callMemberJoined(callId)
             && resource.data.status in ['calling', 'connected']
             && request.resource.data.participants.hasAll(resource.data.get('participants', []))
-            && request.resource.data.participants.size() <= 6
+            && request.resource.data.participants.size() <= 12
             && request.resource.data.participants.hasAll(request.resource.data.ringing)
             && !request.resource.data.ringing.hasAny([actor()])
           )
@@ -2083,9 +2083,39 @@ service cloud.firestore {
     }
 
     // Published website version. An open app listens to appConfig/web so it can load a new release within seconds.
+    // Live Rooms. Private rooms can only be read by the accounts listed in "invited" (the host is always listed).
+    match /liveRooms/{roomId} {
+      allow read: if signedIn() && (resource.data.visibility == 'public' || actor() in resource.data.invited || adminStaff());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['hostId', 'title', 'description', 'category', 'visibility', 'status', 'invited', 'listenerCount', 'createdAt', 'lastSeen'])
+        && request.resource.data.hostId == actor()
+        && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 60
+        && request.resource.data.description is string && request.resource.data.description.size() <= 300
+        && request.resource.data.category is string && request.resource.data.category.size() <= 40
+        && request.resource.data.visibility in ['public', 'private']
+        && request.resource.data.status == 'live'
+        && request.resource.data.invited is list && actor() in request.resource.data.invited && request.resource.data.invited.size() <= 100
+        && request.resource.data.listenerCount == 0
+        && request.resource.data.createdAt == request.time && request.resource.data.lastSeen == request.time;
+      allow update: if signedIn() && resource.data.status == 'live' && (
+        (resource.data.hostId == actor()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invited', 'status', 'endedAt', 'lastSeen', 'listenerCount'])
+          && actor() in request.resource.data.invited && request.resource.data.invited.size() <= 100
+          && request.resource.data.listenerCount is int && request.resource.data.status in ['live', 'ended'])
+        || (adminStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'endedAt'])
+          && request.resource.data.status == 'ended'));
+      allow delete: if false;
+    }
+
     // Signed-in users can only read it; you change "version" in the Firebase console (the console is not limited by rules).
     match /appConfig/{docId} {
       allow read: if signedIn();
+      // Live Rooms limits, managed by the NetChat administration team
+      allow create, update: if docId == 'liveRooms' && adminStaff()
+        && request.resource.data.keys().hasOnly(['enabled', 'maxListeners', 'maxMinutes'])
+        && request.resource.data.enabled is bool
+        && request.resource.data.maxListeners is int && request.resource.data.maxListeners >= 1 && request.resource.data.maxListeners <= 1000
+        && request.resource.data.maxMinutes is int && request.resource.data.maxMinutes >= 5 && request.resource.data.maxMinutes <= 720;
       allow create, update: if docId == 'web' && adminStaff()
         && request.resource.data.keys().hasOnly(['version', 'updatedAt', 'updatedBy'])
         && request.resource.data.version is string
