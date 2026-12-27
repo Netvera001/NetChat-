@@ -47,12 +47,16 @@ async function livekit(env, method, body) {   // LiveKit's server API: create or
 }
 
 const MAX_SPEAKERS = 8;
-async function setSpeaker(env, room, host, user, target, allow) {   // only the host can give the mic; anyone can hand theirs back
+async function setSpeaker(env, room, host, user, target, allow, remove = false) {   // only the host can give the mic; anyone can hand theirs back
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(target || "")) return reply({ error: "Bad request" }, 400);
   if (!host && (allow || target !== user.sub)) return reply({ error: "Only the host can do that" }, 403);
   const name = room, now = Math.floor(Date.now() / 1000);
   const admin = await sign({ iss: env.LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60, video: { roomAdmin: true, room: name } }, env.LIVEKIT_API_SECRET);
   const call = (method, body) => fetch(`${env.LIVEKIT_URL.replace(/^ws/, "http").replace(/\/+$/, "")}/twirp/livekit.RoomService/${method}`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (remove) {
+    const gone = await call("RemoveParticipant", { room: name, identity: target });
+    return gone.ok || gone.status === 404 ? reply({ ok: true }) : reply({ error: explain(gone.status) }, 502);
+  }
   if (allow) {
     const res = await call("ListParticipants", { room: name });
     const people = res.ok ? (await res.json()).participants || [] : [];
@@ -72,7 +76,16 @@ async function liveRoom(path, roomId, token, user, env, body) {
     await livekit(env, "DeleteRoom", { room: name });        // disconnects everyone
     return reply({ ok: true });
   }
-  if (path === "/speaker") return setSpeaker(env, name, host, user, body.uid, body.allow === true);
+  const uids = (f) => (f?.arrayValue?.values || []).map((v) => v.stringValue);
+  const mods = uids(room.mods), mod = mods.includes(user.sub);
+  if (path === "/speaker" || path === "/moderate") {
+    const target = body.uid;
+    if (mod && !host && target !== user.sub && (target === room.hostId?.stringValue || mods.includes(target))) return reply({ error: "Moderators can’t act on the host or other moderators" }, 403);
+    if (path === "/moderate" && !host && !mod) return reply({ error: "Only the host or a moderator can do that" }, 403);
+    return setSpeaker(env, name, host || mod, user, target, body.allow === true, path === "/moderate" && target !== user.sub);
+  }
+  if (!host && uids(room.banned).includes(user.sub)) return reply({ error: "You were removed from this room" }, 403);
+  if (!host && !mod && room.locked?.booleanValue) return reply({ error: "The host has locked this room" }, 403);
   const config = await read("appConfig/liveRooms", token);
   const limits = { enabled: config?.enabled?.booleanValue ?? DEFAULT_LIMITS.enabled, maxListeners: num(config?.maxListeners, DEFAULT_LIMITS.maxListeners), maxMinutes: num(config?.maxMinutes, DEFAULT_LIMITS.maxMinutes) };
   if (!limits.enabled) return reply({ error: "Live Rooms are switched off at the moment" }, 403);
@@ -85,7 +98,7 @@ async function liveRoom(path, roomId, token, user, env, body) {
   }
   const profile = await read(`user/${user.sub}`, token);
   const now = Math.floor(Date.now() / 1000);
-  const pass = await sign({ iss: env.LIVEKIT_API_KEY, sub: user.sub, nbf: now - 10, exp: now + left,
+  const pass = await sign({ iss: env.LIVEKIT_API_KEY, sub: user.sub, nbf: now - 10, exp: now + Math.min(left, 120),
     name: (profile?.userFullname?.stringValue || "NetChat user").slice(0, 60),
     video: { room: name, roomJoin: true, canSubscribe: true, canPublish: host, canPublishData: false, ...(host ? { canPublishSources: ["microphone"] } : {}) } }, env.LIVEKIT_API_SECRET);
   return reply({ url: env.LIVEKIT_URL.trim(), token: pass, host, maxMinutes: limits.maxMinutes });
@@ -98,7 +111,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     // Health check: says only whether each secret exists, never its value.
     if (request.method === "GET") return reply({ ok: true, url: !!env.LIVEKIT_URL, key: !!env.LIVEKIT_API_KEY, secret: !!env.LIVEKIT_API_SECRET, livekit: await check(env) });
-    if (request.method !== "POST" || !["/token", "/room", "/room-end", "/speaker"].includes(pathname)) return reply({ error: "Not found" }, 404);
+    if (request.method !== "POST" || !["/token", "/room", "/room-end", "/speaker", "/moderate"].includes(pathname)) return reply({ error: "Not found" }, 404);
     try {
       const token = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
       const body = await request.json();

@@ -2083,6 +2083,18 @@ service cloud.firestore {
     }
 
     // Published website version. An open app listens to appConfig/web so it can load a new release within seconds.
+    match /liveReports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['roomId', 'reporterId', 'targetUid', 'message', 'reason', 'status', 'createdAt'])
+        && request.resource.data.reporterId == actor() && request.resource.data.status == 'open' && request.resource.data.createdAt == request.time
+        && request.resource.data.reason is string && request.resource.data.reason.size() <= 300
+        && request.resource.data.message is string && request.resource.data.message.size() <= 300
+        && exists(/databases/$(database)/documents/liveRooms/$(request.resource.data.roomId));
+      allow read: if adminStaff();
+      allow update: if adminStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
     // Live Rooms. Private rooms can only be read by the accounts listed in "invited" (the host is always listed).
     match /liveRooms/{roomId} {
       allow read: if signedIn() && (resource.data.visibility == 'public' || actor() in resource.data.invited || adminStaff());
@@ -2099,22 +2111,25 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time && request.resource.data.lastSeen == request.time;
       allow update: if signedIn() && resource.data.status == 'live' && (
         (resource.data.hostId == actor()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invited', 'status', 'endedAt', 'lastSeen', 'listenerCount', 'chatOn', 'handsOn'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invited', 'status', 'endedAt', 'lastSeen', 'listenerCount', 'chatOn', 'handsOn', 'banned', 'mods', 'locked'])
           && actor() in request.resource.data.invited && request.resource.data.invited.size() <= 100
           && request.resource.data.listenerCount is int && request.resource.data.status in ['live', 'ended'])
+        || (actor() in resource.data.get('mods', []) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['banned'])
+          && !(resource.data.hostId in request.resource.data.banned))
         || (adminStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'endedAt'])
           && request.resource.data.status == 'ended'));
       allow delete: if false;
 
       function parent() { return get(/databases/$(database)/documents/liveRooms/$(roomId)).data; }
-      function inRoom() { return signedIn() && (parent().visibility == 'public' || actor() in parent().invited); }
+      function inRoom() { return signedIn() && (parent().visibility == 'public' || actor() in parent().invited) && !(actor() in parent().get('banned', [])); }
+      function staff() { return parent().hostId == actor() || actor() in parent().get('mods', []); }
 
       // raised hands: you manage your own, the host sees and clears all
       match /requests/{uid} {
-        allow read: if signedIn() && (actor() == uid || parent().hostId == actor());
+        allow read: if signedIn() && (actor() == uid || staff());
         allow create: if inRoom() && actor() == uid && parent().status == 'live' && parent().get('handsOn', true)
           && request.resource.data.keys().hasOnly(['createdAt']) && request.resource.data.createdAt == request.time;
-        allow delete: if signedIn() && (actor() == uid || parent().hostId == actor());
+        allow delete: if signedIn() && (actor() == uid || staff());
       }
       // chat and reactions
       match /messages/{messageId} {
@@ -2125,7 +2140,7 @@ service cloud.firestore {
           && request.resource.data.uid == actor() && request.resource.data.kind in ['chat', 'react']
           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= (request.resource.data.kind == 'chat' ? 300 : 8)
           && request.resource.data.createdAt == request.time;
-        allow delete: if signedIn() && (resource.data.uid == actor() || parent().hostId == actor() || adminStaff());
+        allow delete: if signedIn() && (resource.data.uid == actor() || staff() || adminStaff());
       }
     }
 

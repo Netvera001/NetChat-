@@ -198,7 +198,9 @@ async function join(id) {
     if (live !== s) return room.disconnect();
     watchers.push(onSnapshot(doc(db(), "liveRooms", id), on((d) => {
       if (!d.exists() || d.data().status !== "live") return end("The host ended the room.", false);
-      s.data = d.data({ serverTimestamps: "estimate" }); renderRoom();
+      s.data = d.data({ serverTimestamps: "estimate" });
+      if (!s.host && (s.data.banned || []).includes(me())) return end("You were removed from this room.", false);
+      watchHands(s); renderRoom();
     }), on(() => end("You no longer have access to this room.", false))));
     watchRoom(s); screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
     changed();
@@ -225,6 +227,59 @@ function tick() {
   const el = root?.querySelector("#nlTime"); if (el) el.textContent = duration(s);
 }
 const duration = (s) => { const t = Math.max(0, Math.floor((Date.now() - ms(s.data.createdAt)) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+/* ---------- safety: moderators, remove, ban, reports ---------- */
+const isMod = (s, uid = me()) => (s.data.mods || []).includes(uid);
+const staff = (s) => s.host || isMod(s);
+const roomDoc = (s) => doc(db(), "liveRooms", s.id);
+function sheet(title, html) {
+  root.querySelector(".nl-sheet")?.remove();
+  const el = document.createElement("div"); el.className = "nl-sheet";
+  el.innerHTML = `<h3>${esc(title)}</h3><div class="nl-sheet-list">${html}</div><button class="nl-plain wide" data-act="close-sheet">Close</button>`;
+  root.appendChild(el);
+}
+async function personSheet(uid) {
+  const s = live, p = await profile(uid); if (live !== s) return;
+  const person = s.room.remoteParticipants.get(uid), b = (act, ic, label) => `<button class="nl-action" data-mod="${act}" data-uid="${esc(uid)}">${icon(ic)} ${label}</button>`;
+  const mayAct = uid !== s.data.hostId && (s.host || (isMod(s) && !isMod(s, uid)));
+  sheet(p.name, (mayAct ? (person && canSpeak(person) ? b("mute", "mic_off", "Move to listeners") : "") + b("remove", "person_remove", "Remove from room") + b("ban", "block", "Ban from this room") : "")
+    + (s.host ? b("mod", "shield", isMod(s, uid) ? "Remove as moderator" : "Make moderator") : "") + b("report", "flag", "Report"));
+}
+function reportSheet(targetUid, message = "") {
+  sheet(targetUid ? "Report this person" : "Report this room", ["Abuse or bullying", "Hate speech", "Sexual content", "Scam or spam", "Something else"]
+    .map((why) => `<button class="nl-action" data-reason="${why}" data-uid="${esc(targetUid)}" data-message="${esc(message)}">${why}</button>`).join(""));
+}
+async function safetyAction(b) {
+  const s = live; if (!s) return;
+  const { mod, uid, reason } = b.dataset;
+  root.querySelector(".nl-sheet")?.remove();
+  try {
+    if (reason) {
+      await addDoc(collection(db(), "liveReports"), { roomId: s.id, reporterId: me(), targetUid: uid, message: (b.dataset.message || "").slice(0, 300), reason, status: "open", createdAt: serverTimestamp() });
+      toast("Report sent to the NetChat team.");
+    } else if (mod === "report") reportSheet(uid);
+    else if (mod === "mute") await api("/speaker", s.id, { uid, allow: false });
+    else if (mod === "remove") { await api("/moderate", s.id, { uid }); toast("Removed from the room."); }
+    else if (mod === "ban") { await updateDoc(roomDoc(s), { banned: arrayUnion(uid) }); await api("/moderate", s.id, { uid }); toast("Banned from this room."); }
+    else if (mod === "mod") {
+      const has = isMod(s, uid), list = (s.data.mods || []).filter((x) => x !== uid);
+      if (!has && list.length >= 5) return toast("A room can have 5 moderators.");
+      await updateDoc(roomDoc(s), { mods: has ? list : [...list, uid] }); toast(has ? "Moderator removed." : "Moderator added.");
+    }
+  } catch (e) { console.warn("Live Rooms", e); toast(/permission/i.test(`${e.code} ${e.message}`) ? "Not allowed by the database. Publish the newest Firebase rules." : e.message || "That didn’t work."); }
+}
+/* the host and moderators see raised hands; started again if I become a moderator */
+function watchHands(s) {
+  if (!staff(s)) { s.stopHands?.(); s.stopHands = null; s.hands = []; return; }
+  if (s.stopHands) return;
+  s.stopHands = onSnapshot(collection(db(), "liveRooms", s.id, "requests"), (snap) => {
+    if (live !== s) return;
+    const next = snap.docs.map((d) => d.id);
+    if (next.some((u) => !(s.hands || []).includes(u))) toast("Someone raised their hand.");
+    s.hands = next; renderRoom();
+  }, (e) => console.warn("Live Rooms hands", e));
+  watchers.push(s.stopHands);
+}
+
 /* ---------- room screen: the frame is built once, so typing and scrolling survive updates ---------- */
 const canSpeak = (p) => !!p?.permissions?.canPublish;
 function frame(s) {
@@ -255,15 +310,15 @@ async function renderRoom() {
   const host = all.find((x) => x.uid === s.data.hostId), others = all.filter((x) => x.uid !== s.data.hostId);
   const speakers = others.filter((x) => canSpeak(x.p)), audience = others.filter((x) => !canSpeak(x.p));
   const micOn = !!host?.p.isMicrophoneEnabled;
-  const person = (x) => `<div class="${s.speaking.has(x.uid) ? "talking" : ""}">${avatar(info.get(x.uid))}<small>${esc(info.get(x.uid).name)}</small></div>`;
+  const person = (x) => `<div ${x.uid === me() ? "" : `data-person="${esc(x.uid)}"`}>${avatar(info.get(x.uid))}<small>${isMod(s, x.uid) ? "🛡️ " : ""}${esc(info.get(x.uid).name)}</small></div>`;
   put("nlTop", `<div class="nl-card-top"><h3 class="nl-title">${esc(s.data.title)}</h3><p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"}</p>
     ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}</div>
     ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}`);
-  put("nlHands", hands.length && s.host ? `<h4>Raised hands (${hands.length})</h4>` + hands.map((h) => `<div class="nl-person">${avatar(h)}<span>${esc(h.name)}</span>
+  put("nlHands", hands.length && staff(s) ? `<h4>Raised hands (${hands.length})</h4>` + hands.map((h) => `<div class="nl-person">${avatar(h)}<span>${esc(h.name)}</span>
       <button class="nl-primary" data-approve="${esc(h.u)}">Approve</button><button class="nl-plain" data-reject="${esc(h.u)}">Reject</button></div>`).join("") : "");
-  const seat = (uid, p, role, mic, extra = "") => `<div class="nl-seat ${mic && s.speaking.has(uid) ? "talking" : ""}">${avatar(p)}<i>${icon(mic ? "mic" : "mic_off")}</i><b>${esc(p.name)}</b><small>${role}</small>${extra}</div>`;
-  put("nlPeople", `<div class="nl-stage">${seat(s.data.hostId, s.hostProfile, host ? "Host" : "Host · away", micOn)}${speakers.map((x) => seat(x.uid, info.get(x.uid), "Speaker", x.p.isMicrophoneEnabled,
-      s.host ? `<button class="nl-remove" data-unstage="${esc(x.uid)}">Remove</button>` : "")).join("")}</div>
+  const seat = (uid, p, role, mic, extra = "") => `<div ${uid === me() ? "" : `data-person="${esc(uid)}"`} class="nl-seat ${mic && s.speaking.has(uid) ? "talking" : ""}">${avatar(p)}<i>${icon(mic ? "mic" : "mic_off")}</i><b>${esc(p.name)}</b><small>${role}</small>${extra}</div>`;
+  put("nlPeople", `<div class="nl-stage">${seat(s.data.hostId, s.hostProfile, host ? "Host" : "Host · away", micOn)}${speakers.map((x) => seat(x.uid, info.get(x.uid), isMod(s, x.uid) ? "Moderator" : "Speaker", x.p.isMicrophoneEnabled,
+      staff(s) ? `<button class="nl-remove" data-unstage="${esc(x.uid)}">Remove</button>` : "")).join("")}</div>
     <h4>Listeners (${audience.length})</h4><div class="nl-row">${audience.map(person).join("") || `<p class="nl-meta">No listeners yet.</p>`}</div>`);
   const btn = (act, ic, label, cls = "") => `<button class="${cls}" data-act="${act}">${icon(ic)}<span>${label}</span></button>`;
   const speaking = s.host || canSpeak(local), share = s.data.visibility === "public" ? btn("share", "share", "Share") : "";
@@ -271,15 +326,16 @@ async function renderRoom() {
     : s.data.handsOn !== false ? btn("hand", "back_hand", s.raised ? "Lower hand" : "Raise hand", s.raised ? "on" : "") : "";
   const extras = (s.host ? btn("chat", chatOn ? "chat" : "speaker_notes_off", chatOn ? "Turn chat off" : "Turn chat on") + btn("hands", "back_hand", s.data.handsOn === false ? "Allow raised hands" : "Stop raised hands")
       + (s.data.visibility === "private" ? btn("invite", "person_add", "Invite people") : share) : speaking ? btn("unstage", "arrow_downward", "Leave stage") + share : "");
-  put("nlBar", (s.room.canPlaybackAudio === false ? btn("hear", "volume_up", "Hear", "on") : "") + btn("emoji", "add_reaction", "React") + main + (extras ? btn("more", "more_horiz", "More") : share));
-  put("nlMore", extras);
+  put("nlBar", (s.room.canPlaybackAudio === false ? btn("hear", "volume_up", "Hear", "on") : "") + btn("emoji", "add_reaction", "React") + main + btn("more", "more_horiz", "More"));
+  const safety = (s.host ? btn("lock", s.data.locked ? "lock_open" : "lock", s.data.locked ? "Unlock room" : "Lock room") : btn("report-room", "flag", "Report room"));
+  put("nlMore", extras + safety);
   const say = root.querySelector(".nl-say input"); say.disabled = !chatOn; say.placeholder = chatOn ? "Say something" : "The host turned chat off";
 }
 async function drawChat(s) {
   const list = (s.messages || []).filter((m) => m.kind === "chat").slice(-50);
   const rows = await Promise.all(list.map(async (m) => {
     const p = await profile(m.uid), time = new Date(ms(m.createdAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return `<div class="nl-msg">${avatar(p)}<div><small>${esc(p.name)} · ${time}</small><p>${esc(m.text)}</p></div>${s.host || m.uid === me() ? `<button class="nl-plain" data-del="${esc(m.id)}" aria-label="Delete message">${icon("delete")}</button>` : ""}</div>`;
+    return `<div class="nl-msg">${avatar(p)}<div><small>${esc(p.name)} · ${time}</small><p>${esc(m.text)}</p></div>${m.uid !== me() ? `<button class="nl-plain" data-flag="${esc(m.id)}" aria-label="Report message">${icon("flag")}</button>` : ""}${staff(s) || m.uid === me() ? `<button class="nl-plain" data-del="${esc(m.id)}" aria-label="Delete message">${icon("delete")}</button>` : ""}</div>`;
   }));
   if (live !== s) return;
   const body = root.querySelector("#nlRoom"), atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 80;
@@ -301,13 +357,8 @@ function watchRoom(s) {
     s.messages.forEach((m) => { if (!seen.has(m.id) && !first && m.kind === "react" && REACTIONS.includes(m.text)) burst(m.text); seen.add(m.id); });
     first = false; drawChat(s);
   }, (e) => console.warn("Live Rooms chat", e)));
-  if (s.host) watchers.push(onSnapshot(collection(db(), "liveRooms", s.id, "requests"), (snap) => {
-    if (live !== s) return;
-    const next = snap.docs.map((d) => d.id);
-    if (next.some((u) => !(s.hands || []).includes(u))) toast("Someone raised their hand.");
-    s.hands = next; renderRoom();
-  }, (e) => console.warn("Live Rooms hands", e)));
-  else watchers.push(onSnapshot(doc(db(), "liveRooms", s.id, "requests", me()), (d) => {
+  watchHands(s);
+  if (!s.host) watchers.push(onSnapshot(doc(db(), "liveRooms", s.id, "requests", me()), (d) => {
     if (live !== s) return;
     const was = s.raised; s.raised = d.exists(); renderRoom();
     if (was && !s.raised && !s.lowered) setTimeout(() => { if (live === s && !canSpeak(s.room.localParticipant)) toast("The host didn’t approve your request this time."); }, 3000);
@@ -389,8 +440,14 @@ async function share() {
 document.addEventListener("click", (e) => {
   if (e.target.closest("#liveRoomsBtn")) return enter();
   if (!root || !root.contains(e.target)) return;
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button");
+  if (!b) { const who = e.target.closest("[data-person]"); if (who && live) personSheet(who.dataset.person); return; }
   if (b.closest(".nl-say")) return;
+  if (b.dataset.act === "close-sheet") return void b.closest(".nl-sheet").remove();
+  if (live && (b.dataset.mod || b.dataset.reason)) return void safetyAction(b);
+  if (live && b.dataset.flag) { const m = live.messages.find((x) => x.id === b.dataset.flag); return m && reportSheet(m.uid, m.text); }
+  if (live && b.dataset.act === "report-room") { root.querySelector("#nlMore").hidden = true; return reportSheet(""); }
+  if (live && b.dataset.act === "lock") { root.querySelector("#nlMore").hidden = true; return void updateDoc(roomDoc(live), { locked: !live.data.locked }).catch(() => toast("Publish the newest Firebase rules first.")); }
   if (live && (b.dataset.act === "emoji" || b.dataset.act === "more")) {
     const open = root.querySelector(b.dataset.act === "emoji" ? "#nlEmoji" : "#nlMore"), show = open.hidden;
     root.querySelectorAll(".nl-pop, .nl-menu").forEach((el) => { el.hidden = true; }); open.hidden = !show; return;

@@ -12,6 +12,7 @@ export async function render(view) {
     <button class="btn primary" id="lvSave" disabled>Save changes</button>
   </section>`;
   roomLimits(view);
+  roomSafety(view);
   const on = $("#lvOn", view), msg = $("#lvMsg", view), note = $("#lvNote", view), save = $("#lvSave", view);
   let loaded = false;
   lazyListener(F.onSnapshot(ref, (s) => {
@@ -72,5 +73,36 @@ function roomLimits(view) {
       toast("Room limits saved.");
     } catch (e) { toast(friendlyError(e, "save the room limits"), "err"); }
     save.disabled = false;
+  };
+}
+
+/* Live Rooms safety: rooms that are live now, and reports from users. */
+function roomSafety(view) {
+  view.insertAdjacentHTML("beforeend", `<section class="glass upd"><h3>Live rooms now</h3><div id="lrRooms"><p class="mute">Loading…</p></div></section>
+    <section class="glass upd"><h3>Room reports</h3><div id="lrReports"><p class="mute">Loading…</p></div></section>`);
+  const fail = (what) => (e) => toast(friendlyError(e, what), "err");
+  lazyListener(F.onSnapshot(F.query(F.collection(db, "liveRooms"), F.where("status", "==", "live")), (snap) => {
+    const fresh = snap.docs.filter((d) => Date.now() - (d.data().lastSeen?.toMillis?.() || 0) < 90000);
+    $("#lrRooms", view).innerHTML = fresh.map((d) => `<p><b>${esc(d.data().title)}</b> · ${esc(d.data().visibility)} · ${Number(d.data().listenerCount) || 0} listening
+      <button class="btn" data-end="${esc(d.id)}">End room</button></p>`).join("") || `<p class="mute">No room is live.</p>`;
+  }, fail("list live rooms")));
+  lazyListener(F.onSnapshot(F.query(F.collection(db, "liveReports"), F.where("status", "==", "open")), (snap) => {
+    $("#lrReports", view).innerHTML = snap.docs.map((d) => { const r = d.data(); return `<p><b>${esc(r.reason)}</b>${r.message ? ` — “${esc(r.message)}”` : ""}<br>
+      <small class="mute">Room ${esc(r.roomId)}${r.targetUid ? ` · user ${esc(r.targetUid)}` : ""} · reporter ${esc(r.reporterId)}</small><br>
+      <button class="btn" data-end="${esc(r.roomId)}">End room</button> <button class="btn" data-done="${esc(d.id)}">Mark resolved</button></p>`; }).join("") || `<p class="mute">No open reports.</p>`;
+  }, fail("list room reports")));
+  view.onclick = async (e) => {
+    const b = e.target.closest("[data-end], [data-done]"); if (!b) return;
+    const ending = !!b.dataset.end;
+    if (ending && !(await confirmDialog({ title: "End this room?", body: "<p>Everyone in it is disconnected.</p>", confirmLabel: "End room", danger: true })).ok) return;
+    try {
+      const batch = F.writeBatch(db), id = b.dataset.end || b.dataset.done;
+      if (ending) batch.update(F.doc(db, "liveRooms", id), { status: "ended", endedAt: F.serverTimestamp() });
+      else batch.update(F.doc(db, "liveReports", id), { status: "resolved" });
+      auditInBatch(batch, ending ? "live_room_ended" : "live_report_resolved", id, "", {}, ending ? "liveRooms" : "liveReports");
+      await batch.commit();
+      if (ending) fetch("https://netchat-calls.netchat37.workers.dev/room-end", { method: "POST", headers: { Authorization: "Bearer " + await S.user.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify({ roomId: id }) }).catch(() => {});
+      toast(ending ? "Room ended." : "Report resolved.");
+    } catch (err) { toast(friendlyError(err, "do that"), "err"); }
   };
 }

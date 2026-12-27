@@ -114,3 +114,7 @@
 .nl-menu { display: flex; flex-direction: column; min-width: 220px; padding: 6px; }
 #ncLive .nl-menu button { display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; border-radius: 12px; }
 #ncLive .nl-toast, .nl-toast { bottom: 90px; }
+
+/* stage 3: safety */
+#ncLive .nl-action { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 8px; text-align: left; border-bottom: 1px solid #222b3d; }
+[data-person] { cursor: pointer; }
