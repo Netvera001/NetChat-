@@ -60,6 +60,7 @@ async function enter() {
 
 /* keep the screen on while in a room; the phone releases this whenever the app is hidden */
 let wake = null;
+const screenOn = (on) => { try { window.NetChatPushNative?.setKeepScreenOn?.(on); } catch { /* older app */ } };
 async function keepAwake() {
   try {
     if (!live || (wake && !wake.released) || document.visibilityState !== "visible") return;
@@ -67,7 +68,7 @@ async function keepAwake() {
     if (live) wake = lock; else lock?.release();
   } catch { /* not supported, or refused by battery saver */ }
 }
-function letSleep() { wake?.release().catch(() => {}); wake = null; }
+function letSleep() { screenOn(false); wake?.release().catch(() => {}); wake = null; }
 document.addEventListener("visibilitychange", keepAwake);
 
 /* ---------- discovery ---------- */
@@ -194,7 +195,7 @@ async function join(id) {
       if (!d.exists() || d.data().status !== "live") return end("The host ended the room.", false);
       s.data = d.data({ serverTimestamps: "estimate" }); renderRoom();
     }), on(() => end("You no longer have access to this room.", false))));
-    keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
+    screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
     changed();
   } catch (e) {
     console.warn("Live Rooms: join failed", e);

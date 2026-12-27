@@ -716,8 +716,8 @@ async function destroy(message, opts = {}) {
 window.addEventListener("pagehide", () => { if (S && !S.leaving) { try { setDoc(memberRef(S.id, S.myUid), { state: "left", updatedAt: serverTimestamp() }, { merge: true }); } catch { /* */ } } });
 
 /* ---------- screen wake lock (keeps the call alive while the screen is on) ---------- */
-async function requestWake() { try { wakeLock = await navigator.wakeLock?.request("screen"); } catch { /* not supported or denied */ } }
-function releaseWake() { try { wakeLock?.release(); } catch { /* */ } wakeLock = null; }
+async function requestWake() { try { window.NetChatPushNative?.setKeepScreenOn?.(true); } catch { /* older app */ } try { wakeLock = await navigator.wakeLock?.request("screen"); } catch { /* not supported or denied */ } }
+function releaseWake() { try { window.NetChatPushNative?.setKeepScreenOn?.(false); } catch { /* older app */ } try { wakeLock?.release(); } catch { /* */ } wakeLock = null; }
 document.addEventListener("visibilitychange", async () => {
   if (!S || document.hidden) return;
   requestWake();

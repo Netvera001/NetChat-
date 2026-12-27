@@ -156,11 +156,30 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // First launch: ask once for everything calls, rooms and alerts need.
+    private val startupPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+
+    private fun requestStartupPermissions() {
+        val prefs = getSharedPreferences("netchat_startup", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_permissions", false)) return
+
+        val wanted = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+
+        val missing = wanted.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        prefs.edit().putBoolean("asked_permissions", true).apply()
+        if (missing.isNotEmpty()) startupPermissionLauncher.launch(missing.toTypedArray())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
         setContentView(webView)
+        if (savedInstanceState == null) requestStartupPermissions()
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -245,6 +264,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 super.onPageStarted(view, url, favicon)
                 trustedPage = isNetChatPage(url)
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 injectShare(view, url)
             }
 
@@ -570,6 +590,16 @@ class MainActivity : ComponentActivity() {
             NetChatPush.setActiveUid(applicationContext, null)
             // Nothing meant for the previous account may stay in the notification shade.
             NetChatPush.cancelAll(applicationContext)
+        }
+
+        /** Live Rooms and calls: stop the screen timing out while one is open. */
+        @JavascriptInterface
+        fun setKeepScreenOn(on: Boolean) {
+            if (!trustedPage) return
+            runOnUiThread {
+                val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                if (on) window.addFlags(flag) else window.clearFlags(flag)
+            }
         }
 
         @JavascriptInterface
