@@ -33,7 +33,7 @@ function view(html) {
   if (!root) { root = document.createElement("section"); root.id = "ncLive"; root.setAttribute("aria-label", "Live Rooms"); document.body.appendChild(root); }
   root.hidden = false; root.innerHTML = html;
 }
-const header = (title, extra = "") => `<header class="nl-head"><button class="nl-icon" data-act="back" aria-label="Back">${icon("arrow_back")}</button><h2>${title}</h2>${extra}</header>`;
+const header = (title, extra = "") => `<div class="nl-head"><button class="nl-icon" data-act="back" aria-label="Back">${icon("arrow_back")}</button><h2>${title}</h2>${extra}</div>`;
 function stopWatching() { watchers.forEach((u) => u()); watchers = []; clearInterval(listTimer); }
 function close() { stopWatching(); if (root) root.hidden = true; }
 
@@ -207,12 +207,12 @@ async function stageDraw(s) {
       <small>${icon(micOn ? "mic" : "mic_off")} Host${hostThere ? "" : " · not connected"}</small></div>
     <h4>Listeners (${listenerTotal(s)})</h4>
     <div class="nl-grid">${people.map((p) => `<div>${avatar(p)}<small>${esc(p.name)}</small></div>`).join("")}</div></div>
-    <footer class="nl-bar">
+    <div class="nl-bar">
       ${s.room.canPlaybackAudio === false ? `<button class="nl-primary" data-act="hear">${icon("volume_up")} Tap to hear</button>` : ""}
       ${s.host ? `<button data-act="mic">${icon(micOn ? "mic" : "mic_off")}<span>${micOn ? "Mute" : "Unmute"}</span></button>` : ""}
       ${s.host && s.data.visibility === "private" ? `<button data-act="invite">${icon("person_add")}<span>Invite</span></button>` : ""}
       ${s.data.visibility === "public" ? `<button data-act="share">${icon("share")}<span>Share</span></button>` : ""}
-      <button class="danger" data-act="leave">${icon("logout")}<span>${s.host ? "End room" : "Leave"}</span></button></footer>`);
+      <button class="danger" data-act="leave">${icon("logout")}<span>${s.host ? "End room" : "Leave"}</span></button></div>`);
 }
 /* leave (listener) or end (host). Always releases the microphone and removes audio players. */
 async function end(message, tellServer = true) {

@@ -44,3 +44,8 @@
 .nl-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 75%; display: flex; flex-direction: column; padding: 16px; background: #111724; border-radius: 22px 22px 0 0; border-top: 1px solid #263044; }
 .nl-sheet-list { overflow-y: auto; min-height: 0; }
 .nl-toast { position: fixed; z-index: 9100; left: 50%; bottom: 110px; transform: translateX(-50%); max-width: calc(100% - 32px); width: max-content; padding: 11px 16px; border-radius: 14px; background: #1b2334; color: #fff; border: 1px solid #00e5ff55; text-align: center; font: 14px system-ui, sans-serif; }
+
+/* keep the app's page-wide styles from moving or stretching anything in the room */
+#ncLive .nl-head, #ncLive .nl-bar { position: static; inset: auto; flex: none; flex-direction: row; margin: 0; width: 100%; height: auto; transform: none; }
+#ncLive .nl-bar { order: 2; }
+#ncLive .nl-bar > button { flex: 0 1 auto; width: auto; margin: 0; }
