@@ -2099,12 +2099,34 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time && request.resource.data.lastSeen == request.time;
       allow update: if signedIn() && resource.data.status == 'live' && (
         (resource.data.hostId == actor()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invited', 'status', 'endedAt', 'lastSeen', 'listenerCount'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invited', 'status', 'endedAt', 'lastSeen', 'listenerCount', 'chatOn', 'handsOn'])
           && actor() in request.resource.data.invited && request.resource.data.invited.size() <= 100
           && request.resource.data.listenerCount is int && request.resource.data.status in ['live', 'ended'])
         || (adminStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'endedAt'])
           && request.resource.data.status == 'ended'));
       allow delete: if false;
+
+      function parent() { return get(/databases/$(database)/documents/liveRooms/$(roomId)).data; }
+      function inRoom() { return signedIn() && (parent().visibility == 'public' || actor() in parent().invited); }
+
+      // raised hands: you manage your own, the host sees and clears all
+      match /requests/{uid} {
+        allow read: if signedIn() && (actor() == uid || parent().hostId == actor());
+        allow create: if inRoom() && actor() == uid && parent().status == 'live' && parent().get('handsOn', true)
+          && request.resource.data.keys().hasOnly(['createdAt']) && request.resource.data.createdAt == request.time;
+        allow delete: if signedIn() && (actor() == uid || parent().hostId == actor());
+      }
+      // chat and reactions
+      match /messages/{messageId} {
+        allow read: if inRoom() || adminStaff();
+        allow create: if inRoom() && parent().status == 'live'
+          && (request.resource.data.kind == 'react' || parent().get('chatOn', true))
+          && request.resource.data.keys().hasOnly(['uid', 'kind', 'text', 'createdAt'])
+          && request.resource.data.uid == actor() && request.resource.data.kind in ['chat', 'react']
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= (request.resource.data.kind == 'chat' ? 300 : 8)
+          && request.resource.data.createdAt == request.time;
+        allow delete: if signedIn() && (resource.data.uid == actor() || parent().hostId == actor() || adminStaff());
+      }
     }
 
     // Signed-in users can only read it; you change "version" in the Firebase console (the console is not limited by rules).
