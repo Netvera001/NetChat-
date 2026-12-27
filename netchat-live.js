@@ -228,11 +228,12 @@ const duration = (s) => { const t = Math.max(0, Math.floor((Date.now() - ms(s.da
 /* ---------- room screen: the frame is built once, so typing and scrolling survive updates ---------- */
 const canSpeak = (p) => !!p?.permissions?.canPublish;
 function frame(s) {
-  view(`${header("Live Room", `<em class="nl-live">LIVE</em>`)}<div class="nl-body" id="nlRoom" data-room-id="${esc(s.id)}"><div id="nlTop"></div>
-    <div id="nlHands"></div><div id="nlPeople"></div><h4>Chat</h4><div id="nlChat"></div></div>
-    <div class="nl-react">${REACTIONS.map((r) => `<button data-react="${r}" aria-label="React ${r}">${r}</button>`).join("")}</div>
-    <form class="nl-say"><input class="nl-input" name="text" maxlength="300" placeholder="Say something" autocomplete="off"><button class="nl-primary" aria-label="Send">${icon("send")}</button></form>
-    <div class="nl-bar" id="nlBar"></div>`);
+  view(`<div class="nl-head"><button class="nl-icon" data-act="back" aria-label="Back">${icon("expand_more")}</button><h2><em class="nl-live">LIVE</em> <span id="nlTime">${duration(s)}</span></h2>
+      <button class="nl-exit" data-act="leave">${icon("logout")} ${s.host ? "End room" : "Leave"}</button></div>
+    <div class="nl-body" id="nlRoom" data-room-id="${esc(s.id)}"><div id="nlTop"></div><div id="nlHands"></div><div id="nlPeople"></div><div id="nlChat"></div></div>
+    <div class="nl-pop" id="nlEmoji" hidden>${REACTIONS.map((r) => `<button data-react="${r}" aria-label="React ${r}">${r}</button>`).join("")}</div>
+    <div class="nl-menu" id="nlMore" hidden></div>
+    <div class="nl-dock"><form class="nl-say"><input name="text" maxlength="300" placeholder="Say something" autocomplete="off"><button aria-label="Send">${icon("send")}</button></form><div id="nlBar"></div></div>`);
   root.querySelector(".nl-say").onsubmit = (e) => {
     e.preventDefault(); const input = e.target.text, text = input.value.trim(); if (!text) return;
     input.value = ""; post("chat", text).catch(() => { input.value = text; toast("Couldn’t send the message."); });
@@ -255,26 +256,23 @@ async function renderRoom() {
   const speakers = others.filter((x) => canSpeak(x.p)), audience = others.filter((x) => !canSpeak(x.p));
   const micOn = !!host?.p.isMicrophoneEnabled;
   const person = (x) => `<div class="${s.speaking.has(x.uid) ? "talking" : ""}">${avatar(info.get(x.uid))}<small>${esc(info.get(x.uid).name)}</small></div>`;
-  put("nlTop", `<h3 class="nl-title">${esc(s.data.title)}</h3>
-    <p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"} · <span id="nlTime">${duration(s)}</span></p>
-    ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}
-    <div class="nl-host ${micOn && s.speaking.has(s.data.hostId) ? "talking" : ""}">${avatar(s.hostProfile)}<b>${esc(s.hostProfile.name)}</b>
-      <small>${icon(micOn ? "mic" : "mic_off")} Host${host ? "" : " · not connected"}</small></div>`);
+  put("nlTop", `<div class="nl-card-top"><h3 class="nl-title">${esc(s.data.title)}</h3><p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"}</p>
+    ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}</div>
+    ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}`);
   put("nlHands", hands.length && s.host ? `<h4>Raised hands (${hands.length})</h4>` + hands.map((h) => `<div class="nl-person">${avatar(h)}<span>${esc(h.name)}</span>
       <button class="nl-primary" data-approve="${esc(h.u)}">Approve</button><button class="nl-plain" data-reject="${esc(h.u)}">Reject</button></div>`).join("") : "");
-  put("nlPeople", (speakers.length ? `<h4>Speakers (${speakers.length})</h4><div class="nl-grid">${speakers.map((x) => `<div class="${s.speaking.has(x.uid) ? "talking" : ""}">${avatar(info.get(x.uid))}<small>${esc(info.get(x.uid).name)}</small>
-      <small>${icon(x.p.isMicrophoneEnabled ? "mic" : "mic_off")}</small>${s.host ? `<button class="nl-plain" data-unstage="${esc(x.uid)}">Remove</button>` : ""}</div>`).join("")}</div>` : "")
-    + `<h4>Listeners (${audience.length})</h4><div class="nl-grid">${audience.map(person).join("")}</div>`);
+  const seat = (uid, p, role, mic, extra = "") => `<div class="nl-seat ${mic && s.speaking.has(uid) ? "talking" : ""}">${avatar(p)}<i>${icon(mic ? "mic" : "mic_off")}</i><b>${esc(p.name)}</b><small>${role}</small>${extra}</div>`;
+  put("nlPeople", `<div class="nl-stage">${seat(s.data.hostId, s.hostProfile, host ? "Host" : "Host · away", micOn)}${speakers.map((x) => seat(x.uid, info.get(x.uid), "Speaker", x.p.isMicrophoneEnabled,
+      s.host ? `<button class="nl-remove" data-unstage="${esc(x.uid)}">Remove</button>` : "")).join("")}</div>
+    <h4>Listeners (${audience.length})</h4><div class="nl-row">${audience.map(person).join("") || `<p class="nl-meta">No listeners yet.</p>`}</div>`);
   const btn = (act, ic, label, cls = "") => `<button class="${cls}" data-act="${act}">${icon(ic)}<span>${label}</span></button>`;
-  const speaking = s.host || canSpeak(local);
-  put("nlBar", (s.room.canPlaybackAudio === false ? `<button class="nl-primary" data-act="hear">${icon("volume_up")} Tap to hear</button>` : "")
-    + (speaking ? btn("mic", local.isMicrophoneEnabled ? "mic" : "mic_off", local.isMicrophoneEnabled ? "Mute" : s.host ? "Start mic" : "Unmute") : "")
-    + (!s.host && speaking ? btn("unstage", "arrow_downward", "Leave stage") : "")
-    + (!speaking && s.data.handsOn !== false ? btn("hand", "back_hand", s.raised ? "Lower hand" : "Raise hand", s.raised ? "on" : "") : "")
-    + (s.host ? btn("chat", chatOn ? "chat" : "speaker_notes_off", chatOn ? "Chat on" : "Chat off") + btn("hands", "back_hand", s.data.handsOn === false ? "Hands off" : "Hands on") : "")
-    + (s.host && s.data.visibility === "private" ? btn("invite", "person_add", "Invite") : "")
-    + (s.data.visibility === "public" ? btn("share", "share", "Share") : "")
-    + btn("leave", "logout", s.host ? "End room" : "Leave", "danger"));
+  const speaking = s.host || canSpeak(local), share = s.data.visibility === "public" ? btn("share", "share", "Share") : "";
+  const main = speaking ? btn("mic", local.isMicrophoneEnabled ? "mic" : "mic_off", local.isMicrophoneEnabled ? "Mute" : s.host ? "Start mic" : "Unmute", local.isMicrophoneEnabled ? "on" : "")
+    : s.data.handsOn !== false ? btn("hand", "back_hand", s.raised ? "Lower hand" : "Raise hand", s.raised ? "on" : "") : "";
+  const extras = (s.host ? btn("chat", chatOn ? "chat" : "speaker_notes_off", chatOn ? "Turn chat off" : "Turn chat on") + btn("hands", "back_hand", s.data.handsOn === false ? "Allow raised hands" : "Stop raised hands")
+      + (s.data.visibility === "private" ? btn("invite", "person_add", "Invite people") : share) : speaking ? btn("unstage", "arrow_downward", "Leave stage") + share : "");
+  put("nlBar", (s.room.canPlaybackAudio === false ? btn("hear", "volume_up", "Hear", "on") : "") + btn("emoji", "add_reaction", "React") + main + (extras ? btn("more", "more_horiz", "More") : share));
+  put("nlMore", extras);
   const say = root.querySelector(".nl-say input"); say.disabled = !chatOn; say.placeholder = chatOn ? "Say something" : "The host turned chat off";
 }
 async function drawChat(s) {
@@ -328,11 +326,17 @@ async function roomAction(b) {
     else if (d.reject) await deleteDoc(requestRef(s, d.reject));
     else if (d.unstage) await api("/speaker", s.id, { uid: d.unstage, allow: false });
     else if (act === "unstage") await api("/speaker", s.id, { uid: me(), allow: false });
-    else if (act === "hand") { if (s.raised) { s.lowered = true; await deleteDoc(requestRef(s, me())); } else await setDoc(requestRef(s, me()), { createdAt: serverTimestamp() }); }
+    else if (act === "hand") {
+      const was = s.raised; s.raised = !was; s.lowered = was; renderRoom();
+      try {
+        if (was) await deleteDoc(requestRef(s, me()));
+        else { await setDoc(requestRef(s, me()), { createdAt: serverTimestamp() }); toast("Hand raised. Waiting for the host."); }
+      } catch (err) { s.raised = was; s.lowered = true; renderRoom(); throw err; }
+    }
     else if (act === "chat") await updateDoc(doc(db(), "liveRooms", s.id), { chatOn: s.data.chatOn === false });
     else if (act === "hands") await updateDoc(doc(db(), "liveRooms", s.id), { handsOn: s.data.handsOn === false });
     else return false;
-  } catch (e) { console.warn("Live Rooms", e); toast(e.message && !/permission/i.test(e.message) ? e.message : "That didn’t work. Please try again."); }
+  } catch (e) { console.warn("Live Rooms", e); toast(e.code === "permission-denied" || /permission/i.test(e.message || "") ? "The database refused this. The new Firestore rules need to be published." : e.message || "That didn’t work. Please try again."); }
   return true;
 }
 /* the host's mic starts only when tapped, so the phone's permission question appears at that moment */
@@ -387,6 +391,11 @@ document.addEventListener("click", (e) => {
   if (!root || !root.contains(e.target)) return;
   const b = e.target.closest("button"); if (!b) return;
   if (b.closest(".nl-say")) return;
+  if (live && (b.dataset.act === "emoji" || b.dataset.act === "more")) {
+    const open = root.querySelector(b.dataset.act === "emoji" ? "#nlEmoji" : "#nlMore"), show = open.hidden;
+    root.querySelectorAll(".nl-pop, .nl-menu").forEach((el) => { el.hidden = true; }); open.hidden = !show; return;
+  }
+  root.querySelectorAll(".nl-pop, .nl-menu").forEach((el) => { el.hidden = true; });
   if (live && (b.dataset.react || b.dataset.del || b.dataset.approve || b.dataset.reject || b.dataset.unstage || ["unstage", "hand", "chat", "hands"].includes(b.dataset.act))) return void roomAction(b);
   if (b.dataset.room) return join(b.dataset.room);
   if (b.dataset.cat) { filter = b.dataset.cat; root.querySelectorAll("[data-cat]").forEach((c) => c.classList.toggle("on", c === b)); return drawList(); }
