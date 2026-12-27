@@ -51,3 +51,23 @@
 #ncLive .nl-bar > button { flex: 0 1 auto; width: auto; margin: 0; }
 #ncLive .nl-sheet { z-index: 50; padding-bottom: 16px; }
 #ncLive .nl-sheet ol { list-style: decimal; margin: 8px 0; padding-left: 22px; }
+
+/* stage 2: speakers, hands, chat, reactions */
+.nl-grid div.talking .nl-av { box-shadow: 0 0 0 3px #00e5ff; }
+#nlHands .nl-person { margin-bottom: 8px; }
+.nl-msg { display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-start; }
+.nl-msg .nl-av { width: 32px; height: 32px; font-size: 13px; }
+.nl-msg div { flex: 1; min-width: 0; }
+.nl-msg p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.nl-react { display: flex; justify-content: center; gap: 14px; padding: 6px; border-top: 1px solid #1d2433; flex: none; }
+#ncLive .nl-react button { font-size: 22px; }
+.nl-say { display: flex; gap: 8px; padding: 6px 12px; flex: none; margin: 0; }
+.nl-say .nl-input { flex: 1; min-width: 0; }
+#ncLive .nl-bar > button.on { background: #00e5ff33; }
+.nl-burst { position: absolute; bottom: 160px; font-size: 34px; pointer-events: none; animation: nl-rise 2.2s ease-out forwards; }
+@keyframes nl-rise { to { transform: translateY(-260px); opacity: 0; } }
+#ncLive .nl-sheet { position: absolute; z-index: 60; }
+#ncLive .nl-bar, #ncLive .nl-react, #ncLive .nl-say { z-index: auto; }
+#ncLive .nl-bar { gap: 6px; padding: 8px; }
+#ncLive .nl-bar > button:not(.nl-primary) { min-width: 64px; padding: 8px 6px; }
+.nl-toast { bottom: 210px; }

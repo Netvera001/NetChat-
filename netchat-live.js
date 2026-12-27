@@ -1,11 +1,12 @@
 /* NetChat Live Rooms, stage 1: create, discover, join, listen, speak (host), mute, leave, end.
    Firestore liveRooms/{id} holds the room; the netchat-calls Worker checks access and issues LiveKit passes. */
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
-const { doc, collection, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where, serverTimestamp, arrayUnion } = F;
+const { doc, collection, addDoc, deleteDoc, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where, serverTimestamp, arrayUnion } = F;
 
 const API = window.NETCHAT_ROOMS_API || "https://netchat-calls.netchat37.workers.dev";
 const SDK_URL = "https://cdn.jsdelivr.net/npm/livekit-client@2.15.0/dist/livekit-client.umd.min.js";
 const CATEGORIES = ["General", "Entertainment", "Music", "Education", "Technology", "Business", "Sports", "Questions & answers", "Interviews", "Other"];
+const REACTIONS = ["👏", "❤️", "😂", "🔥", "👍"];
 const STALE_MS = 90000;   // a room whose host has been silent this long is not shown
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -52,7 +53,7 @@ async function askPermissions() {
 }
 async function enter() {
   if (asking) return;
-  if (live) return renderRoom();
+  if (live) return showRoom();
   asking = true;
   try { await askPermissions(); } finally { asking = false; }
   openList();
@@ -74,7 +75,7 @@ document.addEventListener("visibilitychange", keepAwake);
 /* ---------- discovery ---------- */
 function openList() {
   if (!me()) return toast("Sign in first.");
-  if (live) return renderRoom();
+  if (live) return showRoom();
   stopWatching(); rooms = new Map();
   view(`${header("Live Rooms", `<button class="nl-primary" data-act="new">${icon("add")} Create</button>`)}
     <input class="nl-input nl-search" type="search" placeholder="Search rooms" value="${esc(search)}">
@@ -161,14 +162,14 @@ function loadSdk() {
     document.head.appendChild(el);
   });
 }
-async function api(path, roomId) {
-  const res = await fetch(API + path, { method: "POST", headers: { Authorization: "Bearer " + await window.netChatAuthUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify({ roomId }) });
+async function api(path, roomId, extra = {}) {
+  const res = await fetch(API + path, { method: "POST", headers: { Authorization: "Bearer " + await window.netChatAuthUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify({ roomId, ...extra }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "The room server did not respond");
   return data;
 }
 async function join(id) {
-  if (live || joining) return renderRoom();
+  if (live || joining) return showRoom();
   if (window.NetChatCalls?.isActive()) return toast("Finish your call before joining a room.");
   joining = true; stopWatching();
   view(`${header("Live Room")}<div class="nl-body"><p class="nl-empty">Joining…</p></div>`);
@@ -182,6 +183,10 @@ async function join(id) {
     s = live = { id, data, room, host: pass.host, hostProfile, speaking: new Set(), audio: new Set(), endsAt: ms(data.createdAt) + pass.maxMinutes * 60000, hostGone: 0, status: "" };
     const on = (fn) => (...a) => { if (live === s) fn(...a); };
     room.on(E.ParticipantConnected, on(changed)).on(E.ParticipantDisconnected, on(changed))
+      .on(E.ParticipantPermissionsChanged, on((before, p) => {
+        if (p === room.localParticipant && canSpeak(p) !== !!before?.canPublish) { toast(canSpeak(p) ? "You can speak now. Tap Unmute." : "You’re back with the listeners."); if (!canSpeak(p)) p.setMicrophoneEnabled(false).catch(() => {}); }
+        changed();
+      }))
       .on(E.TrackMuted, on(changed)).on(E.TrackUnmuted, on(changed)).on(E.TrackPublished, on(changed))
       .on(E.TrackSubscribed, on((track) => { if (track.kind !== "audio") return; const el = track.attach(); el.hidden = true; document.body.appendChild(el); s.audio.add(el); changed(); }))
       .on(E.TrackUnsubscribed, on((track) => track.detach().forEach((el) => { el.remove(); s.audio.delete(el); })))
@@ -195,7 +200,7 @@ async function join(id) {
       if (!d.exists() || d.data().status !== "live") return end("The host ended the room.", false);
       s.data = d.data({ serverTimestamps: "estimate" }); renderRoom();
     }), on(() => end("You no longer have access to this room.", false))));
-    screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
+    watchRoom(s); screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
     changed();
   } catch (e) {
     console.warn("Live Rooms: join failed", e);
@@ -220,37 +225,119 @@ function tick() {
   const el = root?.querySelector("#nlTime"); if (el) el.textContent = duration(s);
 }
 const duration = (s) => { const t = Math.max(0, Math.floor((Date.now() - ms(s.data.createdAt)) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
-async function renderRoom() {
-  const s = live; if (!s || !root || root.querySelector(".nl-sheet")) return;
-  stageDraw(s);
+/* ---------- room screen: the frame is built once, so typing and scrolling survive updates ---------- */
+const canSpeak = (p) => !!p?.permissions?.canPublish;
+function frame(s) {
+  view(`${header("Live Room", `<em class="nl-live">LIVE</em>`)}<div class="nl-body" id="nlRoom" data-room-id="${esc(s.id)}"><div id="nlTop"></div>
+    <div id="nlHands"></div><div id="nlPeople"></div><h4>Chat</h4><div id="nlChat"></div></div>
+    <div class="nl-react">${REACTIONS.map((r) => `<button data-react="${r}" aria-label="React ${r}">${r}</button>`).join("")}</div>
+    <form class="nl-say"><input class="nl-input" name="text" maxlength="300" placeholder="Say something" autocomplete="off"><button class="nl-primary" aria-label="Send">${icon("send")}</button></form>
+    <div class="nl-bar" id="nlBar"></div>`);
+  root.querySelector(".nl-say").onsubmit = (e) => {
+    e.preventDefault(); const input = e.target.text, text = input.value.trim(); if (!text) return;
+    input.value = ""; post("chat", text).catch(() => { input.value = text; toast("Couldn’t send the message."); });
+  };
+  drawChat(s);
 }
+const post = (kind, text) => addDoc(collection(db(), "liveRooms", live.id, "messages"), { uid: me(), kind, text, createdAt: serverTimestamp() });
+function put(id, html) { const el = root?.querySelector("#" + id); if (el && el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } }
 let drawing = 0;
-async function stageDraw(s) {
-  const turn = ++drawing;
-  const hostThere = s.host ? s.room.localParticipant : s.room.remoteParticipants.get(s.data.hostId);
-  const micOn = !!hostThere?.isMicrophoneEnabled, talking = micOn && s.speaking.has(s.data.hostId);
-  const people = await Promise.all([...listeners(s).map((p) => p.identity), ...(s.host ? [] : [me()])].map(profile));
-  if (turn !== drawing || live !== s || root.querySelector(".nl-sheet")) return;
-  view(`${header("Live Room", `<em class="nl-live">LIVE</em>`)}<div class="nl-body">
-    <h3 class="nl-title">${esc(s.data.title)}</h3>
+function showRoom() { if (root) root.hidden = false; return renderRoom(); }
+async function renderRoom() {
+  const s = live; if (!s || !root || root.hidden) return;
+  if (root.querySelector("#nlRoom")?.dataset.roomId !== s.id) frame(s);
+  const turn = ++drawing, local = s.room.localParticipant, chatOn = s.data.chatOn !== false;
+  const all = [local, ...s.room.remoteParticipants.values()].map((p) => ({ p, uid: p === local ? me() : p.identity }));
+  const info = new Map(await Promise.all(all.map(async (x) => [x.uid, await profile(x.uid)])));
+  const hands = await Promise.all((s.hands || []).filter((u) => info.has(u)).map(async (u) => ({ u, ...(await profile(u)) })));
+  if (turn !== drawing || live !== s) return;
+  const host = all.find((x) => x.uid === s.data.hostId), others = all.filter((x) => x.uid !== s.data.hostId);
+  const speakers = others.filter((x) => canSpeak(x.p)), audience = others.filter((x) => !canSpeak(x.p));
+  const micOn = !!host?.p.isMicrophoneEnabled;
+  const person = (x) => `<div class="${s.speaking.has(x.uid) ? "talking" : ""}">${avatar(info.get(x.uid))}<small>${esc(info.get(x.uid).name)}</small></div>`;
+  put("nlTop", `<h3 class="nl-title">${esc(s.data.title)}</h3>
     <p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"} · <span id="nlTime">${duration(s)}</span></p>
-    ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}
-    ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}
-    ${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}
-    <div class="nl-host ${talking ? "talking" : ""}">${avatar(s.hostProfile)}<b>${esc(s.hostProfile.name)}</b>
-      <small>${icon(micOn ? "mic" : "mic_off")} Host${hostThere ? "" : " · not connected"}</small></div>
-    <h4>Listeners (${listenerTotal(s)})</h4>
-    <div class="nl-grid">${people.map((p) => `<div>${avatar(p)}<small>${esc(p.name)}</small></div>`).join("")}</div></div>
-    <div class="nl-bar">
-      ${s.room.canPlaybackAudio === false ? `<button class="nl-primary" data-act="hear">${icon("volume_up")} Tap to hear</button>` : ""}
-      ${s.host ? `<button data-act="mic">${icon(micOn ? "mic" : "mic_off")}<span>${micOn ? "Mute" : "Start mic"}</span></button>` : ""}
-      ${s.host && s.data.visibility === "private" ? `<button data-act="invite">${icon("person_add")}<span>Invite</span></button>` : ""}
-      ${s.data.visibility === "public" ? `<button data-act="share">${icon("share")}<span>Share</span></button>` : ""}
-      <button class="danger" data-act="leave">${icon("logout")}<span>${s.host ? "End room" : "Leave"}</span></button></div>`);
+    ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}
+    <div class="nl-host ${micOn && s.speaking.has(s.data.hostId) ? "talking" : ""}">${avatar(s.hostProfile)}<b>${esc(s.hostProfile.name)}</b>
+      <small>${icon(micOn ? "mic" : "mic_off")} Host${host ? "" : " · not connected"}</small></div>`);
+  put("nlHands", hands.length && s.host ? `<h4>Raised hands (${hands.length})</h4>` + hands.map((h) => `<div class="nl-person">${avatar(h)}<span>${esc(h.name)}</span>
+      <button class="nl-primary" data-approve="${esc(h.u)}">Approve</button><button class="nl-plain" data-reject="${esc(h.u)}">Reject</button></div>`).join("") : "");
+  put("nlPeople", (speakers.length ? `<h4>Speakers (${speakers.length})</h4><div class="nl-grid">${speakers.map((x) => `<div class="${s.speaking.has(x.uid) ? "talking" : ""}">${avatar(info.get(x.uid))}<small>${esc(info.get(x.uid).name)}</small>
+      <small>${icon(x.p.isMicrophoneEnabled ? "mic" : "mic_off")}</small>${s.host ? `<button class="nl-plain" data-unstage="${esc(x.uid)}">Remove</button>` : ""}</div>`).join("")}</div>` : "")
+    + `<h4>Listeners (${audience.length})</h4><div class="nl-grid">${audience.map(person).join("")}</div>`);
+  const btn = (act, ic, label, cls = "") => `<button class="${cls}" data-act="${act}">${icon(ic)}<span>${label}</span></button>`;
+  const speaking = s.host || canSpeak(local);
+  put("nlBar", (s.room.canPlaybackAudio === false ? `<button class="nl-primary" data-act="hear">${icon("volume_up")} Tap to hear</button>` : "")
+    + (speaking ? btn("mic", local.isMicrophoneEnabled ? "mic" : "mic_off", local.isMicrophoneEnabled ? "Mute" : s.host ? "Start mic" : "Unmute") : "")
+    + (!s.host && speaking ? btn("unstage", "arrow_downward", "Leave stage") : "")
+    + (!speaking && s.data.handsOn !== false ? btn("hand", "back_hand", s.raised ? "Lower hand" : "Raise hand", s.raised ? "on" : "") : "")
+    + (s.host ? btn("chat", chatOn ? "chat" : "speaker_notes_off", chatOn ? "Chat on" : "Chat off") + btn("hands", "back_hand", s.data.handsOn === false ? "Hands off" : "Hands on") : "")
+    + (s.host && s.data.visibility === "private" ? btn("invite", "person_add", "Invite") : "")
+    + (s.data.visibility === "public" ? btn("share", "share", "Share") : "")
+    + btn("leave", "logout", s.host ? "End room" : "Leave", "danger"));
+  const say = root.querySelector(".nl-say input"); say.disabled = !chatOn; say.placeholder = chatOn ? "Say something" : "The host turned chat off";
+}
+async function drawChat(s) {
+  const list = (s.messages || []).filter((m) => m.kind === "chat").slice(-50);
+  const rows = await Promise.all(list.map(async (m) => {
+    const p = await profile(m.uid), time = new Date(ms(m.createdAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `<div class="nl-msg">${avatar(p)}<div><small>${esc(p.name)} · ${time}</small><p>${esc(m.text)}</p></div>${s.host || m.uid === me() ? `<button class="nl-plain" data-del="${esc(m.id)}" aria-label="Delete message">${icon("delete")}</button>` : ""}</div>`;
+  }));
+  if (live !== s) return;
+  const body = root.querySelector("#nlRoom"), atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+  put("nlChat", rows.join("") || `<p class="nl-meta">No messages yet.</p>`);
+  if (atEnd) body.scrollTop = body.scrollHeight;
+}
+function burst(emoji) {
+  const el = document.createElement("span"); el.className = "nl-burst"; el.textContent = emoji; el.style.left = 15 + Math.random() * 70 + "%";
+  root?.appendChild(el); setTimeout(() => el.remove(), 2200);
+}
+/* chat, reactions and raised hands */
+function watchRoom(s) {
+  const col = collection(db(), "liveRooms", s.id, "messages");
+  const recent = F.orderBy && F.limit ? F.query(col, F.orderBy("createdAt", "desc"), F.limit(60)) : col;
+  let first = true; const seen = new Set();
+  watchers.push(onSnapshot(recent, (snap) => {
+    if (live !== s) return;
+    s.messages = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+    s.messages.forEach((m) => { if (!seen.has(m.id) && !first && m.kind === "react" && REACTIONS.includes(m.text)) burst(m.text); seen.add(m.id); });
+    first = false; drawChat(s);
+  }, (e) => console.warn("Live Rooms chat", e)));
+  if (s.host) watchers.push(onSnapshot(collection(db(), "liveRooms", s.id, "requests"), (snap) => {
+    if (live !== s) return;
+    const next = snap.docs.map((d) => d.id);
+    if (next.some((u) => !(s.hands || []).includes(u))) toast("Someone raised their hand.");
+    s.hands = next; renderRoom();
+  }, (e) => console.warn("Live Rooms hands", e)));
+  else watchers.push(onSnapshot(doc(db(), "liveRooms", s.id, "requests", me()), (d) => {
+    if (live !== s) return;
+    const was = s.raised; s.raised = d.exists(); renderRoom();
+    if (was && !s.raised && !s.lowered) setTimeout(() => { if (live === s && !canSpeak(s.room.localParticipant)) toast("The host didn’t approve your request this time."); }, 3000);
+    s.lowered = false;
+  }, (e) => console.warn("Live Rooms hand", e)));
+}
+const requestRef = (s, uid) => doc(db(), "liveRooms", s.id, "requests", uid);
+let lastReaction = 0;
+async function roomAction(b) {
+  const s = live; if (!s) return false;
+  const d = b.dataset, act = d.act;
+  try {
+    if (d.react) { if (Date.now() - lastReaction > 1500) { lastReaction = Date.now(); await post("react", d.react); } }
+    else if (d.del) await deleteDoc(doc(db(), "liveRooms", s.id, "messages", d.del));
+    else if (d.approve) { await api("/speaker", s.id, { uid: d.approve, allow: true }); await deleteDoc(requestRef(s, d.approve)); }
+    else if (d.reject) await deleteDoc(requestRef(s, d.reject));
+    else if (d.unstage) await api("/speaker", s.id, { uid: d.unstage, allow: false });
+    else if (act === "unstage") await api("/speaker", s.id, { uid: me(), allow: false });
+    else if (act === "hand") { if (s.raised) { s.lowered = true; await deleteDoc(requestRef(s, me())); } else await setDoc(requestRef(s, me()), { createdAt: serverTimestamp() }); }
+    else if (act === "chat") await updateDoc(doc(db(), "liveRooms", s.id), { chatOn: s.data.chatOn === false });
+    else if (act === "hands") await updateDoc(doc(db(), "liveRooms", s.id), { handsOn: s.data.handsOn === false });
+    else return false;
+  } catch (e) { console.warn("Live Rooms", e); toast(e.message && !/permission/i.test(e.message) ? e.message : "That didn’t work. Please try again."); }
+  return true;
 }
 /* the host's mic starts only when tapped, so the phone's permission question appears at that moment */
 async function toggleMic() {
-  const s = live; if (!s?.host) return;
+  const s = live; if (!s || !(s.host || canSpeak(s.room.localParticipant))) return;
   const lp = s.room.localParticipant;
   try {
     if (lp.isMicrophoneEnabled) await lp.setMicrophoneEnabled(false);
@@ -299,6 +386,8 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#liveRoomsBtn")) return enter();
   if (!root || !root.contains(e.target)) return;
   const b = e.target.closest("button"); if (!b) return;
+  if (b.closest(".nl-say")) return;
+  if (live && (b.dataset.react || b.dataset.del || b.dataset.approve || b.dataset.reject || b.dataset.unstage || ["unstage", "hand", "chat", "hands"].includes(b.dataset.act))) return void roomAction(b);
   if (b.dataset.room) return join(b.dataset.room);
   if (b.dataset.cat) { filter = b.dataset.cat; root.querySelectorAll("[data-cat]").forEach((c) => c.classList.toggle("on", c === b)); return drawList(); }
   const act = b.dataset.act;

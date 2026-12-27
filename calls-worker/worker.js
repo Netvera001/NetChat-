@@ -46,7 +46,24 @@ async function livekit(env, method, body) {   // LiveKit's server API: create or
   return fetch(`${base}/twirp/livekit.RoomService/${method}`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
-async function liveRoom(path, roomId, token, user, env) {
+const MAX_SPEAKERS = 8;
+async function setSpeaker(env, room, host, user, target, allow) {   // only the host can give the mic; anyone can hand theirs back
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(target || "")) return reply({ error: "Bad request" }, 400);
+  if (!host && (allow || target !== user.sub)) return reply({ error: "Only the host can do that" }, 403);
+  const name = room, now = Math.floor(Date.now() / 1000);
+  const admin = await sign({ iss: env.LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60, video: { roomAdmin: true, room: name } }, env.LIVEKIT_API_SECRET);
+  const call = (method, body) => fetch(`${env.LIVEKIT_URL.replace(/^ws/, "http").replace(/\/+$/, "")}/twirp/livekit.RoomService/${method}`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (allow) {
+    const res = await call("ListParticipants", { room: name });
+    const people = res.ok ? (await res.json()).participants || [] : [];
+    if (people.filter((p) => p.identity !== user.sub && p.identity !== target && p.permission?.can_publish !== false && p.permission?.canPublish).length >= MAX_SPEAKERS)
+      return reply({ error: `Only ${MAX_SPEAKERS} speakers can be on stage` }, 409);
+  }
+  const res = await call("UpdateParticipant", { room: name, identity: target, permission: { can_subscribe: true, can_publish: !!allow, can_publish_data: false, can_publish_sources: ["MICROPHONE"] } });
+  return res.ok ? reply({ ok: true }) : reply({ error: res.status === 404 ? "That person has left the room" : explain(res.status) }, 502);
+}
+
+async function liveRoom(path, roomId, token, user, env, body) {
   const room = await read(`liveRooms/${roomId}`, token);   // security rules refuse private rooms to people not invited
   if (!room) return reply({ error: "This room is private or no longer exists" }, 403);
   const name = `live_${roomId}`, host = room.hostId?.stringValue === user.sub;
@@ -55,6 +72,7 @@ async function liveRoom(path, roomId, token, user, env) {
     await livekit(env, "DeleteRoom", { room: name });        // disconnects everyone
     return reply({ ok: true });
   }
+  if (path === "/speaker") return setSpeaker(env, name, host, user, body.uid, body.allow === true);
   const config = await read("appConfig/liveRooms", token);
   const limits = { enabled: config?.enabled?.booleanValue ?? DEFAULT_LIMITS.enabled, maxListeners: num(config?.maxListeners, DEFAULT_LIMITS.maxListeners), maxMinutes: num(config?.maxMinutes, DEFAULT_LIMITS.maxMinutes) };
   if (!limits.enabled) return reply({ error: "Live Rooms are switched off at the moment" }, 403);
@@ -80,15 +98,16 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     // Health check: says only whether each secret exists, never its value.
     if (request.method === "GET") return reply({ ok: true, url: !!env.LIVEKIT_URL, key: !!env.LIVEKIT_API_KEY, secret: !!env.LIVEKIT_API_SECRET, livekit: await check(env) });
-    if (request.method !== "POST" || !["/token", "/room", "/room-end"].includes(pathname)) return reply({ error: "Not found" }, 404);
+    if (request.method !== "POST" || !["/token", "/room", "/room-end", "/speaker"].includes(pathname)) return reply({ error: "Not found" }, 404);
     try {
       const token = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
-      const { callId, roomId } = await request.json();
+      const body = await request.json();
+      const { callId, roomId } = body;
       const id = pathname === "/token" ? callId : roomId;
       if (!token || !/^[A-Za-z0-9_-]{1,100}$/.test(id || "")) return reply({ error: "Bad request" }, 400);
       const user = claims(token);
       if (user.aud !== PROJECT) return reply({ error: "Wrong project" }, 401);
-      if (pathname !== "/token") return await liveRoom(pathname, id, token, user, env);
+      if (pathname !== "/token") return await liveRoom(pathname, id, token, user, env, body);
       const call = await read(`calls/${callId}`, token);
       if (!call || !list(call.participants).includes(user.sub)) return reply({ error: "You are not in this call" }, 403);
       if (!["calling", "connected"].includes(call.status?.stringValue)) return reply({ error: "This call has ended" }, 410);
