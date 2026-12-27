@@ -37,6 +37,27 @@ const header = (title, extra = "") => `<div class="nl-head"><button class="nl-ic
 function stopWatching() { watchers.forEach((u) => u()); watchers = []; clearInterval(listTimer); }
 function close() { stopWatching(); if (root) root.hidden = true; }
 
+/* ---------- permissions, asked when Live Rooms is opened ---------- */
+let asking = false;
+async function askPermissions() {
+  try {   // shows the phone's microphone question if not already allowed; the mic is released at once
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+  } catch { toast("Microphone is off. You can still listen, but you need it to host a room."); }
+  try {   // after the microphone, so the two questions never collide
+    const native = window.NetChatPushNative;
+    if (native) { if (!JSON.parse(native.getPushInfo()).notificationsEnabled) native.requestNotificationPermission(); }
+    else if (window.Notification?.permission === "default") await Notification.requestPermission();
+  } catch (e) { console.warn("Live Rooms: notification question failed", e); }
+}
+async function enter() {
+  if (asking) return;
+  if (live) return renderRoom();
+  asking = true;
+  try { await askPermissions(); } finally { asking = false; }
+  openList();
+}
+
 /* ---------- discovery ---------- */
 function openList() {
   if (!me()) return toast("Sign in first.");
@@ -157,7 +178,6 @@ async function join(id) {
       .on(E.Disconnected, on(() => end("You were disconnected from the room.")));
     await room.connect(pass.url, pass.token);
     if (live !== s) return room.disconnect();
-    if (s.host) await room.localParticipant.setMicrophoneEnabled(true).catch(() => toast("Allow microphone access, then tap Unmute."));
     watchers.push(onSnapshot(doc(db(), "liveRooms", id), on((d) => {
       if (!d.exists() || d.data().status !== "live") return end("The host ended the room.", false);
       s.data = d.data({ serverTimestamps: "estimate" }); renderRoom();
@@ -197,11 +217,12 @@ async function stageDraw(s) {
   const hostThere = s.host ? s.room.localParticipant : s.room.remoteParticipants.get(s.data.hostId);
   const micOn = !!hostThere?.isMicrophoneEnabled, talking = micOn && s.speaking.has(s.data.hostId);
   const people = await Promise.all([...listeners(s).map((p) => p.identity), ...(s.host ? [] : [me()])].map(profile));
-  if (turn !== drawing || live !== s) return;
+  if (turn !== drawing || live !== s || root.querySelector(".nl-sheet")) return;
   view(`${header("Live Room", `<em class="nl-live">LIVE</em>`)}<div class="nl-body">
     <h3 class="nl-title">${esc(s.data.title)}</h3>
     <p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"} · <span id="nlTime">${duration(s)}</span></p>
     ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}
+    ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}
     ${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}
     <div class="nl-host ${talking ? "talking" : ""}">${avatar(s.hostProfile)}<b>${esc(s.hostProfile.name)}</b>
       <small>${icon(micOn ? "mic" : "mic_off")} Host${hostThere ? "" : " · not connected"}</small></div>
@@ -209,11 +230,40 @@ async function stageDraw(s) {
     <div class="nl-grid">${people.map((p) => `<div>${avatar(p)}<small>${esc(p.name)}</small></div>`).join("")}</div></div>
     <div class="nl-bar">
       ${s.room.canPlaybackAudio === false ? `<button class="nl-primary" data-act="hear">${icon("volume_up")} Tap to hear</button>` : ""}
-      ${s.host ? `<button data-act="mic">${icon(micOn ? "mic" : "mic_off")}<span>${micOn ? "Mute" : "Unmute"}</span></button>` : ""}
+      ${s.host ? `<button data-act="mic">${icon(micOn ? "mic" : "mic_off")}<span>${micOn ? "Mute" : "Start mic"}</span></button>` : ""}
       ${s.host && s.data.visibility === "private" ? `<button data-act="invite">${icon("person_add")}<span>Invite</span></button>` : ""}
       ${s.data.visibility === "public" ? `<button data-act="share">${icon("share")}<span>Share</span></button>` : ""}
       <button class="danger" data-act="leave">${icon("logout")}<span>${s.host ? "End room" : "Leave"}</span></button></div>`);
 }
+/* the host's mic starts only when tapped, so the phone's permission question appears at that moment */
+async function toggleMic() {
+  const s = live; if (!s?.host) return;
+  const lp = s.room.localParticipant;
+  try {
+    if (lp.isMicrophoneEnabled) await lp.setMicrophoneEnabled(false);
+    else {
+      (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop());   // asks for permission
+      if (live !== s) return;
+      await lp.setMicrophoneEnabled(true);
+    }
+  } catch (e) { console.warn("Live Rooms: microphone", e); if (live === s) micHelp(e); }
+  changed();
+}
+function micHelp(error) {
+  const blocked = error?.name === "NotAllowedError" || error?.name === "SecurityError";
+  const why = blocked ? "NetChat is not allowed to use your microphone." : error?.name === "NotFoundError" ? "No microphone was found on this device." : "Your microphone is busy. Close any call or voice recorder.";
+  const steps = !blocked ? "" : /; wv\)/.test(navigator.userAgent)
+    ? "<ol><li>Open your phone’s <b>Settings</b>.</li><li>Tap <b>Apps</b>, then <b>NetChat</b>.</li><li>Tap <b>Permissions</b>, then <b>Microphone</b>.</li><li>Choose <b>Allow</b>, then come back and tap Try again.</li></ol>"
+    : "<ol><li>Tap the icon beside the web address.</li><li>Open <b>Permissions</b>.</li><li>Set <b>Microphone</b> to <b>Allow</b>.</li><li>Come back and tap Try again.</li></ol>";
+  root.querySelector(".nl-sheet")?.remove();
+  const sheet = document.createElement("div"); sheet.className = "nl-sheet";
+  sheet.innerHTML = `<h3>Turn on your microphone</h3><div class="nl-sheet-list"><p>${why}</p>${steps}</div><button class="nl-primary wide">${icon("mic")} Try again</button><button class="nl-plain wide">Not now</button>`;
+  root.appendChild(sheet);
+  const [retry, later] = sheet.querySelectorAll("button");
+  retry.onclick = () => { sheet.remove(); toggleMic(); };
+  later.onclick = () => { sheet.remove(); renderRoom(); };
+}
+
 /* leave (listener) or end (host). Always releases the microphone and removes audio players. */
 async function end(message, tellServer = true) {
   const s = live; if (!s) return; live = null;
@@ -233,7 +283,7 @@ async function share() {
 
 /* ---------- wiring ---------- */
 document.addEventListener("click", (e) => {
-  if (e.target.closest("#liveRoomsBtn")) return openList();
+  if (e.target.closest("#liveRoomsBtn")) return enter();
   if (!root || !root.contains(e.target)) return;
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.room) return join(b.dataset.room);
@@ -241,7 +291,7 @@ document.addEventListener("click", (e) => {
   const act = b.dataset.act;
   if (act === "new") openCreate();
   else if (act === "back") { if (live) close(); else if (root.querySelector("form")) openList(); else close(); }   // back keeps you in the room
-  else if (act === "mic") live?.room.localParticipant.setMicrophoneEnabled(!live.room.localParticipant.isMicrophoneEnabled).then(changed, () => toast("Microphone access was refused."));
+  else if (act === "mic") toggleMic();
   else if (act === "invite") openInvite();
   else if (act === "share") share();
   else if (act === "leave") end(live?.host ? "Room ended." : "You left the room.");

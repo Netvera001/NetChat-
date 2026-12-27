@@ -49,3 +49,5 @@
 #ncLive .nl-head, #ncLive .nl-bar { position: static; inset: auto; flex: none; flex-direction: row; margin: 0; width: 100%; height: auto; transform: none; }
 #ncLive .nl-bar { order: 2; }
 #ncLive .nl-bar > button { flex: 0 1 auto; width: auto; margin: 0; }
+#ncLive .nl-sheet { z-index: 50; padding-bottom: 16px; }
+#ncLive .nl-sheet ol { list-style: decimal; margin: 8px 0; padding-left: 22px; }
