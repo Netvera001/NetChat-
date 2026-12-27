@@ -58,6 +58,18 @@ async function enter() {
   openList();
 }
 
+/* keep the screen on while in a room; the phone releases this whenever the app is hidden */
+let wake = null;
+async function keepAwake() {
+  try {
+    if (!live || (wake && !wake.released) || document.visibilityState !== "visible") return;
+    const lock = await navigator.wakeLock?.request("screen");
+    if (live) wake = lock; else lock?.release();
+  } catch { /* not supported, or refused by battery saver */ }
+}
+function letSleep() { wake?.release().catch(() => {}); wake = null; }
+document.addEventListener("visibilitychange", keepAwake);
+
 /* ---------- discovery ---------- */
 function openList() {
   if (!me()) return toast("Sign in first.");
@@ -182,7 +194,7 @@ async function join(id) {
       if (!d.exists() || d.data().status !== "live") return end("The host ended the room.", false);
       s.data = d.data({ serverTimestamps: "estimate" }); renderRoom();
     }), on(() => end("You no longer have access to this room.", false))));
-    s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
+    keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
     changed();
   } catch (e) {
     console.warn("Live Rooms: join failed", e);
@@ -266,7 +278,7 @@ function micHelp(error) {
 
 /* leave (listener) or end (host). Always releases the microphone and removes audio players. */
 async function end(message, tellServer = true) {
-  const s = live; if (!s) return; live = null;
+  const s = live; if (!s) return; live = null; letSleep();
   clearInterval(s.timer); clearInterval(s.beat); clearTimeout(s.countTimer); stopWatching();
   if (s.host && tellServer) {
     try { await updateDoc(doc(db(), "liveRooms", s.id), { status: "ended", endedAt: serverTimestamp() }); await api("/room-end", s.id); } catch (e) { console.warn(e); }
