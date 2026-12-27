@@ -1,4 +1,4 @@
-// NetChat call tokens:   gives a LiveKit pass only to a signed-in person who belongs to the call.
+// NetChat call tokens: gives a LiveKit pass only to a signed-in person who belongs to the call.
 const PROJECT = "example-48a2b";
 const ORIGIN = "https://netvera001.github.io";
 const CORS = { "Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", Vary: "Origin" };
@@ -25,6 +25,20 @@ async function sign(payload, secret) {
 const DEFAULT_LIMITS = { enabled: true, maxListeners: 30, maxMinutes: 60 };
 const num = (f, d) => Number(f?.integerValue ?? f?.doubleValue ?? d);
 
+// secrets pasted on a phone often carry a space, a new line or quote marks: remove them
+const clean = (v) => String(v || "").trim().replace(/^["']+|["']+$/g, "");
+const settings = (env) => ({ LIVEKIT_URL: clean(env.LIVEKIT_URL), LIVEKIT_API_KEY: clean(env.LIVEKIT_API_KEY), LIVEKIT_API_SECRET: clean(env.LIVEKIT_API_SECRET) });
+const explain = (status) => status === 401 || status === 403 ? "LiveKit rejected the API key or secret" : status === 404 ? "LIVEKIT_URL points to the wrong address" : `LiveKit answered with error ${status}`;
+// Health check: tries the keys against LiveKit without revealing them.
+async function check(env) {
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const admin = await sign({ iss: env.LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60, video: { roomList: true } }, env.LIVEKIT_API_SECRET);
+    const res = await fetch(`${env.LIVEKIT_URL.replace(/^ws/, "http").replace(/\/+$/, "")}/twirp/livekit.RoomService/ListRooms`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: "{}" });
+    return res.ok ? "connected" : explain(res.status);
+  } catch { return "Cannot reach the address in LIVEKIT_URL"; }
+}
+
 async function livekit(env, method, body) {   // LiveKit's server API: create or delete a room
   const now = Math.floor(Date.now() / 1000);
   const admin = await sign({ iss: env.LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60, video: { roomCreate: true } }, env.LIVEKIT_API_SECRET);
@@ -49,7 +63,7 @@ async function liveRoom(path, roomId, token, user, env) {
   if (!host && Date.now() - Date.parse(room.lastSeen?.timestampValue) > 90000) return reply({ error: "The host is not in the room" }, 410);
   if (host) {
     const made = await livekit(env, "CreateRoom", { name, max_participants: limits.maxListeners + 1, empty_timeout: 60, departure_timeout: 30 });
-    if (!made.ok) return reply({ error: "The audio server refused to open the room" }, 502);
+    if (!made.ok) return reply({ error: explain(made.status) }, 502);
   }
   const profile = await read(`user/${user.sub}`, token);
   const now = Math.floor(Date.now() / 1000);
@@ -60,11 +74,12 @@ async function liveRoom(path, roomId, token, user, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
+    const env = settings(rawEnv);
     const { pathname } = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     // Health check: says only whether each secret exists, never its value.
-    if (request.method === "GET") return reply({ ok: true, url: !!env.LIVEKIT_URL, key: !!env.LIVEKIT_API_KEY, secret: !!env.LIVEKIT_API_SECRET });
+    if (request.method === "GET") return reply({ ok: true, url: !!env.LIVEKIT_URL, key: !!env.LIVEKIT_API_KEY, secret: !!env.LIVEKIT_API_SECRET, livekit: await check(env) });
     if (request.method !== "POST" || !["/token", "/room", "/room-end"].includes(pathname)) return reply({ error: "Not found" }, 404);
     try {
       const token = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
