@@ -89,7 +89,7 @@ async function liveRoom(path, roomId, token, user, env, body) {
   const config = await read("appConfig/liveRooms", token);
   const limits = { enabled: config?.enabled?.booleanValue ?? DEFAULT_LIMITS.enabled, maxListeners: num(config?.maxListeners, DEFAULT_LIMITS.maxListeners), maxMinutes: num(config?.maxMinutes, DEFAULT_LIMITS.maxMinutes) };
   if (!limits.enabled) return reply({ error: "Live Rooms are switched off at the moment" }, 403);
-  const left = Math.floor((Date.parse(room.createdAt?.timestampValue) + limits.maxMinutes * 60000 - Date.now()) / 1000);
+  const left = Math.floor((Date.parse((room.startedAt || room.createdAt)?.timestampValue) + limits.maxMinutes * 60000 - Date.now()) / 1000);
   if (room.status?.stringValue !== "live" || !(left > 0)) return reply({ error: "This room has ended" }, 410);
   if (!host && Date.now() - Date.parse(room.lastSeen?.timestampValue) > 90000) return reply({ error: "The host is not in the room" }, 410);
   if (host) {

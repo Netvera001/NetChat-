@@ -132,6 +132,10 @@
     if (!callId) return Promise.resolve(null);
     return signedPost({ action: "notifyCall", callId: String(callId), kind: kind === "missed" ? "missed" : "invite" });
   }
+  /** Live Rooms alert: "live" (followers, reminders) or "invite". */
+  function notifyRoom(roomId, kind, uids) {
+    return signedPost({ action: "notifyRoom", roomId: String(roomId), kind: kind === "invite" ? "invite" : "live", uids: (uids || []).slice(0, 100) });
+  }
   /** Items just written to people's systemInbox: [{uid, id}, ...]. The server reads the text and picture itself. */
   async function notifySystem(items) {
     var list = (items || []).filter(function (x) { return x && x.uid && x.id; });
@@ -271,6 +275,6 @@
     if (document.visibilityState === "visible") { registerDevice(false); scan(); }
   });
 
-  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice, notifyChannel: notifyChannel, notifySystem: notifySystem, notifyCall: notifyCall };
+  window.NCPush = { beforeSignOut: beforeSignOut, checkPending: checkPending, registerDevice: registerDevice, notifyChannel: notifyChannel, notifySystem: notifySystem, notifyCall: notifyCall, notifyRoom: notifyRoom };
   start();
 })();

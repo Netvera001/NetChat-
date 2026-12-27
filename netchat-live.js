@@ -1,13 +1,20 @@
 /* NetChat Live Rooms, stage 1: create, discover, join, listen, speak (host), mute, leave, end.
    Firestore liveRooms/{id} holds the room; the netchat-calls Worker checks access and issues LiveKit passes. */
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
-const { doc, collection, addDoc, deleteDoc, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where, serverTimestamp, arrayUnion } = F;
+const { arrayRemove, doc, collection, addDoc, deleteDoc, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where, serverTimestamp, arrayUnion } = F;
 
 const API = window.NETCHAT_ROOMS_API || "https://netchat-calls.netchat37.workers.dev";
 const SDK_URL = "https://cdn.jsdelivr.net/npm/livekit-client@2.15.0/dist/livekit-client.umd.min.js";
 const CATEGORIES = ["General", "Entertainment", "Music", "Education", "Technology", "Business", "Sports", "Questions & answers", "Interviews", "Other"];
 const REACTIONS = ["👏", "❤️", "😂", "🔥", "👍"];
-const STALE_MS = 90000;   // a room whose host has been silent this long is not shown
+const STALE_MS = 90000;
+const GIFTS = ["🌹", "🎁", "💎", "👑", "🏆"];       // free: no money and no balance
+const LANGUAGES = ["English", "Pidgin", "Igbo", "Yoruba", "Hausa", "French", "Other"];
+const https = (u) => (/^https:\/\/[^"'\s]+$/.test(u || "") ? u : "");
+const startOf = (d) => ms(d.startedAt || d.createdAt);
+const stamp = (t) => new Date(ms(t)).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+let follows = new Set(), reminders = new Set(), reminded = new Set();
+const alertRoom = (roomId, kind, uids) => { window.NCPush?.notifyRoom?.(roomId, kind, uids)?.catch?.(() => {}); };   // a room whose host has been silent this long is not shown
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const db = () => window.netChatDB;
@@ -81,28 +88,64 @@ function openList() {
     <input class="nl-input nl-search" type="search" placeholder="Search rooms" value="${esc(search)}">
     <div class="nl-chips">${["All", ...CATEGORIES].map((c) => `<button data-cat="${esc(c)}" class="${c === filter ? "on" : ""}">${esc(c)}</button>`).join("")}</div>
     <div class="nl-body" id="nlList"><p class="nl-empty">Loading rooms…</p></div>`);
-  const seen = [new Map(), new Map()];
+  const seen = [new Map(), new Map(), new Map()];
+  for (const [name, field, set] of [["liveFollows", "followerId", (v) => { follows = v; }], ["liveReminders", "uid", (v) => { reminders = v; }]])
+    watchers.push(onSnapshot(query(collection(db(), name), where(field, "==", me())), (snap) => { set(new Set(snap.docs.map((d) => d.data()[name === "liveFollows" ? "hostId" : "roomId"]))); drawList(); }, (e) => console.warn(name, e)));
   const queries = [
     query(collection(db(), "liveRooms"), where("visibility", "==", "public"), where("status", "==", "live")),
-    query(collection(db(), "liveRooms"), where("invited", "array-contains", me()))];
+    query(collection(db(), "liveRooms"), where("invited", "array-contains", me())),
+    query(collection(db(), "liveRooms"), where("visibility", "==", "public"), where("status", "==", "scheduled"))];
   queries.forEach((q, i) => watchers.push(onSnapshot(q, (snap) => {
     seen[i] = new Map(snap.docs.map((d) => [d.id, d.data({ serverTimestamps: "estimate" })]));
-    rooms = new Map([...seen[0], ...seen[1]]); drawList();
+    rooms = new Map([...seen[0], ...seen[1], ...seen[2]]); drawList();
   }, (e) => { console.warn("Live Rooms", e); const el = root.querySelector("#nlList"); if (el) el.innerHTML = `<p class="nl-empty">Couldn’t load rooms. Check your connection and the database rules.</p>`; })));
   listTimer = setInterval(drawList, 15000);
 }
+async function card(id, r) {
+  const p = await profile(r.hostId), mine = r.hostId === me(), lock = r.visibility === "private" ? icon("lock") : "";
+  const art = https(r.cover) ? `<img class="nl-cover" src="${esc(r.cover)}" alt="">` : avatar(p);
+  const text = `<span class="nl-card-text"><b>${esc(r.title)}</b><small>${esc(p.name)} · ${esc(r.category)}${r.language ? " · " + esc(r.language) : ""}</small>`;
+  if (r.status === "live") return `<button class="nl-card" data-room="${esc(id)}">${art}${text}</span><span class="nl-card-side"><em class="nl-live">LIVE</em><small>${lock}${icon("headphones")} ${Number(r.listenerCount) || 0}</small></span></button>`;
+  if (r.status === "scheduled") return `<div class="nl-card">${art}${text}<small>${lock}${esc(stamp(r.startsAt))}</small></span><span class="nl-card-side">${mine
+    ? `<button class="nl-primary" data-start="${esc(id)}">Start now</button><button class="nl-plain" data-cancel="${esc(id)}">Cancel</button>`
+    : `<button class="nl-plain" data-remind="${esc(id)}">${icon(reminders.has(id) ? "notifications_active" : "notifications_none")} ${reminders.has(id) ? "Reminder on" : "Remind me"}</button>`}</span></div>`;
+  const t = r.stats || {};
+  return `<div class="nl-card">${art}${text}<small>${esc(stamp(r.endedAt || r.createdAt))}</small><small>${t.minutes || 0} min · ${t.listeners || 0} listeners · peak ${t.peak || 0} · ${t.speakers || 0} speakers · ${t.reactions || 0} reactions · ${t.gifts || 0} gifts</small></span></div>`;
+}
 async function drawList() {
   const box = root?.querySelector("#nlList"); if (!box) return;
-  const open = [...rooms].filter(([, r]) => r.status === "live" && Date.now() - ms(r.lastSeen) < STALE_MS
-    && (filter === "All" || r.category === filter) && `${r.title} ${r.description}`.toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => b[1].listenerCount - a[1].listenerCount);
-  const cards = await Promise.all(open.map(async ([id, r]) => {
-    const p = await profile(r.hostId);
-    return `<button class="nl-card" data-room="${esc(id)}">${avatar(p)}<span class="nl-card-text"><b>${esc(r.title)}</b><small>${esc(p.name)} · ${esc(r.category)}</small></span>
-      <span class="nl-card-side"><em class="nl-live">LIVE</em><small>${r.visibility === "private" ? icon("lock") : ""}${icon("headphones")} ${Number(r.listenerCount) || 0}</small></span></button>`;
-  }));
-  if (box.isConnected) box.innerHTML = cards.join("") || `<p class="nl-empty">No live rooms here yet. Tap <b>Create</b> to start one.</p>`;
+  const match = ([, r]) => (filter === "All" || r.category === filter) && `${r.title} ${r.description}`.toLowerCase().includes(search.toLowerCase());
+  const all = [...rooms];
+  const open = all.filter((x) => x[1].status === "live" && Date.now() - ms(x[1].lastSeen) < STALE_MS && match(x)).sort((a, b) => b[1].listenerCount - a[1].listenerCount);
+  const following = open.filter(([, r]) => follows.has(r.hostId));
+  const trending = open.filter((x) => !following.includes(x) && x[1].visibility === "public" && x[1].listenerCount >= 3).slice(0, 3);
+  const rest = open.filter((x) => !following.includes(x) && !trending.includes(x));
+  const upcoming = all.filter((x) => x[1].status === "scheduled" && ms(x[1].startsAt) > Date.now() - 3600000 && match(x)).sort((a, b) => ms(a[1].startsAt) - ms(b[1].startsAt));
+  const past = all.filter((x) => x[1].status === "ended" && x[1].hostId === me() && x[1].stats && match(x)).sort((a, b) => ms(b[1].createdAt) - ms(a[1].createdAt)).slice(0, 5);
+  for (const [id, r] of upcoming) if (reminders.has(id) && !reminded.has(id) && ms(r.startsAt) - Date.now() < 600000) { reminded.add(id); toast(`“${r.title}” starts soon.`); }
+  const sections = await Promise.all([["From people you follow", following], ["Trending", trending], ["Live now", rest], ["Upcoming", upcoming], ["Your past rooms", past]]
+    .filter(([, list]) => list.length).map(async ([name, list]) => `<h4>${name}</h4>` + (await Promise.all(list.map(([id, r]) => card(id, r)))).join("")));
+  if (box.isConnected) box.innerHTML = sections.join("") || `<p class="nl-empty">No rooms here yet. Tap <b>Create</b> to start one.</p>`;
 }
+async function listAction(b) {
+  const id = b.dataset.start || b.dataset.cancel || b.dataset.remind, ref = doc(db(), "liveRooms", id);
+  try {
+    if (b.dataset.start) { await updateDoc(ref, { status: "live", startedAt: serverTimestamp(), lastSeen: serverTimestamp() }); alertRoom(id, "live"); join(id); }
+    else if (b.dataset.cancel) { await updateDoc(ref, { status: "ended", endedAt: serverTimestamp() }); toast("Scheduled room cancelled."); }
+    else if (reminders.has(id)) await deleteDoc(doc(db(), "liveReminders", `${me()}_${id}`));
+    else { await setDoc(doc(db(), "liveReminders", `${me()}_${id}`), { uid: me(), roomId: id, createdAt: serverTimestamp() }); toast("You’ll be told when it starts."); }
+  } catch (e) { console.warn(e); toast("That didn’t work. Publish the newest Firebase rules."); }
+}
+/* host statistics: counted from what really happened while the host was connected */
+function count(s) {
+  if (!s.host) return;
+  const t = s.stats ||= { people: new Set(), speakers: new Set(), peak: 0, seen: new Set(), reactions: 0, gifts: 0, messages: 0 };
+  const others = [...s.room.remoteParticipants.values()];
+  others.forEach((p) => { t.people.add(p.identity); if (p.permissions?.canPublish) t.speakers.add(p.identity); });
+  t.peak = Math.max(t.peak, others.length);
+  (s.messages || []).forEach((m) => { if (t.seen.has(m.id)) return; t.seen.add(m.id); if (m.kind === "react") t.reactions++; else if (m.kind === "gift") t.gifts++; else t.messages++; });
+}
+const summary = (s) => { const t = s.stats; return { minutes: Math.round((Date.now() - startOf(s.data)) / 60000), listeners: t.people.size, peak: t.peak, speakers: t.speakers.size, reactions: t.reactions, gifts: t.gifts, messages: t.messages }; };
 
 /* ---------- create + invite ---------- */
 async function contacts(exclude = []) {
@@ -118,6 +161,13 @@ function openCreate() {
     <label>Category<select class="nl-input" name="category">${CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
     <label>Who can join<select class="nl-input" name="visibility"><option value="public">Public: any NetChat user</option><option value="private">Private: only people I invite</option></select></label>
     <div id="nlInvitees" hidden></div>
+    <label>Language<select class="nl-input" name="language">${LANGUAGES.map((c) => `<option>${c}</option>`).join("")}</select></label>
+    <label>Room rules (optional)<textarea class="nl-input" name="rules" maxlength="500" rows="2"></textarea></label>
+    <label>Cover image (optional)<input class="nl-input" type="file" name="cover" accept="image/*"></label>
+    <label>Schedule for later (optional)<input class="nl-input" type="datetime-local" name="when"></label>
+    <label><input type="checkbox" name="nochat"> Turn listener chat off</label>
+    <label><input type="checkbox" name="nohands"> Do not allow raised hands</label>
+    <button class="nl-plain wide" type="button" data-act="preview">${icon("visibility")} Preview</button>
     <button class="nl-primary wide" type="submit">${icon("mic")} Start room</button></form>`);
   const form = root.querySelector("form"), box = root.querySelector("#nlInvitees");
   form.visibility.onchange = async () => {
@@ -130,24 +180,41 @@ function openCreate() {
     const invited = form.visibility.value === "private" ? [...box.querySelectorAll("input:checked")].map((i) => i.value) : [];
     const ref = doc(collection(db(), "liveRooms")), button = form.querySelector("[type=submit]");
     button.disabled = true;
+    const when = form.when.value ? new Date(form.when.value) : null;
+    if (when && !(when.getTime() > Date.now())) { button.disabled = false; return toast("Choose a time in the future."); }
     try {
+      let cover = "";
+      const file = form.cover.files[0];
+      if (file) {
+        if (!file.type.startsWith("image/") || file.size > 5e6) throw new Error("Choose an image under 5 MB");
+        const up = await window.netChatUploadMedia(file, () => {}); cover = https(typeof up === "string" ? up : up?.secure_url || up?.url) || "";
+      }
       await setDoc(ref, { hostId: me(), title, description: form.description.value.trim(), category: form.category.value, visibility: form.visibility.value,
-        status: "live", invited: [me(), ...invited].slice(0, 100), listenerCount: 0, createdAt: serverTimestamp(), lastSeen: serverTimestamp() });
-    } catch (err) { console.warn(err); button.disabled = false; return toast("Couldn’t create the room."); }
-    join(ref.id);
+        status: when ? "scheduled" : "live", ...(when ? { startsAt: F.Timestamp.fromDate(when) } : {}), cover, rules: form.rules.value.trim(), language: form.language.value, invited: [me(), ...invited].slice(0, 100), listenerCount: 0, createdAt: serverTimestamp(), lastSeen: serverTimestamp() });
+    } catch (err) { console.warn(err); button.disabled = false; return toast("Couldn’t create the room. " + (err.message || "")); }
+    if (form.nochat.checked || form.nohands.checked) await updateDoc(ref, { chatOn: !form.nochat.checked, handsOn: !form.nohands.checked }).catch(() => {});
+    if (invited.length) alertRoom(ref.id, "invite", invited);
+    if (when) { toast("Room scheduled."); return openList(); }
+    alertRoom(ref.id, "live"); join(ref.id);
   };
 }
 async function openInvite() {
   const s = live, list = await contacts(s.data.invited);
+  const already = await Promise.all((s.data.invited || []).filter((u) => u !== me()).map(async (u) => ({ uid: u, ...(await profile(u)) })));
   const sheet = document.createElement("div"); sheet.className = "nl-sheet";
-  sheet.innerHTML = `<h3>Invite to this room</h3><div class="nl-sheet-list">${contactRows(list)}</div><button class="nl-primary wide">Invite</button><button class="nl-plain wide">Cancel</button>`;
+  sheet.innerHTML = `<h3>Invite to this room</h3><div class="nl-sheet-list">${contactRows(list)}${already.length ? "<h4>Invited</h4>" + already.map((c) => `<div class="nl-person">${avatar(c)}<span>${esc(c.name)}</span><i data-uninvite="${esc(c.uid)}">Cancel invite</i></div>`).join("") : ""}</div><button class="nl-primary wide">Invite</button><button class="nl-plain wide">Cancel</button>`;
   root.appendChild(sheet);
   const [ok, cancel] = sheet.querySelectorAll("button");
   cancel.onclick = () => sheet.remove();
+  sheet.querySelectorAll("[data-uninvite]").forEach((el) => { el.onclick = async () => {
+    const uid = el.dataset.uninvite;
+    try { await updateDoc(doc(db(), "liveRooms", s.id), { invited: arrayRemove(uid) }); await api("/moderate", s.id, { uid }).catch(() => {}); el.closest(".nl-person").remove(); toast("Invitation cancelled."); }
+    catch { toast("Couldn’t cancel the invitation."); }
+  }; });
   ok.onclick = async () => {
     const uids = [...sheet.querySelectorAll("input:checked")].map((i) => i.value); sheet.remove();
     if (!uids.length) return;
-    try { await updateDoc(doc(db(), "liveRooms", s.id), { invited: arrayUnion(...uids) }); toast("Invited. They’ll see the room in Live Rooms."); }
+    try { await updateDoc(doc(db(), "liveRooms", s.id), { invited: arrayUnion(...uids) }); alertRoom(s.id, "invite", uids); toast("Invited. They’ll see the room in Live Rooms."); }
     catch { toast("Couldn’t send the invitation."); }
   };
 }
@@ -180,7 +247,7 @@ async function join(id) {
     mine = data.hostId === me();
     const [LK, pass, hostProfile] = await Promise.all([loadSdk(), api("/room", id), profile(data.hostId)]);
     const room = new LK.Room(), E = LK.RoomEvent;
-    s = live = { id, data, room, host: pass.host, hostProfile, speaking: new Set(), audio: new Set(), endsAt: ms(data.createdAt) + pass.maxMinutes * 60000, hostGone: 0, status: "" };
+    s = live = { id, data, room, host: pass.host, hostProfile, speaking: new Set(), audio: new Set(), endsAt: startOf(data) + pass.maxMinutes * 60000, hostGone: 0, status: "" };
     const on = (fn) => (...a) => { if (live === s) fn(...a); };
     room.on(E.ParticipantConnected, on(changed)).on(E.ParticipantDisconnected, on(changed))
       .on(E.ParticipantPermissionsChanged, on((before, p) => {
@@ -202,7 +269,7 @@ async function join(id) {
       if (!s.host && (s.data.banned || []).includes(me())) return end("You were removed from this room.", false);
       watchHands(s); renderRoom();
     }), on(() => end("You no longer have access to this room.", false))));
-    watchRoom(s); screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
+    watchRoom(s); if (!s.host) getDoc(doc(db(), "liveFollows", `${me()}_${s.data.hostId}`)).then((d) => { if (d.exists()) { follows.add(s.data.hostId); renderRoom(); } }).catch(() => {}); screenOn(true); keepAwake(); s.timer = setInterval(tick, 1000); if (s.host) { s.beat = setInterval(heartbeat, 30000); heartbeat(); }
     changed();
   } catch (e) {
     console.warn("Live Rooms: join failed", e);
@@ -217,7 +284,7 @@ function heartbeat() { const s = live; if (s?.host) updateDoc(doc(db(), "liveRoo
 function changed() {
   const s = live; if (!s) return;
   renderRoom();
-  if (s.host) { clearTimeout(s.countTimer); s.countTimer = setTimeout(heartbeat, 2000); }
+  if (s.host) { count(s); clearTimeout(s.countTimer); s.countTimer = setTimeout(heartbeat, 2000); }
 }
 function tick() {
   const s = live; if (!s) return;
@@ -226,7 +293,7 @@ function tick() {
   if (!s.host && !s.room.remoteParticipants.has(s.data.hostId)) { if (++s.hostGone >= 60) return end("The host has left.", false); } else s.hostGone = 0;
   const el = root?.querySelector("#nlTime"); if (el) el.textContent = duration(s);
 }
-const duration = (s) => { const t = Math.max(0, Math.floor((Date.now() - ms(s.data.createdAt)) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const duration = (s) => { const t = Math.max(0, Math.floor((Date.now() - startOf(s.data)) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 /* ---------- safety: moderators, remove, ban, reports ---------- */
 const isMod = (s, uid = me()) => (s.data.mods || []).includes(uid);
 const staff = (s) => s.host || isMod(s);
@@ -242,7 +309,7 @@ async function personSheet(uid) {
   const person = s.room.remoteParticipants.get(uid), b = (act, ic, label) => `<button class="nl-action" data-mod="${act}" data-uid="${esc(uid)}">${icon(ic)} ${label}</button>`;
   const mayAct = uid !== s.data.hostId && (s.host || (isMod(s) && !isMod(s, uid)));
   sheet(p.name, (mayAct ? (person && canSpeak(person) ? b("mute", "mic_off", "Move to listeners") : "") + b("remove", "person_remove", "Remove from room") + b("ban", "block", "Ban from this room") : "")
-    + (s.host ? b("mod", "shield", isMod(s, uid) ? "Remove as moderator" : "Make moderator") : "") + b("report", "flag", "Report"));
+    + (s.host && person && !canSpeak(person) ? b("speak", "mic", "Invite to speak") : "") + (s.host && !isMod(s, uid) ? b("cohost", "stars", "Make co-host") : "") + (s.host ? b("mod", "shield", isMod(s, uid) ? "Remove as moderator" : "Make moderator") : "") + b("report", "flag", "Report"));
 }
 function reportSheet(targetUid, message = "") {
   sheet(targetUid ? "Report this person" : "Report this room", ["Abuse or bullying", "Hate speech", "Sexual content", "Scam or spam", "Something else"]
@@ -257,6 +324,8 @@ async function safetyAction(b) {
       await addDoc(collection(db(), "liveReports"), { roomId: s.id, reporterId: me(), targetUid: uid, message: (b.dataset.message || "").slice(0, 300), reason, status: "open", createdAt: serverTimestamp() });
       toast("Report sent to the NetChat team.");
     } else if (mod === "report") reportSheet(uid);
+    else if (mod === "speak") { await api("/speaker", s.id, { uid, allow: true }); toast("Invited to speak. Their mic stays off until they tap Unmute."); }
+    else if (mod === "cohost") { if ((s.data.mods || []).length >= 5) return toast("A room can have 5 moderators."); await updateDoc(roomDoc(s), { mods: [...(s.data.mods || []), uid] }); await api("/speaker", s.id, { uid, allow: true }); toast("Co-host added."); }
     else if (mod === "mute") await api("/speaker", s.id, { uid, allow: false });
     else if (mod === "remove") { await api("/moderate", s.id, { uid }); toast("Removed from the room."); }
     else if (mod === "ban") { await updateDoc(roomDoc(s), { banned: arrayUnion(uid) }); await api("/moderate", s.id, { uid }); toast("Banned from this room."); }
@@ -312,7 +381,7 @@ async function renderRoom() {
   const micOn = !!host?.p.isMicrophoneEnabled;
   const person = (x) => `<div ${x.uid === me() ? "" : `data-person="${esc(x.uid)}"`}>${avatar(info.get(x.uid))}<small>${isMod(s, x.uid) ? "🛡️ " : ""}${esc(info.get(x.uid).name)}</small></div>`;
   put("nlTop", `<div class="nl-card-top"><h3 class="nl-title">${esc(s.data.title)}</h3><p class="nl-meta">${esc(s.data.category)} · ${s.data.visibility === "private" ? "Private" : "Public"}</p>
-    ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}</div>
+    ${s.data.description ? `<p class="nl-desc">${esc(s.data.description)}</p>` : ""}${s.data.rules ? `<p class="nl-desc">${icon("gavel")} ${esc(s.data.rules)}</p>` : ""}</div>
     ${s.host && !micOn ? `<p class="nl-warn">Your mic is off. Tap <b>Start mic</b> so people can hear you.</p>` : ""}${s.status ? `<p class="nl-warn">${esc(s.status)}</p>` : ""}`);
   put("nlHands", hands.length && staff(s) ? `<h4>Raised hands (${hands.length})</h4>` + hands.map((h) => `<div class="nl-person">${avatar(h)}<span>${esc(h.name)}</span>
       <button class="nl-primary" data-approve="${esc(h.u)}">Approve</button><button class="nl-plain" data-reject="${esc(h.u)}">Reject</button></div>`).join("") : "");
@@ -328,14 +397,15 @@ async function renderRoom() {
       + (s.data.visibility === "private" ? btn("invite", "person_add", "Invite people") : share) : speaking ? btn("unstage", "arrow_downward", "Leave stage") + share : "");
   put("nlBar", (s.room.canPlaybackAudio === false ? btn("hear", "volume_up", "Hear", "on") : "") + btn("emoji", "add_reaction", "React") + main + btn("more", "more_horiz", "More"));
   const safety = (s.host ? btn("lock", s.data.locked ? "lock_open" : "lock", s.data.locked ? "Unlock room" : "Lock room") : btn("report-room", "flag", "Report room"));
-  put("nlMore", extras + safety);
+  const social = s.host ? "" : btn("follow", follows.has(s.data.hostId) ? "person_remove" : "person_add", follows.has(s.data.hostId) ? "Unfollow host" : "Follow host") + btn("gift", "redeem", "Send a free gift");
+  put("nlMore", social + extras + safety);
   const say = root.querySelector(".nl-say input"); say.disabled = !chatOn; say.placeholder = chatOn ? "Say something" : "The host turned chat off";
 }
 async function drawChat(s) {
-  const list = (s.messages || []).filter((m) => m.kind === "chat").slice(-50);
+  const list = (s.messages || []).filter((m) => m.kind !== "react").slice(-50);
   const rows = await Promise.all(list.map(async (m) => {
     const p = await profile(m.uid), time = new Date(ms(m.createdAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return `<div class="nl-msg">${avatar(p)}<div><small>${esc(p.name)} · ${time}</small><p>${esc(m.text)}</p></div>${m.uid !== me() ? `<button class="nl-plain" data-flag="${esc(m.id)}" aria-label="Report message">${icon("flag")}</button>` : ""}${staff(s) || m.uid === me() ? `<button class="nl-plain" data-del="${esc(m.id)}" aria-label="Delete message">${icon("delete")}</button>` : ""}</div>`;
+    return `<div class="nl-msg">${avatar(p)}<div><small>${esc(p.name)} · ${time}</small><p>${m.kind === "gift" ? "sent a gift " : ""}${esc(m.text)}</p></div>${m.uid !== me() ? `<button class="nl-plain" data-flag="${esc(m.id)}" aria-label="Report message">${icon("flag")}</button>` : ""}${staff(s) || m.uid === me() ? `<button class="nl-plain" data-del="${esc(m.id)}" aria-label="Delete message">${icon("delete")}</button>` : ""}</div>`;
   }));
   if (live !== s) return;
   const body = root.querySelector("#nlRoom"), atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 80;
@@ -354,7 +424,8 @@ function watchRoom(s) {
   watchers.push(onSnapshot(recent, (snap) => {
     if (live !== s) return;
     s.messages = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
-    s.messages.forEach((m) => { if (!seen.has(m.id) && !first && m.kind === "react" && REACTIONS.includes(m.text)) burst(m.text); seen.add(m.id); });
+    s.messages.forEach((m) => { if (!seen.has(m.id) && !first && (m.kind === "react" ? REACTIONS : m.kind === "gift" ? GIFTS : []).includes(m.text)) burst(m.text); seen.add(m.id); });
+    count(s);
     first = false; drawChat(s);
   }, (e) => console.warn("Live Rooms chat", e)));
   watchHands(s);
@@ -419,12 +490,20 @@ function micHelp(error) {
   later.onclick = () => { sheet.remove(); renderRoom(); };
 }
 
+async function toggleFollow() {
+  const s = live, host = s.data.hostId, ref = doc(db(), "liveFollows", `${me()}_${host}`);
+  try {
+    if (follows.has(host)) { await deleteDoc(ref); follows.delete(host); toast("Unfollowed."); }
+    else { await setDoc(ref, { followerId: me(), hostId: host }); follows.add(host); toast("Following. You’ll be told when they go live."); }
+    renderRoom();
+  } catch { toast("Publish the newest Firebase rules first."); }
+}
 /* leave (listener) or end (host). Always releases the microphone and removes audio players. */
 async function end(message, tellServer = true) {
   const s = live; if (!s) return; live = null; letSleep();
   clearInterval(s.timer); clearInterval(s.beat); clearTimeout(s.countTimer); stopWatching();
   if (s.host && tellServer) {
-    try { await updateDoc(doc(db(), "liveRooms", s.id), { status: "ended", endedAt: serverTimestamp() }); await api("/room-end", s.id); } catch (e) { console.warn(e); }
+    try { count(s); await updateDoc(doc(db(), "liveRooms", s.id), { status: "ended", endedAt: serverTimestamp(), stats: summary(s) }); await api("/room-end", s.id); } catch (e) { console.warn(e); }
   }
   s.room.disconnect(); s.audio.forEach((el) => el.remove());
   if (message) toast(message);
@@ -454,6 +533,14 @@ document.addEventListener("click", (e) => {
   }
   root.querySelectorAll(".nl-pop, .nl-menu").forEach((el) => { el.hidden = true; });
   if (live && (b.dataset.react || b.dataset.del || b.dataset.approve || b.dataset.reject || b.dataset.unstage || ["unstage", "hand", "chat", "hands"].includes(b.dataset.act))) return void roomAction(b);
+  if (live && b.dataset.act === "follow") return void toggleFollow();
+  if (live && b.dataset.act === "gift") return sheet("Send a free gift to the host", GIFTS.map((g) => `<button class="nl-gift" data-gift="${g}">${g}</button>`).join(""));
+  if (live && b.dataset.gift) { b.closest(".nl-sheet").remove(); return void post("gift", b.dataset.gift).catch(() => toast("Couldn’t send the gift.")); }
+  if (b.dataset.start || b.dataset.cancel || b.dataset.remind) return void listAction(b);
+  if (b.dataset.act === "preview") {
+    const f = root.querySelector("form");
+    return sheet("Preview", `<div class="nl-card">${f.cover.files[0] ? `<img class="nl-cover" src="${URL.createObjectURL(f.cover.files[0])}" alt="">` : ""}<span class="nl-card-text"><b>${esc(f.title.value || "Room title")}</b><small>${esc(f.category.value)} · ${esc(f.language.value)} · ${esc(f.visibility.value)}</small><small>${esc(f.description.value)}</small><small>${esc(f.rules.value)}</small></span></div>`);
+  }
   if (b.dataset.room) return join(b.dataset.room);
   if (b.dataset.cat) { filter = b.dataset.cat; root.querySelectorAll("[data-cat]").forEach((c) => c.classList.toggle("on", c === b)); return drawList(); }
   const act = b.dataset.act;

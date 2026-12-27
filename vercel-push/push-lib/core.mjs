@@ -536,6 +536,53 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     return { status: 200, json: result };
   }
 
+  /** Live Rooms alerts. Only the host can trigger them; recipients and wording come from Firestore. */
+  async function notifyRoom(body) {
+    const actor = await actorFrom(body.idToken);
+    const roomId = need(ID_RE, body.roomId, 'room id');
+    const invite = body.kind === 'invite';
+    const snap = await db.doc(`liveRooms/${roomId}`).get();
+    if (!snap.exists) throw fail(404, 'Room not found.');
+    const room = snap.data();
+    if (room.hostId !== actor.uid) throw fail(403, 'Only the host can send room alerts.');
+    const t = now();
+    const result = { ok: true, recipients: 0, eligible: 0, sent: 0, failed: 0, removed: 0 };
+    if (room.status === 'ended' || (!invite && room.status !== 'live')) return { status: 200, json: result };
+    const invited = Array.isArray(room.invited) ? room.invited : [];
+    let targets;
+    if (invite) targets = (Array.isArray(body.uids) ? body.uids : []).filter((u) => invited.includes(u));
+    else if (room.visibility === 'private') targets = invited;
+    else {
+      const [follows, reminds] = await Promise.all([
+        db.collection('liveFollows').where('hostId', '==', actor.uid).limit(500).get(),
+        db.collection('liveReminders').where('roomId', '==', roomId).limit(500).get()]);
+      targets = [...follows.docs.map((d) => d.data().followerId), ...reminds.docs.map((d) => d.data().uid), ...invited];
+    }
+    targets = [...new Set(targets)].filter((u) => typeof u === 'string' && u !== actor.uid).slice(0, 500);
+    result.recipients = targets.length;
+    if (!targets.length) return { status: 200, json: result };
+    const settings = await userSettings(targets);
+    const blocks = await db.getAll(...targets.map((u) => db.doc(`user/${u}/blockedUsers/${actor.uid}`)));
+    const eligible = [];
+    for (let i = 0; i < targets.length; i++) {
+      const uid = targets[i];
+      if (blocks[i].exists || (settings[uid] && settings[uid].roomNotif === false)) continue;
+      try { await db.doc(`pushSent/room_${invite ? 'invite' : 'live'}_${roomId}__${uid}`).create({ at: t, by: actor.uid }); eligible.push(uid); }
+      catch (e) { if (!isExists(e)) throw e; }
+    }
+    result.eligible = eligible.length;
+    if (!eligible.length) return { status: 200, json: result };
+    const me = await db.doc(`user/${actor.uid}`).get();
+    const name = String((me.exists && me.data().userFullname) || 'Someone').trim().slice(0, 60);
+    const title = String(room.title || 'Live room').slice(0, 60);
+    await deliver(await activeDevices(eligible), (d) => ({
+      type: 'system', kind: invite ? 'room_invite' : 'room_live', itemId: `room_${roomId}`, recipientUid: d.uid, ts: String(t),
+      title: invite ? 'Room invitation' : `${name} is live`,
+      preview: invite ? `${name} invited you to “${title}” (${room.visibility})` : `${title}. Open Live Rooms to join.`
+    }), result);
+    return { status: 200, json: result };
+  }
+
   async function handle(body) {
     try {
       if (!body || typeof body !== 'object') throw fail(400, 'Invalid request.');
@@ -546,6 +593,7 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
         case 'notifyChannel': return await notifyChannel(body);
         case 'notifySystem': return await notifySystem(body);
         case 'notifyCall': return await notifyCall(body);
+        case 'notifyRoom': return await notifyRoom(body);
         default: throw fail(400, 'Unknown action.');
       }
     } catch (e) {

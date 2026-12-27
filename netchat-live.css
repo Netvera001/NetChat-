@@ -118,3 +118,9 @@
 /* stage 3: safety */
 #ncLive .nl-action { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 8px; text-align: left; border-bottom: 1px solid #222b3d; }
 [data-person] { cursor: pointer; }
+
+/* stage 4 */
+.nl-cover { width: 56px; height: 56px; flex: none; border-radius: 14px; object-fit: cover; }
+#nlList h4 { margin: 14px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #93a0b8; }
+.nl-person i { font-style: normal; color: #ff7b93; cursor: pointer; }
+#ncLive .nl-gift { font-size: 34px; padding: 10px; }
