@@ -14,7 +14,7 @@ const has = (v) => typeof v === "string" && v.trim().length > 0;
 const ms = (t) => (t?.toMillis ? t.toMillis() : t ? new Date(t).getTime() || 0 : 0);
 const dayKey = (t) => new Date(t).toISOString().slice(0, 10);
 const step = async (name, fn) => { try { return await fn(); } catch (e) { if (!e.step) e.step = name; throw e; } };
-const cnt = async (q) => { try { return (await F.getCountFromServer(q)).data().count; } catch (e) { console.warn("count failed", e.code); return null; } };
+const cnt = async (q) => { try { return (await Promise.race([F.getCountFromServer(q), new Promise((_, no) => setTimeout(() => no({ code: "timeout" }), 8000))])).data().count; } catch (e) { console.warn("count failed", e.code); return null; } };
 
 export function profileStatus(u = {}) {
   const name = has(u.userFullname), photo = has(u.profileImage), about = has(u.about);
@@ -28,7 +28,7 @@ function streak(days) {
 
 async function scanMessages(db, uid, chats, wm) {
   const r = { messagesSent: 0, repliesSent: 0, mediaPhotos: 0, mediaVideos: 0, mediaVoice: 0, mediaFiles: 0, pollsCreated: 0, groupMessages: 0, days: [], wm };
-  for (const c of chats) {
+  await Promise.all(chats.map(async (c) => { // all chats at once, not one after another
     let snap;
     const col = F.collection(db, "chats", c.id, "messages");
     try { snap = await F.getDocs(F.query(col, F.where("senderId", "==", uid), F.where("timestamp", ">", new Date(wm)), F.orderBy("timestamp", "asc"))); }
@@ -49,8 +49,22 @@ async function scanMessages(db, uid, chats, wm) {
       }
       r.days.push(dayKey(t)); r.wm = Math.max(r.wm, t);
     });
-  }
+  }));
   return r;
+}
+
+/** Last saved totals only: two quick reads. */
+export async function savedAchievements({ db, uid, cfg }) {
+  const stats = (await F.getDoc(F.doc(db, "user", uid, "appStats", "summary"))).data() || {};
+  const unlocked = {}; let tiersUnlocked = 0, tiersTotal = 0, started = 0;
+  const saved = {}; (await F.getDocs(F.collection(db, "user", uid, "achievements"))).forEach((d) => (saved[d.id] = d.data()));
+  for (const a of cfg.achievements) {
+    const history = {}; let level = null;
+    for (const t of a.tiers) { tiersTotal++; const at = ms(saved[a.id]?.[t.level + "At"]); if (at) { history[t.level] = at; level = t.level; tiersUnlocked++; } }
+    if (level) unlocked[a.id] = { level, history };
+    if (Number(stats[a.metric] || 0) > 0) started++;
+  }
+  return { stats, unlocked, summary: { tiersUnlocked, tiersTotal, achievementsStarted: started, achievementsTotal: cfg.achievements.length } };
 }
 
 /** Derives stats, saves them and any newly earned unlocks. Returns what the screen needs. */
@@ -80,14 +94,14 @@ export async function syncAchievements({ db, uid, cfg, userDoc }) {
     ]);
     Object.assign(live, { contacts, callsPlaced: calls, statusesPosted: statuses, communitiesCreated: comms, invitesCredited: invites });
     let reacts = 0, votes = 0, stars = 0, ok = true;
-    for (const c of chats) {
+    await Promise.all(chats.map(async (c) => {
       const col = F.collection(db, "chats", c.id, "messages");
       const [a, b, s] = await Promise.all([
         cnt(F.query(col, F.where(new F.FieldPath("reactions", uid), ">", ""))),
         cnt(F.query(col, F.where(new F.FieldPath("pollVotes", uid), ">", ""))),
         cnt(F.query(col, F.where(new F.FieldPath("stars", uid), "==", true)))]);
       if (a === null || b === null || s === null) ok = false; else { reacts += a; votes += b; stars += s; }
-    }
+    }));
     if (ok) Object.assign(live, { reactionsGiven: reacts, pollVotes: votes, starsGiven: stars });
     const next = { ...cur }; delete next.updatedAt;
     for (const k of ["messagesSent", "repliesSent", "mediaPhotos", "mediaVideos", "mediaVoice", "mediaFiles", "pollsCreated", "groupMessages"]) next[k] = Number(cur[k] || 0) + scan[k];

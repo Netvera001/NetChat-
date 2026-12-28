@@ -47,3 +47,11 @@
 @keyframes ncl-fade { from { opacity: 0; } }
 @keyframes ncl-up { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { .ncl, .ncl * { animation: none !important; } }
+/* Flat Locked chats and Archived rows, lined up with the chat photos. */
+.ncl-entry, #chatList .nxc-archive-row { min-height: 48px; border: 0; border-radius: 0; background: none; font-weight: 600; font-size: 15px; }
+.ncl-entry { margin: 0 16px; padding: 0 0 0 13px; gap: 12px; }
+.ncl-entry .material-symbols-outlined { width: 50px; font-size: 22px; color: #9fb0c8; }
+#chatList .nxc-archive-row { padding-block: 0; }
+#chatList .nxc-archive-row .nxc-ar-ic .material-symbols-outlined { background: none; color: #9fb0c8; }
+#chatList .badge { color: #fff !important; }
+#chatList .nxc-badge { background: #2563eb; color: #fff; }

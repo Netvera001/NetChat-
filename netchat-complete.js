@@ -278,7 +278,7 @@ function ensureArchiveRow() {
   const ids = archivedIds(); let row = list.querySelector(".nxc-archive-row");
   if (!ids.length) { row?.remove(); return; }
   const unread = ids.reduce((s, id) => s + unreadOf(id), 0);
-  const html = `<span class="nxc-ar-ic">${icon("archive")}</span><b>Archived</b>${unread ? `<span class="nxc-badge">${unread}</span>` : ""}<span class="nxc-ar-count">${ids.length}</span>`;
+  const html = `<span class="nxc-ar-ic">${icon("archive")}</span><b>Archived</b>${unread ? `<span class="nxc-badge">${unread}</span>` : ""}`;
   if (!row) { row = document.createElement("button"); row.type = "button"; row.className = "nxc-archive-row"; row.onclick = () => window.netChatOpenFeature("archived"); list.prepend(row); }
   if (row.innerHTML !== html) row.innerHTML = html;
   if (list.firstElementChild !== row) list.prepend(row);
@@ -393,7 +393,17 @@ renderers.achievements = async (body, h) => {
       ({ cfg, userDoc, state } = saved);
       // Show the saved copy now; update it quietly for the next visit.
       if (navigator.onLine) refresh().catch((e) => console.warn("Achievements refresh failed:", e));
-    } else ({ cfg, userDoc, state } = await refresh());
+    } else {
+      // First visit: show the saved totals now and count in the background.
+      const quick = async () => {
+        const config = await loadConfig();
+        const user = (await getDoc(doc(db(), "user", me()))).data() || {};
+        return { config, user, result: await ACH.savedAchievements({ db: db(), uid: me(), cfg: config }) };
+      };
+      const q = await Promise.race([quick(), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("slow"), { code: "unavailable" })), 12000))]);
+      cfg = q.config; userDoc = q.user; state = q.result;
+      refresh().then(() => { if (body.querySelector(".nc-achievement-summary")) h.reopen(); }).catch((e) => console.warn("Achievements refresh failed:", e));
+    }
   }
   catch (error) {
     console.error("Achievements failed:", error);

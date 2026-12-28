@@ -60,7 +60,7 @@ class BiometricBridge(private val activity: Activity, private val web: WebView) 
     @JavascriptInterface
     fun unlock() = activity.runOnUiThread {
         if (!trusted()) return@runOnUiThread
-        if (Build.VERSION.SDK_INT < 28) return@runOnUiThread lockReply("Use your password.")
+        if (Build.VERSION.SDK_INT < 28) return@runOnUiThread lockReply("Try again.")
         try {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (!store.containsAlias(LOCK_KEY)) {
@@ -75,22 +75,22 @@ class BiometricBridge(private val activity: Activity, private val web: WebView) 
             signer.initSign(store.getKey(LOCK_KEY, null) as PrivateKey)
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle("Unlock NetChat chats")
-                .setNegativeButton("Use password", activity.mainExecutor) { _, _ -> lockReply("Enter your password.") }
+                .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> lockReply("Cancelled.") }
                 .build()
             prompt.authenticate(BiometricPrompt.CryptoObject(signer), CancellationSignal(), activity.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         try {
-                            val s = result.cryptoObject?.signature ?: return lockReply("Use your password.")
+                            val s = result.cryptoObject?.signature ?: return lockReply("Try again.")
                             s.update("chatlock".toByteArray())
                             s.sign()
                             lockReply(null)
-                        } catch (e: Exception) { lockReply("Use your password.") }
+                        } catch (e: Exception) { lockReply("Try again.") }
                     }
                     override fun onAuthenticationError(code: Int, message: CharSequence) = lockReply(message.toString())
                 })
         } catch (e: Exception) {
-            lockReply("Fingerprint unavailable or changed. Use your password.")
+            lockReply("Fingerprint unavailable or changed. Try again.")
         }
     }
 
