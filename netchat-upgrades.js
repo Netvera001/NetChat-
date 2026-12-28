@@ -957,18 +957,24 @@ async function toggleMute(conversationId, suppliedData = null) {
   } catch (error) { console.error("Mute failed:", error); notify("Could not save notification setting"); }
 }
 async function setArchived(card, archived = true) {
-  const id = card?.dataset.conversationId || card?.id || card?.chatId;
+  const id = card?.dataset?.conversationId || card?.id || card?.chatId;
   if (!id) return;
   const data = card?.chatData || (await getDoc(doc(window.netChatDB, "chats", id))).data() || {};
   const title = data.groupName || card?.querySelector?.("h3")?.textContent || "Chat";
   const archiveRef = doc(window.netChatDB, "user", me(), "archivedChats", id);
   if (archived) {
-    await setDoc(archiveRef, { chatId: id, title, lastMessage: data.lastMessage || "", archivedAt: serverTimestamp() });
-    if (card?.classList?.contains("nx-archive-exit")) {
-      await new Promise(resolve => setTimeout(resolve, 260));
-    }
+    const saving = setDoc(archiveRef, { chatId: id, title, lastMessage: data.lastMessage || "", archivedAt: serverTimestamp() });
+    saving.catch(() => {});
+    if (card?.classList?.contains("nx-archive-exit")) await new Promise(resolve => setTimeout(resolve, 260));
+    const parent = card?.parentNode, next = card?.nextSibling;
+    const restore = () => {
+      if (!parent) return;
+      card.classList.remove("nx-archive-exit"); card.removeAttribute("style");
+      parent.insertBefore(card, next?.isConnected ? next : null);
+    };
     card?.remove?.();
-    notify("Chat archived", { action: () => setArchived({ id }, false) });
+    notify("Chat archived", { action: () => { restore(); return setArchived({ id }, false); } });
+    try { await saving; } catch (error) { restore(); throw error; }
   } else {
     await deleteDoc(archiveRef);
     const snap = await getDoc(doc(window.netChatDB, "chats", id));
@@ -981,11 +987,12 @@ async function openChatActions(card) {
   let data; try { data = (await getDoc(doc(window.netChatDB, "chats", id))).data(); } catch { notify("Chat settings could not be loaded"); return; }
   const title = $("h3", card)?.textContent || "Chat";
   const muted = (data.mutedBy || []).includes(me()); const pinned = (data.pinnedBy || []).includes(me()); const unread = Number(data.unreadCount?.[me()] || 0) > 0;
-  const modal = actionSheet(title, "Actions affect your account only unless stated", `<div class="nx-action-list"><button data-chat-action="archive">${icon("archive")}Archive chat</button><button data-chat-action="read">${icon(unread ? "mark_email_read" : "mark_email_unread")}${unread ? "Mark as read" : "Mark as unread"}</button><button data-chat-action="mute">${icon(muted ? "notifications" : "notifications_off")}${muted ? "Unmute" : "Mute notifications"}</button><button data-chat-action="pin">${icon("push_pin")}${pinned ? "Unpin" : "Pin chat"}</button><button class="danger" data-chat-action="delete">${icon("delete")}Delete chat for me</button></div>`);
+  const modal = actionSheet(title, "Actions affect your account only unless stated", `<div class="nx-action-list"><button data-chat-action="archive">${icon("archive")}Archive chat</button><button data-chat-action="read">${icon(unread ? "mark_email_read" : "mark_email_unread")}${unread ? "Mark as read" : "Mark as unread"}</button><button data-chat-action="mute">${icon(muted ? "notifications" : "notifications_off")}${muted ? "Unmute" : "Mute notifications"}</button><button data-chat-action="pin">${icon("push_pin")}${pinned ? "Unpin" : "Pin chat"}</button><button data-chat-action="lock">${icon("lock")}Lock chat</button><button class="danger" data-chat-action="delete">${icon("delete")}Delete chat for me</button></div>`);
   modal.root.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-chat-action]"); if (!button) return;
     const action = button.dataset.chatAction; button.disabled = true;
     try {
+      if (action === "lock") { modal.close(); window.NCLock?.lock(id); return; }
       if (action === "archive") await setArchived(card, true);
       if (action === "read") await updateDoc(doc(window.netChatDB, "chats", id), { [`unreadCount.${me()}`]: unread ? 0 : Math.max(1, Number(data.unreadCount?.[me()] || 0)) });
       if (action === "mute") await toggleMute(id, data);

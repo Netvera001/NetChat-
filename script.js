@@ -174,6 +174,8 @@ async function openConversation(target, conversationId, options = {}) {
     return false;
   }
 
+  if (window.NCLock && !(await window.NCLock.allow(isGroup ? conversationId : createConversationId(user.uid, targetUid)))) return false;
+
   setTypingStatus(false);
   clearTimeout(typingTimeout);
   cleanupConversationListeners();
@@ -187,6 +189,8 @@ async function openConversation(target, conversationId, options = {}) {
     }).catch((error) => console.warn("Chat preferences could not be loaded:", error));
   }
 
+  const screenEl = document.getElementById("chatScreen");
+  if (screenEl) screenEl.dataset.conversationId = activeConversationId; // used by Chat Lock
   const avatar = document.getElementById("chatUserAvatar");
   const name = document.getElementById("chatUserName");
   const status = document.getElementById("chatUserStatus");
@@ -1713,7 +1717,7 @@ window.netChatUserReady.then(() => {
       let currentDx = 0;
       let originalHeight = 0;
 
-      const showUndoArchive = () => {
+      const showUndoArchive = (restore) => {
         document.querySelector(".nc-archive-undo")?.remove();
         const bar = document.createElement("div");
         bar.className = "nc-archive-undo";
@@ -1724,6 +1728,7 @@ window.netChatUserReady.then(() => {
         bar.querySelector("button").addEventListener("click", async () => {
           if (closed) return;
           closed = true; clearTimeout(timer);
+          restore(); bar.remove();
           try {
             await deleteDoc(doc(window.netChatDB, "user", currentUserId, "archivedChats", chatId));
             bar.remove();
@@ -1751,7 +1756,16 @@ window.netChatUserReady.then(() => {
           card.style.opacity = "0";
           card.style.transform = "translateX(-110%)";
         });
-        showUndoArchive();
+        const next = card.nextSibling;
+        let undone = false;
+        const restore = () => {
+          undone = true;
+          card.classList.remove("chat-card-archiving");
+          card.removeAttribute("style");
+          if (!card.isConnected) chatList.insertBefore(card, next?.isConnected ? next : null);
+        };
+        showUndoArchive(restore);
+        setTimeout(() => { if (!undone) card.remove(); }, 280);
         try {
           await setDoc(archiveRef, {
             chatId,
@@ -1759,11 +1773,9 @@ window.netChatUserReady.then(() => {
             lastMessage: chatData.lastMessage || "",
             archivedAt: serverTimestamp()
           });
-          setTimeout(() => card.remove(), 280);
         } catch (error) {
           console.error("Archive failed:", error);
-          card.classList.remove("chat-card-archiving");
-          card.removeAttribute("style");
+          restore();
           document.querySelector(".nc-archive-undo")?.remove();
           toast("Could not archive chat. Check your connection.");
         }
@@ -1827,6 +1839,11 @@ window.netChatUserReady.then(() => {
     applyChatListFilters();
     window.netChatChatsDrawn = true; // hides the loading message
   };
+
+  // Archive, restore and Undo redraw the list at once, without refreshing the app.
+  onSnapshot(collection(window.netChatDB, "user", currentUserId, "archivedChats"),
+    () => { if (latestChats) redrawSoon(); },
+    (error) => console.warn("Archive listener failed:", error));
 
   onSnapshot(chatsQuery, (snapshot) => {
     latestChats = snapshot;

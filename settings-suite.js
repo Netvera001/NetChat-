@@ -199,7 +199,8 @@
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
       try {
         const body = prefs.get("previews") ? (message.text || (message.media?.length ? "📎 Attachment" : "New message")) : "New message";
-        new Notification(isGroup ? (chat.groupName || "Group") : "NetChat", { body, tag: conversationId, icon: "icons/netchat-192.png" });
+        const locked = window.NCLock?.isLocked(conversationId);
+        new Notification(!locked && isGroup ? (chat.groupName || "Group") : "NetChat", { body: locked ? "New message" : body, tag: conversationId, icon: "icons/netchat-192.png" });
       } catch {}
     }
   });

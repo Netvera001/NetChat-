@@ -1,0 +1,49 @@
+.chat-card.nc-locked { display: none !important; }
+.ncl-entry { display: flex; align-items: center; gap: 22px; width: calc(100% - 32px); margin: 4px 16px 10px; padding: 16px 20px; border-radius: 18px; border: 1px solid rgba(0,240,255,.18); background: rgba(0,240,255,.05); color: var(--wa-text-primary); font: 600 1rem inherit; }
+.ncl-entry[hidden] { display: none; }
+.ncl-entry .material-symbols-outlined, .ncl h3 + p a { color: var(--wa-neon-blue); }
+.ncl { position: fixed; inset: 0; z-index: 100000; background: var(--wa-bg-dark); color: var(--wa-text-primary); }
+.ncl-panel { display: flex; flex-direction: column; height: 100%; max-width: 520px; margin: auto; padding-top: env(safe-area-inset-top); }
+.ncl header { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-bottom: 1px solid var(--wa-glass-border); }
+.ncl h2 { flex: 1; margin: 0; font-size: 1.3rem; }
+.ncl main { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 22px 20px calc(22px + env(safe-area-inset-bottom)); }
+.ncl h3 { margin: 0; text-align: center; font-size: 1.3rem; }
+.ncl p { margin: 0; text-align: center; line-height: 1.5; color: #8b9bb4; }
+.ncl-hero { align-self: center; display: grid; place-items: center; width: 112px; height: 112px; flex: none; border-radius: 50%; background: rgba(0,240,255,.1); box-shadow: 0 0 40px rgba(0,240,255,.15); color: var(--wa-neon-blue); }
+.ncl-hero span { font-size: 56px; }
+.ncl-field { display: block; margin-top: 8px; padding: 8px 14px 10px; border: 2px solid var(--wa-neon-blue); border-radius: 14px; }
+.ncl-field span { font-size: .8rem; color: var(--wa-neon-blue); }
+.ncl-field input { width: 100%; border: 0; outline: 0; padding: 6px 0; background: none; color: inherit; font-size: 1.2rem; }
+.ncl .ncl-error { color: #ff8d8d; min-height: 1.5em; }
+.ncl button { cursor: pointer; font-family: inherit; }
+.ncl-main, .ncl-alt, .ncl-link { flex: none; min-height: 52px; border-radius: 28px; border: 1px solid transparent; font-size: 1rem; font-weight: 700; }
+.ncl-main { margin-top: auto; background: linear-gradient(100deg, var(--wa-neon-blue), #2bd4c4); color: #04121a; }
+.ncl-alt { border-color: var(--wa-neon-blue); background: none; color: var(--wa-neon-blue); }
+.ncl-link { background: none; color: #8b9bb4; }
+.ncl-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 14px; background: var(--wa-glass-bg); color: inherit; }
+.ncl-row { display: flex; align-items: center; gap: 8px; }
+.ncl-row .chat-card { flex: 1; min-width: 0; margin: 0; }
+.ncl-option { display: flex; align-items: center; gap: 18px; padding: 14px 4px; border: 0; background: none; color: inherit; text-align: left; }
+.ncl-option div { flex: 1; }
+.ncl-option strong, .ncl-option small { display: block; }
+.ncl-option strong { font-size: 1.05rem; margin-bottom: 4px; }
+.ncl-option small { color: #8b9bb4; line-height: 1.45; font-size: .9rem; }
+.ncl-switch { width: 50px; height: 28px; flex: none; border-radius: 20px; background: #334155; position: relative; }
+.ncl-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: .2s; }
+.ncl-switch.on { background: var(--wa-neon-blue); }
+.ncl-switch.on::after { left: 26px; }
+.ncl-sheet { background: rgba(0,0,0,.65); }
+.ncl-sheet .ncl-panel { justify-content: flex-end; }
+.ncl-sheet header, .ncl-sheet main { background: #0b1626; border: 0; }
+.ncl-sheet header { border-radius: 28px 28px 0 0; }
+.ncl-sheet main { flex: none; max-height: 80%; }
+.ncl-under { z-index: 1499; }
+.ncl-row > .ncl-chat { flex: 1; min-width: 0; }
+.ncl-toast { z-index: 100002; display: flex; align-items: center; gap: 18px; white-space: nowrap; }
+.ncl-toast button { border: 0; border-radius: 10px; padding: 9px 16px; background: rgba(0,224,255,.14); color: #5fe0f5; font: inherit; font-weight: 700; }
+.ncl main { animation: ncl-fade .18s ease-out; }
+.ncl-sheet { animation: ncl-fade .18s ease-out; }
+.ncl-sheet .ncl-panel { animation: ncl-up .24s cubic-bezier(.25,.8,.25,1); }
+@keyframes ncl-fade { from { opacity: 0; } }
+@keyframes ncl-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .ncl, .ncl * { animation: none !important; } }

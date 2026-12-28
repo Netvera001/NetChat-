@@ -267,7 +267,7 @@ renderers.archived = async (body, h) => {
     const restore = e.target.closest("[data-restore]");
     if (restore) { e.stopPropagation(); restore.disabled = true; try { await deleteDoc(doc(db(), "user", me(), "archivedChats", restore.dataset.restore)); toast("Chat restored"); } catch (er) { console.error(er); toast("Could not restore chat"); restore.disabled = false; } return; }
     const row = e.target.closest("[data-open]"); if (!row) return;
-    const target = await targetFor(row.dataset.open); window.netChatCloseFeature?.(); await window.netChatOpenConversation(target, row.dataset.open, { focus: true });
+    const target = await targetFor(row.dataset.open); window.netChatCloseFeature?.(); window.addEventListener("netchat:chat-closed", () => window.netChatOpenFeature("archived"), { once: true }); await window.netChatOpenConversation(target, row.dataset.open, { focus: true });
   };
   body.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-open]")) { e.preventDefault(); e.target.click(); } };
   await draw();

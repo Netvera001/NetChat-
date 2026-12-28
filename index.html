@@ -47,7 +47,9 @@
   <link rel="stylesheet" href="netchat-align.css?v=57">
 
 <link rel="stylesheet" href="netchat-voice.css">
+<link rel="stylesheet" href="netchat-chatlock.css?v=20261229a">
 <link rel="stylesheet" href="netchat-media-preview.css?v=20261225c">
+<link rel="stylesheet" href="netchat-lists.css?v=20261228b">
 </head>
 <body>
 
@@ -907,6 +909,7 @@
       <li class="menu-item" id="muteChatMenuItem"><span class="material-symbols-outlined">notifications_off</span> Mute notifications</li>
       <li class="menu-item" data-nf-translation><span class="material-symbols-outlined">translate</span> Auto-translate</li>
                 <li class="menu-item" id="disappearingMenuItem"><span class="material-symbols-outlined">timer</span> Disappearing messages</li>
+      <li class="menu-item" id="chatLockMenuItem"><span class="material-symbols-outlined">lock</span> <span>Lock chat</span></li>
       <li class="menu-item"><span class="material-symbols-outlined">palette</span> Chat theme</li>
       <li class="menu-item" id="openMoreBtn">
         <div class="menu-item-content">
@@ -1219,13 +1222,14 @@
  </main>
  
 <script>window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.netChatDeferredInstallPrompt=event;});</script>
-<script type="module" src="script.js?v=20261225c"></script>
+<script type="module" src="script.js?v=20261229a"></script>
 <script type="module" src="admin-gate-search.js"></script>
 <script type="module" src="netchat-voice.js"></script>
 
-<script type="module" src="netchat-upgrades.js?v=20261225"></script>
+<script type="module" src="netchat-chatlock.js?v=20261229a"></script>
+<script type="module" src="netchat-upgrades.js?v=20261229a"></script>
 <script type="module" src="netchat-avatar-fallback.js?v=1"></script>
-<script type="module" src="netchat-complete.js?v=20261221a"></script>
+<script type="module" src="netchat-complete.js?v=20261228b"></script>
 <script type="module" src="netchat-features.js?v=20261225"></script>
 <script type="module" src="netchat-devices.js?v=20261218a"></script>
 <script type="module" src="netchat-backup.js?v=20261211a"></script>
@@ -1255,6 +1259,7 @@
 <script src="chat-menu.js?v=20261208a"></script>
 <script src="netchat-layout-fixes.js?v=20261220c" defer></script>
 
+<script type="module" src="netchat-nav.js?v=20261229a"></script>
 </body>
 </html>
 

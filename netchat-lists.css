@@ -1,0 +1,22 @@
+/* Archived row, Archived chats, Locked chats and the Undo bar. */
+#chatList .nxc-archive-row { gap: 12px; min-height: 62px; padding: 6px 13px; }
+#chatList .nxc-archive-row .nxc-ar-ic { flex: 0 0 50px; width: 50px; height: 44px; }
+#chatList .nxc-archive-row .nxc-ar-ic .material-symbols-outlined { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 13px; background: rgba(0,224,255,.11); color: #5fe0f5; font-size: 22px; line-height: 1; }
+#chatList .nxc-archive-row .nxc-ar-count { min-width: 24px; margin-right: 6px; text-align: center; }
+
+.nxa-list, .ncl-list { display: flex; flex-direction: column; gap: 10px; }
+.nxa-row, .ncl-chat { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 76px; padding: 11px 12px; border: 1px solid rgba(255,255,255,.07); border-radius: 20px; background: rgba(255,255,255,.035); color: var(--wa-text-primary, #eef2f8); font: inherit; text-align: left; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.nxa-row:active, .ncl-chat:active { background: rgba(0,224,255,.08); }
+.nxa-avatar, .ncl-chat > img { flex: 0 0 52px; width: 52px; height: 52px; border-radius: 17px; object-fit: cover; }
+.nxa-row .nxa-copy, .ncl-chat > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ncl-chat b, .ncl-chat small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ncl-chat b { font-size: 16px; font-weight: 600; }
+.ncl-chat small { font-size: 14px; color: #93a2ba; }
+.ncl-chat time { align-self: flex-start; margin-top: 5px; flex: none; font-size: 12px; color: #7f8da5; }
+.nxa-row .nxa-restore { border: 0; border-radius: 14px; background: rgba(0,224,255,.11); color: #5fe0f5; }
+.ncl .ncl-hint { margin-top: 6px; font-size: .85rem; }
+
+.nxup-toast.show { pointer-events: auto; }
+.nxup-toast { display: flex; align-items: center; gap: 18px; white-space: nowrap; }
+.nxup-toast:not(.show) { visibility: hidden; }
+.nxup-toast button { border: 0; border-radius: 10px; padding: 9px 16px; background: rgba(0,224,255,.14); color: #5fe0f5; font: inherit; font-weight: 700; cursor: pointer; }

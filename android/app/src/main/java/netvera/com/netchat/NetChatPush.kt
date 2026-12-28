@@ -352,6 +352,11 @@ object NetChatPush {
         val text = if (preview.isNotEmpty()) preview else "You have received a new message."
         val whenMs = data["ts"]?.toLongOrNull() ?: System.currentTimeMillis()
         val open = openIntent(ctx).apply { putExtra(EXTRA_CHAT_ID, chatId) }
+        val locked = ctx.getSharedPreferences("netchat_lock", Context.MODE_PRIVATE).getStringSet("ids", null)
+        if (locked?.contains(chatId) == true) {
+            postStacked(ctx, chatId, openIntent(ctx), chatId.hashCode(), null, "NetChat", null, null, "New message", whenMs, "NetChat")
+            return
+        }
         val person = if (senderName.isNotEmpty()) senderName else "NetChat"
 
         if (isGroup) {
