@@ -59,7 +59,7 @@ async function askPermissions() {
   } catch (e) { console.warn("Live Rooms: notification question failed", e); }
 }
 async function enter() {
-  if (asking) return;
+  if (!open4me || asking) return;
   if (live) return showRoom();
   asking = true;
   try { await askPermissions(); } finally { asking = false; }
@@ -236,6 +236,7 @@ async function api(path, roomId, extra = {}) {
   return data;
 }
 async function join(id) {
+  if (!open4me) return toast("Live Rooms are not available yet.");
   if (live || joining) return showRoom();
   if (window.NetChatCalls?.isActive()) return toast("Finish your call before joining a room.");
   joining = true; stopWatching();
@@ -556,8 +557,30 @@ document.addEventListener("input", (e) => { if (e.target.classList?.contains("nl
 window.addEventListener("pagehide", () => { live?.room.disconnect(); });
 
 /* a shared link (?room=ID) opens that room once you are signed in */
+/* closed by default: the icon appears only when an admin opens Live Rooms, or for listed test accounts */
+var open4me = false;
+function applyAccess(value) {
+  open4me = value;
+  const button = document.getElementById("liveRoomsBtn"); if (button) button.style.display = value ? "" : "none";
+  if (value) return;
+  if (live) end("Live Rooms have been closed.");
+  close();
+}
+let watchedFor = null, stopAccess = null;
+setInterval(async () => {
+  const uid = me(); if (!db() || uid === watchedFor) return;
+  watchedFor = uid; stopAccess?.(); stopAccess = null; applyAccess(false);
+  if (!uid) return;
+  const myId = (await getDoc(doc(db(), "user", uid)).catch(() => null))?.data()?.netChatID || "";
+  if (watchedFor !== uid) return;
+  stopAccess = onSnapshot(doc(db(), "appConfig", "liveRooms"), (d) => {
+    const c = d.data() || {};
+    applyAccess(c.enabled === true || (c.testers || []).includes(myId));
+  }, () => applyAccess(false));
+}, 1000);
+
 const linked = new URLSearchParams(location.search).get("room");
 if (/^[A-Za-z0-9_-]{1,100}$/.test(linked || "")) {
-  const wait = setInterval(() => { if (me() && db()) { clearInterval(wait); join(linked); } }, 500);
+  const wait = setInterval(() => { if (me() && db() && open4me) { clearInterval(wait); join(linked); } }, 500);
   setTimeout(() => clearInterval(wait), 30000);
 }

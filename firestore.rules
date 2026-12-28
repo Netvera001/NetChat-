@@ -2111,7 +2111,12 @@ service cloud.firestore {
     // Live Rooms. Private rooms can only be read by the accounts listed in "invited" (the host is always listed).
     match /liveRooms/{roomId} {
       allow read: if signedIn() && (resource.data.visibility == 'public' || actor() in resource.data.invited || adminStaff());
-      allow create: if signedIn()
+      function roomsOpen() {
+        return exists(/databases/$(database)/documents/appConfig/liveRooms)
+          && (get(/databases/$(database)/documents/appConfig/liveRooms).data.enabled == true
+            || get(/databases/$(database)/documents/user/$(actor())).data.get('netChatID', '') in get(/databases/$(database)/documents/appConfig/liveRooms).data.get('testers', []));
+      }
+      allow create: if signedIn() && roomsOpen()
         && request.resource.data.keys().hasOnly(['hostId', 'title', 'description', 'category', 'visibility', 'status', 'invited', 'listenerCount', 'createdAt', 'lastSeen', 'startsAt', 'cover', 'rules', 'language'])
         && request.resource.data.hostId == actor()
         && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 60
@@ -2165,7 +2170,8 @@ service cloud.firestore {
       allow read: if signedIn();
       // Live Rooms limits, managed by the NetChat administration team
       allow create, update: if docId == 'liveRooms' && adminStaff()
-        && request.resource.data.keys().hasOnly(['enabled', 'maxListeners', 'maxMinutes'])
+        && request.resource.data.keys().hasOnly(['enabled', 'maxListeners', 'maxMinutes', 'testers'])
+        && request.resource.data.get('testers', []) is list && request.resource.data.get('testers', []).size() <= 50
         && request.resource.data.enabled is bool
         && request.resource.data.maxListeners is int && request.resource.data.maxListeners >= 1 && request.resource.data.maxListeners <= 1000
         && request.resource.data.maxMinutes is int && request.resource.data.maxMinutes >= 5 && request.resource.data.maxMinutes <= 720;

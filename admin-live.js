@@ -44,7 +44,8 @@ function roomLimits(view) {
   view.insertAdjacentHTML("beforeend", `<section class="glass upd">
     <h3>Live Rooms limits</h3>
     <p class="mute">Applies to people joining from now on. Every listener uses audio minutes from your LiveKit plan.</p>
-    <label><input type="checkbox" id="lrOn" checked> Live Rooms are switched on</label>
+    <label><input type="checkbox" id="lrOn"> Show Live Rooms to everyone</label>
+    <label class="fld">Test accounts while hidden (NetChat IDs, separated by commas)<input id="lrTesters" type="text" placeholder="NC12345678901, NC10987654321"></label>
     <label class="fld">Most listeners per room (1–1000)<input id="lrMax" type="number" inputmode="numeric" min="1" max="1000" step="1" value="30"></label>
     <label class="fld">Longest room in minutes (5–720)<input id="lrMin" type="number" inputmode="numeric" min="5" max="720" step="1" value="60"></label>
     <button class="btn primary" id="lrSave" disabled>Save limits</button>
@@ -54,15 +55,17 @@ function roomLimits(view) {
   lazyListener(F.onSnapshot(ref, (s) => {
     if (loaded || s.metadata.fromCache) return;
     const d = s.data();
-    if (d) { on.checked = d.enabled !== false; max.value = d.maxListeners; min.value = d.maxMinutes; }
+    if (d) { on.checked = d.enabled === true; $("#lrTesters", view).value = (d.testers || []).join(", "); max.value = d.maxListeners; min.value = d.maxMinutes; }
     loaded = true; save.disabled = false;
   }, (e) => toast(friendlyError(e, "read the room limits"), "err")));
 
   save.onclick = async () => {
-    const data = { enabled: on.checked, maxListeners: Number(max.value), maxMinutes: Number(min.value) };
+    const testers = String($("#lrTesters", view).value || "").toUpperCase().split(/[\s,]+/).filter(Boolean).slice(0, 50);
+    if (testers.some((t) => !/^NC\d{1,11}$/.test(t))) return toast("Each test account must be a NetChat ID, like NC12345678901.", "err");
+    const data = { testers, enabled: on.checked, maxListeners: Number(max.value), maxMinutes: Number(min.value) };
     const ok = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
     if (!ok(data.maxListeners, 1, 1000) || !ok(data.maxMinutes, 5, 720)) return toast("Use 1–1000 listeners and 5–720 minutes.", "err");
-    const res = await confirmDialog({ title: "Save room limits?", body: `<p>${data.enabled ? `Up to ${data.maxListeners} listeners, ${data.maxMinutes} minutes per room.` : "Nobody will be able to create or join a room."}</p>`, confirmLabel: "Save limits", danger: !data.enabled });
+    const res = await confirmDialog({ title: "Save room limits?", body: `<p>${data.enabled ? `Up to ${data.maxListeners} listeners, ${data.maxMinutes} minutes per room.` : "Hidden from everyone except the test accounts."}</p>`, confirmLabel: "Save limits", danger: !data.enabled });
     if (!res.ok) return;
     save.disabled = true;
     try {

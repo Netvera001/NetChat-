@@ -22,7 +22,7 @@ async function sign(payload, secret) {
 }
 
 /* ---------- Live Rooms ---------- */
-const DEFAULT_LIMITS = { enabled: true, maxListeners: 30, maxMinutes: 60 };
+const DEFAULT_LIMITS = { enabled: false, maxListeners: 30, maxMinutes: 60 };
 const num = (f, d) => Number(f?.integerValue ?? f?.doubleValue ?? d);
 
 // secrets pasted on a phone often carry a space, a new line or quote marks: remove them
@@ -88,7 +88,11 @@ async function liveRoom(path, roomId, token, user, env, body) {
   if (!host && !mod && room.locked?.booleanValue) return reply({ error: "The host has locked this room" }, 403);
   const config = await read("appConfig/liveRooms", token);
   const limits = { enabled: config?.enabled?.booleanValue ?? DEFAULT_LIMITS.enabled, maxListeners: num(config?.maxListeners, DEFAULT_LIMITS.maxListeners), maxMinutes: num(config?.maxMinutes, DEFAULT_LIMITS.maxMinutes) };
-  if (!limits.enabled) return reply({ error: "Live Rooms are switched off at the moment" }, 403);
+  if (!limits.enabled) {   // closed to the public: only the admin's test accounts get in
+    const testers = (config?.testers?.arrayValue?.values || []).map((v) => v.stringValue);
+    const id = testers.length ? (await read(`user/${user.sub}`, token))?.netChatID?.stringValue : null;
+    if (!id || !testers.includes(id)) return reply({ error: "Live Rooms are not available yet" }, 403);
+  }
   const left = Math.floor((Date.parse((room.startedAt || room.createdAt)?.timestampValue) + limits.maxMinutes * 60000 - Date.now()) / 1000);
   if (room.status?.stringValue !== "live" || !(left > 0)) return reply({ error: "This room has ended" }, 410);
   if (!host && Date.now() - Date.parse(room.lastSeen?.timestampValue) > 90000) return reply({ error: "The host is not in the room" }, 410);
