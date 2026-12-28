@@ -1,0 +1,21 @@
+.nct .ncl-panel { position: relative; }
+.nct header { position: relative; gap: 4px; }
+.nct-title { flex: 1; min-width: 0; }
+.nct-title h2 { margin: 0; font-size: 18px; }
+.nct-title small, .nct-row small { display: block; color: #8696ad; font-size: 12px; }
+.nct-search { display: none; position: absolute; inset: 8px 12px; z-index: 2; align-items: center; gap: 4px; border-radius: 99px; background: #17212f; }
+.nct.searching .nct-search { display: flex; }
+.nct-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: #fff; font: inherit; padding-right: 14px; }
+.nct-menu { position: absolute; top: 60px; right: 10px; z-index: 3; min-width: 200px; padding: 6px; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: #152030; box-shadow: 0 12px 32px #0008; }
+.nct-menu[hidden] { display: none; }
+.nct-menu button { display: block; width: 100%; padding: 13px 14px; border: 0; background: none; color: #fff; font: inherit; text-align: left; }
+.nct-line { display: flex; align-items: center; }
+.nct-row { display: flex; flex: 1; min-width: 0; width: 100%; align-items: center; gap: 14px; padding: 9px 4px; border: 0; background: none; color: #fff; font: inherit; text-align: left; }
+.nct-row i, .nct-row img { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.nct-row i { display: grid; place-items: center; background: linear-gradient(135deg, #00e0ff, #7c5cff); color: #06101a; }
+.nct-row span:not(.material-symbols-outlined) { min-width: 0; overflow: hidden; }
+.nct-row b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nct-label, .nct-empty { margin: 14px 4px 6px; color: #8696ad; font-size: 13px; }
+.nct-tabs { display: flex; margin: 12px 16px; border: 1px solid rgba(255,255,255,.18); border-radius: 99px; overflow: hidden; flex: none; }
+.nct-tabs button { flex: 1; padding: 11px; border: 0; background: none; color: #fff; font: inherit; font-weight: 600; }
+.nct-tabs button.on { background: rgba(0,224,255,.16); color: #5fe0f5; }
