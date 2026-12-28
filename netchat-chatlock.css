@@ -47,11 +47,18 @@
 @keyframes ncl-fade { from { opacity: 0; } }
 @keyframes ncl-up { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { .ncl, .ncl * { animation: none !important; } }
-/* Flat Locked chats and Archived rows, lined up with the chat photos. */
-.ncl-entry, #chatList .nxc-archive-row { min-height: 48px; border: 0; border-radius: 0; background: none; font-weight: 600; font-size: 15px; }
-.ncl-entry { margin: 0 16px; padding: 0 0 0 13px; gap: 12px; }
-.ncl-entry .material-symbols-outlined { width: 50px; font-size: 22px; color: #9fb0c8; }
-#chatList .nxc-archive-row { padding-block: 0; }
-#chatList .nxc-archive-row .nxc-ar-ic .material-symbols-outlined { background: none; color: #9fb0c8; }
+/* Chats screen: filters sit higher; Locked chats and Archived are matching outlined rows. */
+.menuside:has(> #chatList:not([style*="none"])) { margin-top: 121px; margin-bottom: 70px; padding-top: 8px; }
+.menuside .fitter-side { margin-bottom: 11px; }
+#chatList.chat-house { gap: 12px; margin-top: 0; padding-top: 0; }
+#chatList .chat-card { min-height: 62px; padding-block: 6px; margin-block: 0; }
+.ncl-entry, #chatList .nxc-archive-row { display: flex; align-items: center; gap: 21px; box-sizing: border-box; width: 100%; flex: none; height: 40px; min-height: 40px; margin: 0; padding: 0 12px; border: 1px solid rgba(255,255,255,.13); border-radius: 18px; background: rgba(255,255,255,.015); color: #9fb0c8; font-size: 15px; font-weight: 700; text-align: left; }
+.ncl-entry { margin-bottom: 12px; }
+.ncl-entry[hidden] { display: none; }
+#chatList .nxc-archive-row { margin: 0; }
+#chatList .nxc-archive-row b { flex: 1; color: #9fb0c8; font-size: 15px; font-weight: 700; }
+.ncl-entry > span:not(.material-symbols-outlined) { flex: 1; }
+.ncl-entry .material-symbols-outlined, #chatList .nxc-archive-row .nxc-ar-ic, #chatList .nxc-archive-row .nxc-ar-ic .material-symbols-outlined { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; background: none; border-radius: 0; color: #9fb0c8; font-size: 25px; }
+.ncl-entry::after, #chatList .nxc-archive-row::after { content: "chevron_right"; font-family: "Material Symbols Outlined"; font-weight: 400; font-size: 24px; line-height: 1; color: #9fb0c8; }
 #chatList .badge { color: #fff !important; }
 #chatList .nxc-badge { background: #2563eb; color: #fff; }
