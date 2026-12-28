@@ -62,3 +62,5 @@
 .ncl-entry::after, #chatList .nxc-archive-row::after { content: "chevron_right"; font-family: "Material Symbols Outlined"; font-weight: 400; font-size: 24px; line-height: 1; color: #9fb0c8; }
 #chatList .badge { color: #fff !important; }
 #chatList .nxc-badge { background: #2563eb; color: #fff; }
+/* Archived badge: same look as a chat's badge, in the same column. */
+#chatList .nxc-archive-row .nxc-badge { display: inline-block; min-width: 20px; height: 16px; padding: 0 7px; margin-right: -9px; border-radius: 20px; background: linear-gradient(135deg, var(--wa-neon-blue), var(--wa-neon-purple)); color: #fff; font-size: 10px; font-weight: 400; line-height: 16px; text-align: center; }

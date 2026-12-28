@@ -1,5 +1,6 @@
 /* NetChat integrated repairs. Loaded after script.js; uses the existing composer. */
 import {
+  getDocFromCache,
   doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, query, where,
   onSnapshot, arrayUnion, arrayRemove, deleteDoc, deleteField, serverTimestamp, Timestamp, writeBatch, increment
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
@@ -31,7 +32,7 @@ function notify(message, options = {}) {
   }
   toastEl.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("show"), options.duration || 3200);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), options.duration || (options.action ? 5000 : 3200));
 }
 
 /* ---------- live group state, presence and typing ---------- */
@@ -983,28 +984,35 @@ async function setArchived(card, archived = true) {
   }
 }
 async function openChatActions(card) {
-  const id = card.dataset.conversationId; if (!id) return;
-  let data; try { data = (await getDoc(doc(window.netChatDB, "chats", id))).data(); } catch { notify("Chat settings could not be loaded"); return; }
+  const id = card.dataset.conversationId; if (!id || document.querySelector(".nx-action-backdrop")) return;
+  // Read the copy already on the phone, so the box opens at once even on a slow network.
+  let data;
+  try { data = (await getDocFromCache(doc(window.netChatDB, "chats", id))).data(); } catch {}
+  data = data || { unreadCount: { [me()]: card.querySelector(".badge") ? 1 : 0 } };
   const title = $("h3", card)?.textContent || "Chat";
   const muted = (data.mutedBy || []).includes(me()); const pinned = (data.pinnedBy || []).includes(me()); const unread = Number(data.unreadCount?.[me()] || 0) > 0;
   const modal = actionSheet(title, "Actions affect your account only unless stated", `<div class="nx-action-list"><button data-chat-action="archive">${icon("archive")}Archive chat</button><button data-chat-action="read">${icon(unread ? "mark_email_read" : "mark_email_unread")}${unread ? "Mark as read" : "Mark as unread"}</button><button data-chat-action="mute">${icon(muted ? "notifications" : "notifications_off")}${muted ? "Unmute" : "Mute notifications"}</button><button data-chat-action="pin">${icon("push_pin")}${pinned ? "Unpin" : "Pin chat"}</button><button data-chat-action="lock">${icon("lock")}Lock chat</button><button class="danger" data-chat-action="delete">${icon("delete")}Delete chat for me</button></div>`);
   modal.root.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-chat-action]"); if (!button) return;
-    const action = button.dataset.chatAction; button.disabled = true;
+    const action = button.dataset.chatAction;
+    if (action === "delete" && !confirm("Delete this chat from your list and hide its current messages for you? Other participants are not affected.")) return;
+    modal.close(); // the box goes away first; saving carries on behind it
+    const chat = doc(window.netChatDB, "chats", id);
     try {
-      if (action === "lock") { modal.close(); window.NCLock?.lock(id); return; }
+      if (action === "lock") window.NCLock?.lock(id);
       if (action === "archive") await setArchived(card, true);
-      if (action === "read") await updateDoc(doc(window.netChatDB, "chats", id), { [`unreadCount.${me()}`]: unread ? 0 : Math.max(1, Number(data.unreadCount?.[me()] || 0)) });
-      if (action === "mute") await toggleMute(id, data);
-      if (action === "pin") await updateDoc(doc(window.netChatDB, "chats", id), { pinnedBy: pinned ? arrayRemove(me()) : arrayUnion(me()) });
+      if (action === "read") await updateDoc(chat, { [`unreadCount.${me()}`]: unread ? 0 : Math.max(1, Number(data.unreadCount?.[me()] || 0)) });
+      if (action === "mute") { notify(muted ? "Notifications unmuted" : "Notifications muted"); await updateDoc(chat, { mutedBy: muted ? arrayRemove(me()) : arrayUnion(me()) }); }
+      if (action === "pin") await updateDoc(chat, { pinnedBy: pinned ? arrayRemove(me()) : arrayUnion(me()) });
       if (action === "delete") {
-        if (!confirm("Delete this chat from your list and hide its current messages for you? Other participants are not affected.")) { button.disabled = false; return; }
-        await setDoc(doc(window.netChatDB, "user", me(), "archivedChats", id), { chatId: id, title, deletedAt: serverTimestamp(), archivedAt: serverTimestamp(), lastMessage: data.lastMessage || "" });
-        await updateDoc(doc(window.netChatDB, "chats", id), { [`clearedFor.${me()}`]: serverTimestamp(), [`hiddenLastMessageFor.${me()}`]: data.lastMessageId || "" });
         card.remove();
+        const last = data.lastMessageId || (await getDoc(chat).then((d) => d.data()?.lastMessageId, () => "")) || "";
+        await Promise.all([
+          setDoc(doc(window.netChatDB, "user", me(), "archivedChats", id), { chatId: id, title, deletedAt: serverTimestamp(), archivedAt: serverTimestamp(), lastMessage: data.lastMessage || "" }),
+          updateDoc(chat, { [`clearedFor.${me()}`]: serverTimestamp(), [`hiddenLastMessageFor.${me()}`]: last })
+        ]);
       }
-      modal.close();
-    } catch (error) { console.error("Chat action failed:", error); notify("Action failed. Deploy the updated Firestore rules and retry."); button.disabled = false; }
+    } catch (error) { console.error("Chat action failed:", error); notify("Action failed. Check your connection and retry."); }
   });
 }
 const chatList = $("#chatList");
@@ -1048,7 +1056,7 @@ if (chatList) {
         longPressed = true;
         openChatActions(card);
       }
-    }, 560);
+    }, 420);
   }, { passive: true });
 
   chatList.addEventListener("touchmove", (event) => {
