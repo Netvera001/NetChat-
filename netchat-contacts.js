@@ -36,9 +36,9 @@ function draw() {
     const row = document.createElement("button"); row.type = "button"; row.className = "nct-row";
     const img = document.createElement("img"); img.src = p.profileImage || "default-avatar.png"; img.alt = "";
     const text = document.createElement("span"), name = document.createElement("b"), num = document.createElement("small");
-    name.textContent = p.userFullname || "NetChat User"; num.textContent = p.netChatID || p.netChatId || "";
+    name.textContent = p.userFullname || "NetChat User"; num.textContent = p.self ? "Personal notes" : p.netChatID || p.netChatId || "";
     text.append(name, num); row.append(img, text);
-    row.onclick = () => { close(); if (p.self) return qr("mine"); // private chat with yourself is not supported yet
+    row.onclick = () => { close(); if (p.self) return window.netChatOpenNotes?.(); // your own row opens Personal notes
       window.netChatOpenConversation({ ...p, isGroup: false }, [me(), p.uid].sort().join("_"), { focus: true }); };
     return row;
   }));

@@ -748,6 +748,18 @@ service cloud.firestore {
         }
       }
 
+      // Personal notes: private to their owner.
+      match /notes/{noteId} {
+        function noteOk() {
+          let n = request.resource.data;
+          return n.keys().hasOnly(['title', 'body', 'text', 'createdAt', 'updatedAt'])
+            && n.get('title', '') is string && n.get('title', '').size() <= 200
+            && n.get('body', '') is string && n.get('body', '').size() <= 200000;
+        }
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && noteOk() && request.resource.data.createdAt == request.time;
+        allow update: if isOwner(userId) && noteOk() && request.resource.data.createdAt == resource.data.createdAt;
+      }
       match /archivedChats/{chatId} {
         allow read, write: if isOwner(userId);
       }
