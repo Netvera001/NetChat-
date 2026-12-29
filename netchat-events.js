@@ -1,5 +1,5 @@
 /* NetChat — group events (Gather design). events/{id}; only the chosen group's members can read them. */
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, arrayUnion, onSnapshot, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 import { googleMap, googleAddress } from "./netchat-map.js?v=2";
 
@@ -55,14 +55,14 @@ function open(startNew) {
   const fail = (e) => { console.warn(e); $(".gev-error").textContent = e.code === "permission-denied" ? "Events are not switched on. Publish the new firestore.rules." : "Could not reach events. Check your connection."; };
   const who = (e, state) => Object.keys(e.rsvps || {}).filter((u) => e.rsvps[u] === state);
   const banner = (e) => e.image?.startsWith("data:image/jpeg;base64,") ? `url(&quot;${esc(e.image)}&quot;)` : `linear-gradient(135deg,${CATS[e.category] || CATS.Other})`;
-  const cover = (e) => `<div class="gev-cover" style="background-image:${banner(e)}"><time><small>${when(e).toLocaleString([], { month: "short" })}</small><b>${when(e).getDate()}</b></time><span>${esc(e.custom || e.category)}</span></div>`;
+  const cover = (e, heading = "") => `<div class="gev-cover" style="background-image:${banner(e)}">${heading ? `<h3>${esc(heading)}</h3>` : ""}<time><small>${when(e).toLocaleString([], { month: "short" })}</small><b>${when(e).getDate()}</b></time><span>${esc(e.custom || e.category)}</span></div>`;
   const lines = (e) => `<p>${icon("schedule")}<span>${esc(when(e).toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }))}</span></p>${e.place || e.lat != null ? `<p>${icon("location_on")}<span>${esc([e.place, e.address].filter(Boolean).join(" · ") || "Pinned location")}</span></p>` : ""}`;
   const LABEL = { going: "Going", maybe: "Maybe", no: "Not going" };
   function paint() {
     const q = $(".gev-search").value.trim().toLowerCase(), today = day(), week = day(new Date(Date.now() + 7 * 864e5));
     root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.dataset.filter === filter));
     const list = events.filter((e) => (filter === "all" || (filter === "mine" ? e.ownerUid === uid : filter === "past" ? e.date < today : e.date >= today && (filter !== "week" || e.date <= week))) && `${e.title} ${e.place} ${e.custom || e.category}`.toLowerCase().includes(q)).sort((a, b) => when(a) - when(b));
-    $(".gev-grid").innerHTML = list.map((e) => `<article data-id="${esc(e.id)}">${cover(e)}<div class="gev-info"><h3>${esc(e.title)}</h3>${lines(e)}<footer>${who(e, "going").slice(0, 3).map(face).join("")}<small>${who(e, "going").length} going</small><button type="button" data-cycle="${esc(e.id)}" class="${e.rsvps?.[uid] || ""}">${LABEL[e.rsvps?.[uid]] || "RSVP"}</button></footer></div></article>`).join("") || (!loaded ? `<div class="gev-skeleton"></div><div class="gev-skeleton"></div>` : `<div class="gev-none">${icon("event_busy")}<b>${events.length ? "Nothing matches" : "No events yet"}</b><span>${events.length ? "Try another filter or search." : "Tap Create to plan your first event."}</span><button type="button" class="gev-primary" data-do="new">${icon("add")}Create</button></div>`);
+    $(".gev-grid").innerHTML = list.map((e) => `<article data-id="${esc(e.id)}">${cover(e, e.title)}<div class="gev-info">${lines(e)}<footer>${who(e, "going").slice(0, 3).map(face).join("")}<small>${who(e, "going").length} going</small><button type="button" data-cycle="${esc(e.id)}" class="${e.rsvps?.[uid] || ""}">${LABEL[e.rsvps?.[uid]] || "RSVP"}</button></footer></div></article>`).join("") || (!loaded ? `<div class="gev-skeleton"></div><div class="gev-skeleton"></div>` : `<div class="gev-none">${icon("event_busy")}<b>${events.length ? "Nothing matches" : "No events yet"}</b><span>${events.length ? "Try another filter or search." : "Tap Create to plan your first event."}</span><button type="button" class="gev-primary" data-do="new">${icon("add")}Create</button></div>`);
     faces($(".gev-grid"));
   }
   function detail() {
@@ -76,7 +76,7 @@ function open(startNew) {
       ${e.ownerUid === uid ? `<p>${icon("group")}<span>Shared with ${(e.members?.length || 1) - 1} people</span></p>` : ""}
       <h4>Organizer</h4><div class="gev-person">${face(e.ownerUid)}<b data-name="${esc(e.ownerUid)}"></b></div>
       ${Object.entries(LABEL).map(([k, t]) => who(e, k).length ? `<h4>${t} (${who(e, k).length})</h4>${who(e, k).map((u) => `<div class="gev-person">${face(u)}<b data-name="${esc(u)}"></b></div>`).join("")}` : "").join("")}
-      <div class="gev-actions">${e.ownerUid === uid ? `<button type="button" class="danger" data-do="delete">${armed === e.id ? "Tap again to delete" : "Delete event"}</button>` : ""}<button type="button" class="gev-primary" data-do="shut">Done</button></div></div></div>`;
+      <div class="gev-actions">${e.ownerUid === uid ? `<button type="button" class="danger" data-do="delete">${armed === e.id ? "Tap again to delete" : "Delete event"}</button>` : `<button type="button" class="danger" data-do="remove">${armed === e.id ? "Tap again to remove" : "Remove from my list"}</button>`}<button type="button" class="gev-primary" data-do="shut">Done</button></div></div></div>`;
     faces(sheet);
   }
   async function form() {
@@ -186,6 +186,11 @@ function open(startNew) {
     else if (d.do === "new") form();
     else if (d.do === "shut") shutSheet();
     else if (d.do === "theme") { try { localStorage.setItem("nc:events:theme", root.classList.toggle("dark") ? "dark" : "light"); } catch { /* storage blocked */ } }
+    else if (d.do === "remove") {
+      if (armed !== current) { armed = current; t.textContent = "Tap again to remove"; return; }
+      const id = current; shutSheet();
+      updateDoc(doc(col, id), { hiddenBy: arrayUnion(uid) }).then(() => toast("Removed from your list."), (e) => { fail(e); toast(e.code === "permission-denied" ? "Not removed. Publish the latest firestore.rules." : "Not removed. Check your connection."); });
+    }
     else if (d.do === "delete") { // second tap confirms; no browser pop-up
       if (armed !== current) { armed = current; t.textContent = "Tap again to delete"; return; }
       const id = current; armed = null; shutSheet();
@@ -194,9 +199,10 @@ function open(startNew) {
   });
   $(".gev-search").addEventListener("input", paint);
   $(".ncl-back").onclick = () => { stop?.(); root.remove(); root = null; };
+  root.addEventListener("animationend", (ev) => { if (ev.target === root) root.dataset.ready = "1", root.setAttribute("style", ""); });
   document.body.append(root); paint();
   stop = onSnapshot(query(col, where("members", "array-contains", uid)), (snap) => {
-    events = cache = snap.docs.map((d) => ({ ...d.data(), id: d.id })); loaded = true; paint(); if (current) detail();
+    events = cache = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((e) => !e.hiddenBy?.includes(uid)); loaded = true; paint(); if (current) detail();
     window.netChatEventsSeen?.(events);
     // Organizer: hand "people who join later" events to new group members.
     events.filter((e) => e.ownerUid === uid && (e.later || e.open) && !synced.has(e.id)).forEach(async (e) => {
@@ -235,5 +241,5 @@ window.netChatEventsSeen = (list) => seenBy(list);
   seenBy = (events) => { take(events); mark(); };
   chip.addEventListener("click", (ev) => { ev.stopPropagation(); mark(); open(false); });
   new MutationObserver(() => { if (all.length) draw(); }).observe(bar, { childList: true });
-  onSnapshot(query(collection(window.netChatDB, "events"), where("members", "array-contains", uid)), (snap) => take(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), (e) => console.warn(e));
+  onSnapshot(query(collection(window.netChatDB, "events"), where("members", "array-contains", uid)), (snap) => take(snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((e) => !e.hiddenBy?.includes(uid))), (e) => console.warn(e));
 })();

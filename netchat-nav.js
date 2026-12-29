@@ -33,7 +33,7 @@ function check() {
     if (at >= 0) stack.length = at + 1;
     else {
       stack.push(screen);
-      if (Date.now() - wentBackAt > 500 && !hasOwnSlide(screen) && !screen.classList.contains("ncl-sheet")) screen.animate([{ transform: "translateX(100%)" }, { transform: "none" }], MOVE);
+      if (Date.now() - wentBackAt > 500 && !hasOwnSlide(screen) && !screen.classList.contains("ncl-sheet") && !screen.classList.contains("gev")) screen.animate([{ transform: "translateX(100%)" }, { transform: "none" }], MOVE);
     }
   }
   if (button && !armed) { history.pushState({ ncBack: 1 }, ""); armed = true; }

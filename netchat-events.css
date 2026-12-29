@@ -86,3 +86,19 @@
 @keyframes gev-fade { from { opacity: .35; } }
 @keyframes gev-up { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { .gev-sheet, .gev-box, .gev-skeleton { animation: none; } }
+/* The screen slides in from its very first frame, so it never shows and then jumps. */
+.ncl.gev { animation: gev-in .28s cubic-bezier(.22,.8,.24,1) both; }
+@keyframes gev-in { from { transform: translateX(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ncl.gev { animation: none; } }
+/* Event board */
+.gev-grid { gap: 16px; }
+.gev article { border-radius: 22px; box-shadow: 0 10px 28px #00000030; }
+.gev article .gev-cover { height: 172px; }
+.gev article .gev-cover::after { content: ""; position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, #000b); }
+.gev .gev-cover h3 { position: absolute; z-index: 1; left: 16px; right: 16px; bottom: 12px; margin: 0; color: #fff; font-size: 20px; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
+.gev article .gev-info { padding: 12px 16px 16px; }
+.gev article .gev-info p { margin: 6px 0; align-items: flex-start; }
+.gev footer { min-height: 55px; margin-top: 12px; padding-top: 12px; }
+.gev nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.gev nav button { flex: none; white-space: nowrap; }
+.gev-actions { flex-wrap: wrap; }
