@@ -78,3 +78,11 @@
 .gev .gev-free { width:100%; margin-bottom:8px; color:var(--soft); font-size:13px; text-decoration:underline; }
 .gev-map { color:#111; }
 .nl-view-foot .nl-btn[hidden] { display: none; }
+/* Calm opening: the screen slides in once, and only the bottom box rises. */
+.ncl.gev main { animation: none; }
+.gev-sheet { animation: gev-fade .2s ease-out; }
+.gev-box { animation: gev-up .28s cubic-bezier(.22,.8,.24,1); }
+.gev-skeleton { height: 290px; border-radius: 18px; background: var(--card); animation: gev-fade .9s ease-in-out infinite alternate; }
+@keyframes gev-fade { from { opacity: .35; } }
+@keyframes gev-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .gev-sheet, .gev-box, .gev-skeleton { animation: none; } }

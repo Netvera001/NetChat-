@@ -22,8 +22,8 @@ async function audience(uid, share, only) {
 const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const people = {};
 const person = (uid) => people[uid] || (people[uid] = getDoc(doc(window.netChatDB, "user", uid)).then((s) => s.data() || {}, () => ({})));
-const face = (uid) => `<img class="gev-face" data-uid="${esc(uid)}" src="default-avatar.png" alt="">`;
-function faces(box) { box.querySelectorAll("img[data-uid]").forEach(async (img) => { const p = await person(img.dataset.uid); img.src = p.profileImage || "default-avatar.png"; const name = img.parentElement.querySelector(`b[data-name="${img.dataset.uid}"]`); if (name) name.textContent = p.userFullname || "NetChat User"; }); }
+const face = (uid) => `<img class="gev-face" data-uid="${esc(uid)}" src="${esc(photos[uid] || "default-avatar.png")}" alt="">`;
+function faces(box) { box.querySelectorAll("img[data-uid]").forEach(async (img) => { const p = await person(img.dataset.uid); const src = photos[img.dataset.uid] = p.profileImage || "default-avatar.png"; if (img.getAttribute("src") !== src) img.src = src; const name = img.parentElement.querySelector(`b[data-name="${img.dataset.uid}"]`); if (name) name.textContent = p.userFullname || "NetChat User"; }); }
 
 /* Phone photos are shrunk so they fit inside the event itself. */
 async function shrink(file) {
@@ -39,11 +39,12 @@ const loadMap = () => window.L?.map ? Promise.resolve(window.L) : leaflet || (le
   css.rel = "stylesheet"; css.href = base + ".css"; js.src = base + ".js"; js.onload = () => ok(window.L); js.onerror = () => { leaflet = null; no(new Error("map")); }; document.head.append(css, js);
 }));
 
-let root;
+let root, cache = null;
+const photos = {};
 function open(startNew) {
   const uid = window.netChatAuthUser?.uid; if (!uid || root) return;
   const col = collection(window.netChatDB, "events");
-  let events = [], filter = "all", current = null, stop;
+  let events = cache || [], loaded = !!cache, filter = "all", current = null, stop;
   const synced = new Set();
   let armed = null;
   let dark = true; try { dark = localStorage.getItem("nc:events:theme") !== "light"; } catch { /* storage blocked */ }
@@ -61,7 +62,7 @@ function open(startNew) {
     const q = $(".gev-search").value.trim().toLowerCase(), today = day(), week = day(new Date(Date.now() + 7 * 864e5));
     root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.dataset.filter === filter));
     const list = events.filter((e) => (filter === "all" || (filter === "mine" ? e.ownerUid === uid : filter === "past" ? e.date < today : e.date >= today && (filter !== "week" || e.date <= week))) && `${e.title} ${e.place} ${e.custom || e.category}`.toLowerCase().includes(q)).sort((a, b) => when(a) - when(b));
-    $(".gev-grid").innerHTML = list.map((e) => `<article data-id="${esc(e.id)}">${cover(e)}<div class="gev-info"><h3>${esc(e.title)}</h3>${lines(e)}<footer>${who(e, "going").slice(0, 3).map(face).join("")}<small>${who(e, "going").length} going</small><button type="button" data-cycle="${esc(e.id)}" class="${e.rsvps?.[uid] || ""}">${LABEL[e.rsvps?.[uid]] || "RSVP"}</button></footer></div></article>`).join("") || `<div class="gev-none">${icon("event_busy")}<b>${events.length ? "Nothing matches" : "No events yet"}</b><span>${events.length ? "Try another filter or search." : "Tap Create to plan your first event."}</span><button type="button" class="gev-primary" data-do="new">${icon("add")}Create</button></div>`;
+    $(".gev-grid").innerHTML = list.map((e) => `<article data-id="${esc(e.id)}">${cover(e)}<div class="gev-info"><h3>${esc(e.title)}</h3>${lines(e)}<footer>${who(e, "going").slice(0, 3).map(face).join("")}<small>${who(e, "going").length} going</small><button type="button" data-cycle="${esc(e.id)}" class="${e.rsvps?.[uid] || ""}">${LABEL[e.rsvps?.[uid]] || "RSVP"}</button></footer></div></article>`).join("") || (!loaded ? `<div class="gev-skeleton"></div><div class="gev-skeleton"></div>` : `<div class="gev-none">${icon("event_busy")}<b>${events.length ? "Nothing matches" : "No events yet"}</b><span>${events.length ? "Try another filter or search." : "Tap Create to plan your first event."}</span><button type="button" class="gev-primary" data-do="new">${icon("add")}Create</button></div>`);
     faces($(".gev-grid"));
   }
   function detail() {
@@ -195,7 +196,7 @@ function open(startNew) {
   $(".ncl-back").onclick = () => { stop?.(); root.remove(); root = null; };
   document.body.append(root); paint();
   stop = onSnapshot(query(col, where("members", "array-contains", uid)), (snap) => {
-    events = snap.docs.map((d) => ({ ...d.data(), id: d.id })); paint(); if (current) detail();
+    events = cache = snap.docs.map((d) => ({ ...d.data(), id: d.id })); loaded = true; paint(); if (current) detail();
     window.netChatEventsSeen?.(events);
     // Organizer: hand "people who join later" events to new group members.
     events.filter((e) => e.ownerUid === uid && (e.later || e.open) && !synced.has(e.id)).forEach(async (e) => {
@@ -226,12 +227,13 @@ window.netChatEventsSeen = (list) => seenBy(list);
     const old = read(), n = fresh.filter((id) => !old.includes(id)).length, em = chip.firstElementChild;
     em.hidden = !n; em.textContent = n || "";
     if (!all.length) return chip.remove();
-    if (chip.parentElement !== bar) { const add = bar.lastElementChild; add && !add.textContent.includes("Favo") ? add.before(chip) : bar.append(chip); }
+    const first = [...bar.children].find((b) => b !== chip && /^All\b/.test(b.textContent.trim()));
+    if (first) { if (first.nextElementSibling !== chip) first.after(chip); } else if (chip.parentElement !== bar) bar.append(chip);
   };
   const mark = () => { try { localStorage.setItem(key, JSON.stringify(fresh)); } catch { /* storage blocked */ } draw(); };
-  const take = (events) => { all = events; fresh = events.filter((e) => e.ownerUid !== uid).map((e) => e.id); draw(); };
+  const take = (events) => { cache = all = events; events.forEach((e) => Object.keys(e.rsvps || {}).forEach(async (u) => { photos[u] = (await person(u)).profileImage || "default-avatar.png"; })); fresh = events.filter((e) => e.ownerUid !== uid).map((e) => e.id); draw(); };
   seenBy = (events) => { take(events); mark(); };
   chip.addEventListener("click", (ev) => { ev.stopPropagation(); mark(); open(false); });
-  new MutationObserver(() => { if (all.length && !chip.isConnected) draw(); }).observe(bar, { childList: true });
+  new MutationObserver(() => { if (all.length) draw(); }).observe(bar, { childList: true });
   onSnapshot(query(collection(window.netChatDB, "events"), where("members", "array-contains", uid)), (snap) => take(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), (e) => console.warn(e));
 })();
