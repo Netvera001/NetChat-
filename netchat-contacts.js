@@ -27,7 +27,9 @@ async function loadContacts(fresh) {
 function draw() {
   if (!root) return;
   const term = root.querySelector("input").value.trim().toLowerCase(), digits = term.replace(/\D/g, "");
-  const list = people.filter((p) => !term || String(p.userFullname || "").toLowerCase().includes(term) ||
+  const mine = window.netChatUserData || {};
+  const all = [{ ...mine, uid: me(), self: true, userFullname: `${mine.userFullname || "My account"} (You)` }, ...people];
+  const list = all.filter((p) => !term || String(p.userFullname || "").toLowerCase().includes(term) ||
     (digits && [p.netChatID, p.netChatId, p.phone, p.phoneNumber].some((n) => String(n || "").replace(/\D/g, "").includes(digits))));
   const box = root.querySelector(".nct-people");
   box.replaceChildren(...list.map((p) => {
@@ -36,7 +38,8 @@ function draw() {
     const text = document.createElement("span"), name = document.createElement("b"), num = document.createElement("small");
     name.textContent = p.userFullname || "NetChat User"; num.textContent = p.netChatID || p.netChatId || "";
     text.append(name, num); row.append(img, text);
-    row.onclick = () => { close(); window.netChatOpenConversation({ ...p, isGroup: false }, [me(), p.uid].sort().join("_"), { focus: true }); };
+    row.onclick = () => { close(); if (p.self) return qr("mine"); // private chat with yourself is not supported yet
+      window.netChatOpenConversation({ ...p, isGroup: false }, [me(), p.uid].sort().join("_"), { focus: true }); };
     return row;
   }));
   if (!list.length) box.innerHTML = `<p class="nct-empty">${term ? "No match in your chats." : "No contacts in your chats yet."}</p>`;
