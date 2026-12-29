@@ -77,6 +77,7 @@ const actions = {
   contact: () => { close(); qr("scan"); },
   qr: () => { close(); qr("mine"); },
   community: () => { close(); window.netChatOpenFeature?.("communities"); },
+  event: () => { close(); window.netChatOpenEvents?.(true); },
   settings: () => { close(); window.netChatOpenSettings?.(); },
   help: () => { close(); window.netChatOpenFeature?.("help"); },
   invite,
@@ -96,7 +97,7 @@ function open() {
     <div class="nct-title"><h2>Select contact</h2><small class="nct-count">Loading…</small></div>${btn("search", "search", "Search")}${btn("menu", "more_vert", "More options")}
     <div class="nct-search">${btn("unsearch", "arrow_back", "Close search")}<input type="search" placeholder="Search name or number" autocomplete="off"></div></header>
     <div class="nct-menu" hidden>${[["settings", "Contact settings"], ["invite", "Invite a friend"], ["contacts", "Contacts"], ["refresh", "Refresh"], ["help", "Help"]].map(([a, t]) => `<button type="button" data-do="${a}">${t}</button>`).join("")}</div>
-    <div class="ncl-body">${row("group", "group_add", "New group")}${row("contact", "person_add", "New contact", btn("qr", "qr_code_2", "My QR code"))}${row("community", "groups", "New community")}
+    <div class="ncl-body">${row("group", "group_add", "New group")}${row("contact", "person_add", "New contact", btn("qr", "qr_code_2", "My QR code"))}${row("community", "groups", "New community")}${row("event", "event", "New event")}
     <p class="nct-label">Contacts on NetChat</p><div class="nct-people"></div></div></div>`;
   root.addEventListener("click", (e) => {
     const b = e.target.closest("[data-do]");

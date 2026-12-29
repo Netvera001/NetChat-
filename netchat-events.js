@@ -1,0 +1,237 @@
+/* NetChat — group events (Gather design). events/{id}; only the chosen group's members can read them. */
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+
+import { googleMap, googleAddress } from "./netchat-map.js?v=2";
+
+const CATS = { Social: "#f43f5e,#fbbf24", Tech: "#6366f1,#06b6d4", Workshop: "#10b981,#0891b2", Fitness: "#84cc16,#0d9488", Music: "#c026d3,#4f46e5", Birthday: "#ec4899,#8b5cf6", Wedding: "#e879a0,#f59e0b", Church: "#7c3aed,#2563eb", School: "#0284c7,#14b8a6", Business: "#334155,#0ea5e9", Sports: "#ea580c,#eab308", Food: "#dc2626,#fb923c", Travel: "#0d9488,#3b82f6", Meeting: "#475569,#6366f1", Other: "#64748b,#a855f7" };
+const icon = (n) => `<span class="material-symbols-outlined" aria-hidden="true">${n}</span>`;
+const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const when = (e) => new Date(`${e.date}T${e.time}`);
+const SHARE = { everyone: ["public", "Everyone on my chat list", "All my contacts and all my groups"], contacts: ["person", "Contacts only", "People I chat with one to one"], groups: ["groups", "All my groups", "Every member of every group"], me: ["lock", "Only me", "A private plan"] };
+/* Who receives an event, worked out from the chats I am in. */
+async function audience(uid, share, only) {
+  const members = new Set([uid]), groupIds = [];
+  (await getDocs(query(collection(window.netChatDB, "chats"), where("participants", "array-contains", uid)))).forEach((d) => {
+    const c = d.data(), group = !!(c.isGroup || c.type === "group");
+    if (only ? !only.includes(d.id) : share === "me" || (share === "contacts" && group) || (share === "groups" && !group)) return;
+    if (group) groupIds.push(d.id);
+    (c.participants || []).forEach((u) => members.add(u));
+  });
+  return { members: [...members], groupIds };
+}
+const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const people = {};
+const person = (uid) => people[uid] || (people[uid] = getDoc(doc(window.netChatDB, "user", uid)).then((s) => s.data() || {}, () => ({})));
+const face = (uid) => `<img class="gev-face" data-uid="${esc(uid)}" src="default-avatar.png" alt="">`;
+function faces(box) { box.querySelectorAll("img[data-uid]").forEach(async (img) => { const p = await person(img.dataset.uid); img.src = p.profileImage || "default-avatar.png"; const name = img.parentElement.querySelector(`b[data-name="${img.dataset.uid}"]`); if (name) name.textContent = p.userFullname || "NetChat User"; }); }
+
+/* Phone photos are shrunk so they fit inside the event itself. */
+async function shrink(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 900 / img.width), c = document.createElement("canvas");
+  c.width = img.width * k; c.height = img.height * k; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  for (const q of [.75, .55, .35]) { const url = c.toDataURL("image/jpeg", q); if (url.length < 300000) return url; }
+  throw new Error("too large");
+}
+/* Same free OpenStreetMap library the app already uses for location sharing. */
+let leaflet;
+const loadMap = () => window.L?.map ? Promise.resolve(window.L) : leaflet || (leaflet = new Promise((ok, no) => {
+  const base = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet", css = document.createElement("link"), js = document.createElement("script");
+  css.rel = "stylesheet"; css.href = base + ".css"; js.src = base + ".js"; js.onload = () => ok(window.L); js.onerror = () => { leaflet = null; no(new Error("map")); }; document.head.append(css, js);
+}));
+
+let root;
+function open(startNew) {
+  const uid = window.netChatAuthUser?.uid; if (!uid || root) return;
+  const col = collection(window.netChatDB, "events");
+  let events = [], filter = "all", current = null, stop;
+  const synced = new Set();
+  let armed = null;
+  let dark = true; try { dark = localStorage.getItem("nc:events:theme") !== "light"; } catch { /* storage blocked */ }
+  root = document.createElement("div"); root.className = "ncl gev" + (dark ? " dark" : "");
+  root.innerHTML = `<div class="gev-page"><header><button type="button" class="gev-ic ncl-back" aria-label="Back">${icon("arrow_back")}</button><i class="gev-logo">${icon("event")}</i><h2>Gather</h2><button type="button" class="gev-ic" data-do="theme" aria-label="Light or dark">${icon("contrast")}</button><button type="button" class="gev-primary" data-do="new">${icon("add")}New</button></header>
+    <main><input class="gev-search" type="search" placeholder="Search events..."><nav>${[["all", "All"], ["upcoming", "Upcoming"], ["week", "This Week"], ["past", "Past"], ["mine", "My events"]].map(([k, t]) => `<button type="button" data-filter="${k}">${t}</button>`).join("")}</nav><p class="gev-error" role="alert"></p><div class="gev-grid"></div></main></div><div class="gev-sheet" hidden></div>`;
+  const $ = (s) => root.querySelector(s), sheet = $(".gev-sheet");
+  const fail = (e) => { console.warn(e); $(".gev-error").textContent = e.code === "permission-denied" ? "Events are not switched on. Publish the new firestore.rules." : "Could not reach events. Check your connection."; };
+  const who = (e, state) => Object.keys(e.rsvps || {}).filter((u) => e.rsvps[u] === state);
+  const banner = (e) => e.image?.startsWith("data:image/jpeg;base64,") ? `url(&quot;${esc(e.image)}&quot;)` : `linear-gradient(135deg,${CATS[e.category] || CATS.Other})`;
+  const cover = (e) => `<div class="gev-cover" style="background-image:${banner(e)}"><time><small>${when(e).toLocaleString([], { month: "short" })}</small><b>${when(e).getDate()}</b></time><span>${esc(e.custom || e.category)}</span></div>`;
+  const lines = (e) => `<p>${icon("schedule")}<span>${esc(when(e).toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }))}</span></p>${e.place || e.lat != null ? `<p>${icon("location_on")}<span>${esc([e.place, e.address].filter(Boolean).join(" · ") || "Pinned location")}</span></p>` : ""}`;
+  const LABEL = { going: "Going", maybe: "Maybe", no: "Not going" };
+  function paint() {
+    const q = $(".gev-search").value.trim().toLowerCase(), today = day(), week = day(new Date(Date.now() + 7 * 864e5));
+    root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.dataset.filter === filter));
+    const list = events.filter((e) => (filter === "all" || (filter === "mine" ? e.ownerUid === uid : filter === "past" ? e.date < today : e.date >= today && (filter !== "week" || e.date <= week))) && `${e.title} ${e.place} ${e.custom || e.category}`.toLowerCase().includes(q)).sort((a, b) => when(a) - when(b));
+    $(".gev-grid").innerHTML = list.map((e) => `<article data-id="${esc(e.id)}">${cover(e)}<div class="gev-info"><h3>${esc(e.title)}</h3>${lines(e)}<footer>${who(e, "going").slice(0, 3).map(face).join("")}<small>${who(e, "going").length} going</small><button type="button" data-cycle="${esc(e.id)}" class="${e.rsvps?.[uid] || ""}">${LABEL[e.rsvps?.[uid]] || "RSVP"}</button></footer></div></article>`).join("") || `<div class="gev-none">${icon("event_busy")}<b>${events.length ? "Nothing matches" : "No events yet"}</b><span>${events.length ? "Try another filter or search." : "Tap Create to plan your first event."}</span><button type="button" class="gev-primary" data-do="new">${icon("add")}Create</button></div>`;
+    faces($(".gev-grid"));
+  }
+  function detail() {
+    const e = events.find((x) => x.id === current); if (!e) { sheet.hidden = true; current = null; return; }
+    const spot = e.lat != null ? `${e.lat},${e.lng}` : e.place, start = when(e), stamp = (d) => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+    sheet.hidden = false;
+    sheet.innerHTML = `<div class="gev-box">${cover(e)}<div class="gev-info"><h3>${esc(e.title)}</h3>${lines(e)}${e.description ? `<p class="gev-text">${esc(e.description)}</p>` : ""}
+      <div class="gev-rsvp">${Object.entries(LABEL).map(([k, t]) => `<button type="button" data-rsvp="${k}" class="${e.rsvps?.[uid] === k ? k : ""}">${t}</button>`).join("")}</div>
+      ${spot ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(spot)}" target="_blank" rel="noopener">${icon("map")}Open in Google Maps</a>` : ""}
+      <a href="https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.title)}&dates=${stamp(start)}/${stamp(new Date(+start + 36e5))}&location=${encodeURIComponent(spot || "")}" target="_blank" rel="noopener">${icon("calendar_add_on")}Add to Google Calendar</a>
+      ${e.ownerUid === uid ? `<p>${icon("group")}<span>Shared with ${(e.members?.length || 1) - 1} people</span></p>` : ""}
+      <h4>Organizer</h4><div class="gev-person">${face(e.ownerUid)}<b data-name="${esc(e.ownerUid)}"></b></div>
+      ${Object.entries(LABEL).map(([k, t]) => who(e, k).length ? `<h4>${t} (${who(e, k).length})</h4>${who(e, k).map((u) => `<div class="gev-person">${face(u)}<b data-name="${esc(u)}"></b></div>`).join("")}` : "").join("")}
+      <div class="gev-actions">${e.ownerUid === uid ? `<button type="button" class="danger" data-do="delete">${armed === e.id ? "Tap again to delete" : "Delete event"}</button>` : ""}<button type="button" class="gev-primary" data-do="shut">Done</button></div></div></div>`;
+    faces(sheet);
+  }
+  async function form() {
+    let image = "", pin = null, map;
+    sheet.hidden = false; current = null;
+    sheet.innerHTML = `<form class="gev-box gev-form"><h3>Create New Event</h3><label>Event title<input name="title" required maxlength="120"></label>
+      <div class="gev-two"><label>Date<input name="date" type="date" required value="${day(new Date(Date.now() + 864e5))}"></label><label>Time<input name="time" type="time" required value="18:00"></label></div>
+      <fieldset><legend>Share with</legend>${Object.entries(SHARE).map(([k, [ic, t, d]], i) => `<label class="gev-option"><input type="radio" name="share" value="${k}" ${i ? "" : "checked"}>${icon(ic)}<span><b>${t}</b><small>${d}</small></span></label>`).join("")}</fieldset>
+      <label class="gev-option gev-later"><input type="checkbox" name="later" checked>${icon("group_add")}<span><b>Include people who join later</b><small>For the groups this is shared with</small></span></label>
+      <label>Location (optional)<input name="place" maxlength="160" placeholder="Type the place name"></label><button type="button" data-f="map">${icon("add_location_alt")}Choose on map</button>
+      <p class="gev-address" hidden></p><div class="gev-pick" hidden><div class="gev-find"><input name="find" type="search" placeholder="Search a street, school, hall..."><button type="button" class="gev-primary" data-f="find">Search</button></div><div class="gev-results" role="status"></div><div class="gev-holder"><div class="gev-map"></div></div><button type="button" class="gev-free" data-f="free" hidden>Map not showing? Use the free map</button>${icon("location_on")}<div class="gev-two"><button type="button" data-f="me">My location</button><button type="button" class="gev-primary" data-f="use">Use this spot</button></div></div>
+      <fieldset><legend>Category</legend><div class="gev-chips">${Object.keys(CATS).map((c, i) => `<label><input type="radio" name="category" value="${c}" ${i ? "" : "checked"}><span>${c}</span></label>`).join("")}</div></fieldset>
+      <label hidden>Your category<input name="custom" maxlength="30"></label>
+      <label class="gev-upload">${icon("add_photo_alternate")}<span>Add a picture of the place (optional)</span><input name="photo" type="file" accept="image/*"></label><img class="gev-preview" alt="" hidden>
+      <label>Description<textarea name="description" rows="3" maxlength="2000"></textarea></label><p class="gev-error" role="alert"></p>
+      <div class="gev-actions"><button type="button" data-do="shut">Cancel</button><button type="submit" class="gev-primary">Publish Event</button></div></form>`;
+    const f = sheet.firstElementChild, el = f.elements, note = f.querySelector(".gev-error"), pick = f.querySelector(".gev-pick"), shown = f.querySelector(".gev-address");
+    // Google first; the free map if Google cannot load, is refused, or the person asks for it.
+    const showMap = async (free) => {
+      const holder = f.querySelector(".gev-holder"), center = map ? [map.getCenter().lat, map.getCenter().lng] : [9.08, 8.68], zoom = map ? map.getZoom() : 6;
+      if (map && !free) return setTimeout(() => map.invalidateSize(), 80);
+      const box = document.createElement("div"); box.className = "gev-map"; holder.replaceChildren(box); map = null;
+      try { if (!free) map = await googleMap(box, center, zoom); } catch (e) { console.warn(e); box.replaceChildren(); }
+      if (!map) {
+        try { const L = await loadMap(); box.replaceChildren(); map = L.map(box).setView(center, zoom); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map); }
+        catch { note.textContent = "The map could not load. Check your connection."; return; }
+      }
+      f.querySelector('[data-f="free"]').hidden = !map.google;
+      setTimeout(() => { map.invalidateSize(); if (!pin && zoom === 6) locate(); }, 80);
+    };
+    const refused = () => { if (f.isConnected) { note.textContent = "Google Maps was refused, so the free map is shown."; showMap(true); } };
+    window.addEventListener("nc:map-refused", refused, { once: true });
+    // Matches and problems are shown right under the search box, where they can be seen.
+    const results = f.querySelector(".gev-results");
+    const search = async () => {
+      const q = el.find.value.trim(); results.textContent = "Searching...";
+      try {
+        let hits = [];
+        if (map?.google) { try { hits = await map.search(q); } catch (e) { console.warn(e); } }
+        if (!hits.length) hits = await geo("search?limit=5&q=" + encodeURIComponent(q));
+        if (!hits.length) { // second service: forgives spelling and finds smaller villages
+          const data = await (await fetch("https://photon.komoot.io/api/?limit=5&q=" + encodeURIComponent(q))).json();
+          hits = data.features.map((x) => ({ lat: x.geometry.coordinates[1], lon: x.geometry.coordinates[0], display_name: [...new Set([x.properties.name, x.properties.city, x.properties.county, x.properties.state, x.properties.country])].filter(Boolean).join(", ") }));
+        }
+        results.replaceChildren(...hits.map((hit) => {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = hit.display_name;
+          b.onclick = () => { map?.setView([+hit.lat, +hit.lon], 16); results.textContent = "Check the pin, then tap Use this spot."; };
+          return b;
+        }));
+        if (hits.length) map?.setView([+hits[0].lat, +hits[0].lon], 16); // jump straight to the best match
+        if (!hits.length) results.textContent = `"${q}" is not on the map. Search a nearby town, then drag the map to the exact place.`;
+      } catch (e) { console.warn(e); results.textContent = "Search failed. Check your connection and try again."; }
+    };
+    f.addEventListener("change", () => {
+      const other = el.category.value === "Other"; el.custom.parentElement.hidden = !other; el.custom.required = other;
+      f.querySelector(".gev-later").hidden = !["everyone", "groups"].includes(el.share.value);
+    });
+    const geo = async (path) => (await fetch("https://nominatim.openstreetmap.org/" + path + "&format=json")).json();
+    const locate = () => navigator.geolocation.getCurrentPosition((p) => map?.setView([p.coords.latitude, p.coords.longitude], 17), () => (note.textContent = "Location is off. Search for the place instead."));
+    el.photo.onchange = async () => { const img = f.querySelector(".gev-preview"); try { image = el.photo.files[0] ? await shrink(el.photo.files[0]) : ""; } catch { image = ""; note.textContent = "That picture could not be used."; } img.hidden = !image; if (image) img.src = image; };
+    f.onclick = async (ev) => {
+      const act = ev.target.closest("[data-f]")?.dataset.f; if (!act) return;
+      if (act === "map") {
+        pick.hidden = false;
+        await showMap(false);
+      }
+      if (act === "free") await showMap(true);
+      if (act === "me") locate();
+      if (act === "find" && el.find.value.trim()) await search();
+      if (act === "use" && map) {
+        if (map.getZoom() < 14) { note.textContent = "Zoom in closer so the pin is on the real place."; return; }
+        const c = map.getCenter(); pin = { lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6), address: "" };
+        pick.hidden = true; note.textContent = ""; shown.hidden = false; shown.textContent = "Finding the address...";
+        const mine = pin;
+        try { if (map.google) mine.address = (await googleAddress(c.lat, c.lng)).slice(0, 200); } catch (e) { console.warn(e); }
+        if (!mine.address) try { mine.address = String((await geo(`reverse?lat=${c.lat}&lon=${c.lng}`)).display_name || "").slice(0, 200); } catch { /* keep the coordinates */ }
+        shown.textContent = mine.address || `${mine.lat}, ${mine.lng}`;
+      }
+    };
+    f.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target === el.find) { ev.preventDefault(); f.querySelector('[data-f="find"]').click(); } });
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!el.title.value.trim()) return;
+      const button = f.querySelector('[type="submit"]'); button.disabled = true; button.textContent = "Publishing...";
+      try {
+        const share = el.share.value, to = await audience(uid, share);
+        const sent = setDoc(doc(col), { ownerUid: uid, chatId: "", open: false, share, later: el.later.checked && to.groupIds.length > 0, groupIds: to.groupIds, members: to.members, title: el.title.value.trim(), date: el.date.value, time: el.time.value, place: el.place.value.trim(), ...(pin || {}), category: el.category.value, custom: el.category.value === "Other" ? el.custom.value.trim() : "", description: el.description.value.trim(), image, rsvps: { [uid]: "going" }, createdAt: serverTimestamp() });
+        const others = to.members.length - 1;
+        shutSheet(); toast("Publishing...");
+        sent.then(() => toast(others ? `Published and shared with ${others} ${others === 1 ? "person" : "people"}.` : share === "me" ? "Saved. Only you can see it." : "Published, but no one was found to share it with."),
+          (e) => { fail(e); toast(e.code === "permission-denied" ? "NOT sent. Publish the latest firestore.rules in Firebase." : "NOT sent. Check your connection."); }); filter = "mine"; paint();
+      } catch (e) { console.warn(e); note.textContent = "Could not publish. Check your connection."; button.disabled = false; button.textContent = "Publish Event"; }
+    };
+  }
+  const toast = (text) => { $(".gev-toast")?.remove(); const t = document.createElement("div"); t.className = "gev-toast"; t.setAttribute("role", "status"); t.textContent = text; root.append(t); setTimeout(() => t.remove(), 7000); };
+  const rsvp = (id, state) => updateDoc(doc(col, id), { [`rsvps.${uid}`]: state }).catch(fail);
+  const shutSheet = () => { armed = null; sheet.hidden = true; sheet.innerHTML = ""; current = null; };
+  root.addEventListener("click", (ev) => {
+    const t = ev.target.closest("[data-do],[data-filter],[data-cycle],[data-rsvp],article[data-id]");
+    if (ev.target === sheet) return shutSheet();
+    if (!t) return;
+    const d = t.dataset;
+    if (d.filter) { filter = d.filter; paint(); }
+    else if (d.cycle) { const now = events.find((e) => e.id === d.cycle)?.rsvps?.[uid]; rsvp(d.cycle, now === "going" ? "maybe" : now === "maybe" ? "no" : "going"); }
+    else if (d.rsvp) rsvp(current, d.rsvp);
+    else if (d.id) { current = d.id; detail(); }
+    else if (d.do === "new") form();
+    else if (d.do === "shut") shutSheet();
+    else if (d.do === "theme") { try { localStorage.setItem("nc:events:theme", root.classList.toggle("dark") ? "dark" : "light"); } catch { /* storage blocked */ } }
+    else if (d.do === "delete") { // second tap confirms; no browser pop-up
+      if (armed !== current) { armed = current; t.textContent = "Tap again to delete"; return; }
+      const id = current; armed = null; shutSheet();
+      deleteDoc(doc(col, id)).catch((e) => { fail(e); if (e.code === "permission-denied") $(".gev-error").textContent = "Delete was refused. Publish the latest firestore.rules."; });
+    }
+  });
+  $(".gev-search").addEventListener("input", paint);
+  $(".ncl-back").onclick = () => { stop?.(); root.remove(); root = null; };
+  document.body.append(root); paint();
+  stop = onSnapshot(query(col, where("members", "array-contains", uid)), (snap) => {
+    events = snap.docs.map((d) => ({ ...d.data(), id: d.id })); paint(); if (current) detail();
+    window.netChatEventsSeen?.(events);
+    // Organizer: hand "people who join later" events to new group members.
+    events.filter((e) => e.ownerUid === uid && (e.later || e.open) && !synced.has(e.id)).forEach(async (e) => {
+      synced.add(e.id);
+      try {
+        const now = await audience(uid, "", e.groupIds || [e.chatId]);
+        const add = now.members.filter((u) => !e.members.includes(u));
+        if (add.length) await updateDoc(doc(col, e.id), { members: [...e.members, ...add] });
+      } catch (err) { console.warn(err); }
+    });
+  }, fail);
+  if (startNew) form();
+}
+window.netChatOpenEvents = open;
+
+/* "Events" chip beside Work, Unread and Favourites. It appears only when there is an event for you. */
+let seenBy = () => {};
+window.netChatEventsSeen = (list) => seenBy(list);
+(function home() {
+  const uid = window.netChatAuthUser?.uid, bar = document.querySelector(".fitter-side");
+  if (!uid || !window.netChatDB || !bar) return setTimeout(home, 1500);
+  const chip = document.createElement("button"), key = "nc:events:seen:" + uid;
+  chip.type = "button"; chip.className = "top-item gev-chip";
+  chip.innerHTML = "Events <em hidden></em>";
+  let all = [], fresh = [];
+  const read = () => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } };
+  const draw = () => {
+    const old = read(), n = fresh.filter((id) => !old.includes(id)).length, em = chip.firstElementChild;
+    em.hidden = !n; em.textContent = n || "";
+    if (!all.length) return chip.remove();
+    if (chip.parentElement !== bar) { const add = bar.lastElementChild; add && !add.textContent.includes("Favo") ? add.before(chip) : bar.append(chip); }
+  };
+  const mark = () => { try { localStorage.setItem(key, JSON.stringify(fresh)); } catch { /* storage blocked */ } draw(); };
+  const take = (events) => { all = events; fresh = events.filter((e) => e.ownerUid !== uid).map((e) => e.id); draw(); };
+  seenBy = (events) => { take(events); mark(); };
+  chip.addEventListener("click", (ev) => { ev.stopPropagation(); mark(); open(false); });
+  new MutationObserver(() => { if (all.length && !chip.isConnected) draw(); }).observe(bar, { childList: true });
+  onSnapshot(query(collection(window.netChatDB, "events"), where("members", "array-contains", uid)), (snap) => take(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), (e) => console.warn(e));
+})();

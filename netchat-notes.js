@@ -42,7 +42,7 @@ function open() {
   const tool = (attr, ic, label) => `<button type="button" class="tb" ${attr} title="${label}" aria-label="${label}">${icon(ic)}</button>`;
   root = document.createElement("div"); root.className = "ncl ncn" + (pref("nc:notes:theme") === "dark" ? " dark" : "");
   root.innerHTML = `<div class="ln"><div class="ln-shade" data-do="hide"></div>
-  <aside><div class="ln-brand"><i>${icon("ink_pen")}</i><b>NetChat Notes</b><button type="button" class="ln-plus" data-do="new" aria-label="New note">${icon("add")}</button><button type="button" class="tb" data-do="hide" aria-label="Close menu">${icon("close")}</button></div>
+  <aside><div class="ln-brand"><i>${icon("ink_pen")}</i><b>Lumina Notes</b><button type="button" class="ln-plus" data-do="new" aria-label="New note">${icon("add")}</button><button type="button" class="tb" data-do="hide" aria-label="Close menu">${icon("close")}</button></div>
     <label class="ln-search">${icon("search")}<input type="search" placeholder="Search notes..."></label><div class="ln-list"></div>
     <div class="ln-foot"><button type="button" data-do="theme"></button></div></aside>
   <main><header><button type="button" class="tb ncl-back" aria-label="Back to NetChat">${icon("arrow_back")}</button><button type="button" class="tb" data-do="show" aria-label="Open notes list">${icon("menu")}</button>

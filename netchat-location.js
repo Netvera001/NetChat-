@@ -8,6 +8,7 @@
         { ownerUid, lat, lng, accuracy, heading, speed, fixAtMs, startedAt, updatedAt, expiresAt, expiresAtMs,
           active, stoppedAt, purgeAt }   — only the owner can write; only chat participants can read.
    ===================================================================== */
+import { googleViewer } from "./netchat-map.js?v=2";
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 const { doc, setDoc, updateDoc, getDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp } = F;
 
@@ -383,17 +384,37 @@ async function openViewer(card) {
   el.querySelector("[data-center]").onclick = () => { const p = curPos(); viewer.map?.setView([p.lat, p.lng], Math.max(viewer.map.getZoom(), 16), { animate: true }); };
   viewer.timer = setInterval(() => viewerUpdate(info.sid, viewer?.data), 1000);
   viewerUpdate(info.sid, viewer.data);
-  try {
-    const L = await loadLeaflet(); if (!viewer || viewer.el !== el) return;
-    const p = curPos(); const holder = el.querySelector("#nlVMap"); holder.innerHTML = "";
-    const map = L.map(holder, { zoomControl: true, attributionControl: true }).setView([p.lat, p.lng], 16);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
-    viewer.map = map;
-    viewer.marker = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "nl-leaf-pin", html: `<span class="${info.live ? "live" : ""}"></span>`, iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false }).addTo(map);
-    viewer.circle = L.circle([p.lat, p.lng], { radius: Math.max(p.acc, 5), color: "#00f0ff", weight: 1, fillColor: "#00f0ff", fillOpacity: .12 }).addTo(map);
-    viewer.trail = L.polyline([], { color: "#9d4edd", weight: 3, opacity: .8 }).addTo(map); viewer.L = L;
-    setTimeout(() => map.invalidateSize(), 60);
-  } catch { holder_fallback(el); }
+  // Google Maps first; the free map if Google cannot load, is refused, or the person asks for it.
+  const mine = viewer;
+  const draw = async (free) => {
+    if (viewer !== mine) return;
+    viewer.map?.remove(); viewer.map = viewer.marker = null;
+    const box = document.createElement("div"); box.style.cssText = "width:100%;height:100%;color:#111";
+    el.querySelector("#nlVMap").replaceChildren(box);
+    const p = curPos(); let made = null;
+    if (!free) try { made = await googleViewer(box, p, info.live); } catch (e) { console.warn(e); box.replaceChildren(); }
+    const google = !!made;
+    if (!made) try {
+      const L = await loadLeaflet(); box.replaceChildren();
+      const map = L.map(box, { zoomControl: true, attributionControl: true }).setView([p.lat, p.lng], 16);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+      made = {
+        map,
+        marker: L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "nl-leaf-pin", html: `<span class="${info.live ? "live" : ""}"></span>`, iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false }).addTo(map),
+        circle: L.circle([p.lat, p.lng], { radius: Math.max(p.acc, 5), color: "#00f0ff", weight: 1, fillColor: "#00f0ff", fillOpacity: .12 }).addTo(map),
+        trail: L.polyline([], { color: "#9d4edd", weight: 3, opacity: .8 }).addTo(map)
+      };
+    } catch { holder_fallback(el); return; }
+    if (viewer !== mine) return;
+    Object.assign(viewer, made); viewer.trail.setLatLngs(viewer.trailPts.slice(-200));
+    setTimeout(() => viewer?.map?.invalidateSize(), 60);
+    el.querySelector("[data-free]").hidden = !google;
+  };
+  const freeButton = document.createElement("button"); freeButton.type = "button"; freeButton.className = "nl-btn"; freeButton.dataset.free = ""; freeButton.hidden = true;
+  freeButton.textContent = "Free map"; freeButton.onclick = () => draw(true);
+  el.querySelector(".nl-view-foot").append(freeButton);
+  window.addEventListener("nc:map-refused", () => draw(true), { once: true });
+  draw(false);
   function holder_fallback(root) { const sub = root.querySelector("#nlVMap"); if (sub && !sub.querySelector(".nl-view-warn")) sub.insertAdjacentHTML("beforeend", `<div class="nl-view-warn">${icon("wifi_off")}<span>Interactive map couldn’t load. Showing a still map; use Open in Maps for navigation.</span></div>`); }
 }
 function curPos() { const d = viewer?.data; return d && validCoord(d) ? { lat: d.lat, lng: d.lng, acc: d.accuracy || 0 } : { lat: viewer.info.lat, lng: viewer.info.lng, acc: viewer.info.acc }; }
