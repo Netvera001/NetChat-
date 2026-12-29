@@ -1,0 +1,4 @@
+#chatList .chat-card.has-draft .chat-info > p:not(.nc-draft) { display: none; }
+#chatList .chat-card .chat-info > p.nc-draft { display: flex; gap: 5px; min-width: 0; }
+.nc-draft b { flex: none; color: #00e0ff; font-weight: 700; }
+.nc-draft span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

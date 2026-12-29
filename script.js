@@ -2083,7 +2083,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 if (messageInput) {
   messageInput.addEventListener("input", () => {
-    if (document.body.classList.contains("vera-mode")) return;
+    if (window.ncRestoring || document.body.classList.contains("vera-mode")) return;
     const text = messageInput.value.trim();
 
     if (text.length > 0) {
