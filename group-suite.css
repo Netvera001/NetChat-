@@ -34,7 +34,6 @@
   gap: 4px 8px;
   background: oklch(14% .02 255 / .98);
   border-bottom: 1px solid var(--ncs-line);
-  backdrop-filter: blur(18px);
 }
 .chat-screen.group-chat-mode #closeChatBtn { grid-column: 1; grid-row: 1; width: 44px; height: 52px; }
 .chat-screen.group-chat-mode .chat-user-info { grid-column: 2; grid-row: 1; gap: 12px; min-height: 56px; }

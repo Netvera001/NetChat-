@@ -2,6 +2,7 @@ let messagesUnsubscribe = null;
 const expandedMessageLengths = new Map();
 let replyingToMessage = null;
 
+import { sync as syncDom, forget as forgetDom, build as buildDom, patch as patchDom } from "./netchat-dom.js";
 import { app, auth, isLinkedMode, activeAccountKey } from "./firebase-core.js";   // single shared Firebase app + Auth instance
 import { LIMITS, validateMediaSelection, selectionCap, describeCounts, thumbFor, releaseThumbs, runPool, uploadCache, gridUrl, kindOfFile, prepareImageForUpload, mimeFor } from "./netchat-media.js";
 import { segmentedRing, previewTile, floatReaction, skeletonRows } from "./netchat-status-ui.js";   // Status v2 shared view helpers
@@ -875,7 +876,7 @@ function listenToConversationMessages(conversationId) {
     const nearBottom = chatMessagesBody.scrollHeight - previousTop - chatMessagesBody.clientHeight < 150;
     const serverClientIds = new Set(snapshot.docs.map((messageDoc) => messageDoc.data().clientId).filter(Boolean));
     const optimisticRows = [...chatMessagesBody.querySelectorAll(".optimistic-message")].filter((row) => !serverClientIds.has(row.dataset.clientMessageId));
-    let messagesHTML = "";
+    const rows = [];
     let previousDay = "";
     const unreadDocs = [];
 
@@ -895,12 +896,12 @@ function listenToConversationMessages(conversationId) {
       const messageTime = date ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
       const day = messageDateLabel(messageData.timestamp);
       if (day && day !== previousDay) {
-        messagesHTML += `<div class="nx-message-day" role="separator"><span>${escapeHTML(day)}</span></div>`;
+        rows.push({ key: `day:${day}`, html: `<div class="nx-message-day" role="separator"><span>${escapeHTML(day)}</span></div>` });
         previousDay = day;
       }
 
       if (isSystem) {
-        messagesHTML += `<div class="nx-system-message" data-message-id="${escapeHTML(messageId)}"><span class="material-symbols-outlined">info</span><p>${escapeHTML(fullText)}</p>${messageTime ? `<small>${escapeHTML(messageTime)}</small>` : ""}</div>`;
+        rows.push({ key: messageId, html: `<div class="nx-system-message" data-message-id="${escapeHTML(messageId)}"><span class="material-symbols-outlined">info</span><p>${escapeHTML(fullText)}</p>${messageTime ? `<small>${escapeHTML(messageTime)}</small>` : ""}</div>` });
         return;
       }
 
@@ -950,64 +951,94 @@ function listenToConversationMessages(conversationId) {
       const groupAvatar = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-avatar sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}" aria-label="View ${escapeHTML(sender.userFullname)}"><img src="${escapeHTML(sender.profileImage || "default-avatar.png")}" alt=""></button>` : "";
       const senderName = isGroup && !isOutgoing ? `<button type="button" class="msg-sender-name sender-tone-${senderTone(messageData.senderId)}" data-sender-id="${escapeHTML(messageData.senderId)}">${escapeHTML(sender.userFullname)}</button>` : "";
       const bubble = `<div class="msg-bubble">${senderName}${forwardedHTML}${replyHTML}${mediaHTML}${attachmentsHTML}${pollHTML}${locationHTML}${!isDeleted && fullText ? `<p class="msg-text">${linkifyMessageText(displayText)}</p>` : ""}${isDeleted ? `<p class="msg-text msg-deleted">This message was deleted</p>` : ""}${readButton}<div class="msg-meta">${editedHTML}<span class="msg-time">${escapeHTML(messageTime)}</span>${statusIcon}</div>${reactionsHTML}</div>`;
-      messagesHTML += `<div class="msg-row ${isOutgoing ? "outgoing" : "incoming"} ${isGroup && !isOutgoing ? "group-incoming" : ""}" data-message-id="${escapeHTML(messageId)}" data-sender-uid="${escapeHTML(messageData.senderId || "")}">${groupAvatar}${isGroup && !isOutgoing ? `<div class="msg-group-content">${bubble}</div>` : bubble}</div>`;
+      rows.push({ key: messageId, html: `<div class="msg-row ${isOutgoing ? "outgoing" : "incoming"} ${isGroup && !isOutgoing ? "group-incoming" : ""}" data-message-id="${escapeHTML(messageId)}" data-sender-uid="${escapeHTML(messageData.senderId || "")}">${groupAvatar}${isGroup && !isOutgoing ? `<div class="msg-group-content">${bubble}</div>` : bubble}</div>` });
     });
 
-    const groupInfo = activeChatData || activeTargetUser || {};
-    const welcomeHTML = ""; // the "View group info" card was removed: Group info lives in the ⋮ menu
-    const liveNotes = new Map();
-    chatMessagesBody.querySelectorAll("[data-message-id] .nx-voice-note").forEach((n) => liveNotes.set(`${n.closest("[data-message-id]").dataset.messageId}:${n.dataset.audioIndex}:${n.dataset.url}`, n));
-    chatMessagesBody.innerHTML = welcomeHTML + (messagesHTML || `<div class="chat-empty-state"><span class="material-symbols-outlined">forum</span><b>No messages yet</b><p>Start the conversation with your first message.</p></div>`);
-    optimisticRows.forEach((row) => chatMessagesBody.appendChild(row));
-    chatMessagesBody.querySelectorAll("[data-message-id] .nx-voice-note").forEach((n) => {
-      const old = liveNotes.get(`${n.closest("[data-message-id]").dataset.messageId}:${n.dataset.audioIndex}:${n.dataset.url}`);
-      if (old) n.replaceWith(old);
-    });
+    if (!rows.length) rows.push({ key: "empty", html: `<div class="chat-empty-state"><span class="material-symbols-outlined">forum</span><b>No messages yet</b><p>Start the conversation with your first message.</p></div>` });
+    const otherChat = chatMessagesBody.dataset.drawnChat !== conversationId;
+    if (otherChat) {
+      chatMessagesBody.replaceChildren();
+      forgetDom(chatMessagesBody);
+      chatMessagesBody.dataset.drawnChat = conversationId;
+      delete chatMessagesBody.dataset.rendered;
+    }
+    optimisticRows.forEach((row) => { if (!row.isConnected) chatMessagesBody.appendChild(row); });
+    let replacedOwn = false;
+    chatMessagesBody.querySelectorAll(":scope > .optimistic-message").forEach((row) => { if (serverClientIds.has(row.dataset.clientMessageId)) { row.remove(); replacedOwn = true; } });
+    const template = document.createElement("template");
+    const bodyText = (node) => node.querySelector(".msg-bubble > .msg-text")?.textContent;
+    const changed = syncDom(chatMessagesBody, rows.map(({ key, html }) => {
+      template.innerHTML = html;
+      // An edited, deleted or expanded message is redrawn whole, so an old translation never sits under new text.
+      return { key, tpl: template.content.firstElementChild, replace: (was, now) => bodyText(was) !== bodyText(now) };
+    }), { tail: ".optimistic-message", created: wireMessageRow });
 
-    chatMessagesBody.querySelectorAll(".message-reply:not(.nxq):not(.status-reply)").forEach((replyElement) => {
-      replyElement.addEventListener("click", () => {
-        const originalMessageId = replyElement.dataset.replyTo;
-        if (!originalMessageId) return;
-        const originalMessage = [...chatMessagesBody.querySelectorAll("[data-message-id]")].find((row) => row.dataset.messageId === originalMessageId);
-        if (!originalMessage) return;
-        originalMessage.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => { originalMessage.classList.add("reply-highlight"); setTimeout(() => originalMessage.classList.remove("reply-highlight"), 1500); }, 350);
+    function wireMessageRow(row) {
+      const once = (element, wire) => { if (!element.dataset.wired) { element.dataset.wired = "1"; wire(element); } };
+      row.querySelectorAll(".message-reply:not(.nxq):not(.status-reply)").forEach((element) => once(element, (replyElement) => {
+        replyElement.addEventListener("click", () => {
+          const originalMessageId = replyElement.dataset.replyTo;
+          if (!originalMessageId) return;
+          const originalMessage = [...chatMessagesBody.querySelectorAll("[data-message-id]")].find((item) => item.dataset.messageId === originalMessageId);
+          if (!originalMessage) return;
+          originalMessage.scrollIntoView({ behavior: "smooth", block: "center" });
+          setTimeout(() => { originalMessage.classList.add("reply-highlight"); setTimeout(() => originalMessage.classList.remove("reply-highlight"), 1500); }, 350);
+        });
+      }));
+
+      if (row.classList.contains("msg-row")) once(row, (messageRow) => {
+        let startX = 0, currentX = 0, isSwiping = false;
+        messageRow.addEventListener("touchstart", (event) => { startX = currentX = event.touches[0].clientX; isSwiping = false; }, { passive: true });
+        messageRow.addEventListener("touchmove", (event) => {
+          currentX = event.touches[0].clientX;
+          const distance = currentX - startX;
+          if (distance > 10) { isSwiping = true; messageRow.style.transform = `translateX(${Math.min(distance, 80)}px)`; }
+        }, { passive: true });
+        messageRow.addEventListener("touchend", () => {
+          const distance = currentX - startX;
+          messageRow.style.transform = "";
+          if (isSwiping && distance >= 50) {
+            const messageDoc = lastSnapshot.docs.find((item) => item.id === messageRow.dataset.messageId);
+            if (messageDoc && messageDoc.data().type !== "system") startReplyTo(messageDoc.id);
+          }
+          isSwiping = false;
+        });
       });
-    });
 
-    chatMessagesBody.querySelectorAll(".msg-row").forEach((messageRow) => {
-      let startX = 0, currentX = 0, isSwiping = false;
-      messageRow.addEventListener("touchstart", (event) => { startX = currentX = event.touches[0].clientX; isSwiping = false; }, { passive: true });
-      messageRow.addEventListener("touchmove", (event) => {
-        currentX = event.touches[0].clientX;
-        const distance = currentX - startX;
-        if (distance > 10) { isSwiping = true; messageRow.style.transform = `translateX(${Math.min(distance, 80)}px)`; }
-      }, { passive: true });
-      messageRow.addEventListener("touchend", () => {
-        const distance = currentX - startX;
-        messageRow.style.transform = "";
-        if (isSwiping && distance >= 50) {
-          const messageDoc = snapshot.docs.find((item) => item.id === messageRow.dataset.messageId);
-          if (!messageDoc || messageDoc.data().type === "system") return;
-          const data = messageDoc.data();
-          startReplyTo(messageDoc.id);
-        }
-        isSwiping = false;
-      });
-    });
+      row.querySelectorAll(".read-more-btn").forEach((element) => once(element, (button) => {
+        button.addEventListener("click", () => {
+          const messageId = button.dataset.messageId;
+          const currentLength = expandedMessageLengths.get(messageId) || 500;
+          const messageDoc = lastSnapshot.docs.find((item) => item.id === messageId);
+          if (!messageDoc) return;
+          const fullText = messageDoc.data().text || "";
+          if (currentLength < fullText.length) expandedMessageLengths.set(messageId, Math.min(currentLength + 500, fullText.length));
+          else expandedMessageLengths.delete(messageId);
+          renderSnapshot(lastSnapshot, { preserveScroll: true }).then(() => { if (activeConversationId === conversationId) placeLoadEarlier(lastSnapshot); });
+        });
+      }));
 
-    chatMessagesBody.querySelectorAll(".read-more-btn").forEach((button) => {
-      button.addEventListener("click", () => {
-        const messageId = button.dataset.messageId;
-        const currentLength = expandedMessageLengths.get(messageId) || 500;
-        const messageDoc = snapshot.docs.find((item) => item.id === messageId);
-        if (!messageDoc) return;
-        const fullText = messageDoc.data().text || "";
-        if (currentLength < fullText.length) expandedMessageLengths.set(messageId, Math.min(currentLength + 500, fullText.length));
-        else expandedMessageLengths.delete(messageId);
-        renderSnapshot(snapshot, { preserveScroll: true }).then(() => { if (activeConversationId === conversationId) placeLoadEarlier(snapshot); });
-      });
-    });
+      row.querySelectorAll(".msg-bubble").forEach((element) => once(element, (bubble) => {
+        let pressTimer = null;
+        const startPress = (event) => {
+          const targetId = bubble.closest(".msg-row")?.dataset.messageId;
+          if (!targetId) return;
+          const pointX = event.touches?.[0]?.clientX ?? event.clientX ?? window.innerWidth / 2;
+          const pointY = event.touches?.[0]?.clientY ?? event.clientY ?? window.innerHeight / 2;
+          const tile = event.target?.closest?.(".chat-media-container[data-raw-index]");
+          const rawIndex = tile ? Number(tile.dataset.rawIndex) : undefined;
+          pressTimer = setTimeout(() => { pressTimer = null; openMessageActions(targetId, pointX, pointY, Number.isInteger(rawIndex) && rawIndex >= 0 ? rawIndex : undefined); }, 480);
+        };
+        const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+        bubble.addEventListener("touchstart", startPress, { passive: true });
+        bubble.addEventListener("touchend", cancelPress);
+        bubble.addEventListener("touchmove", cancelPress);
+        bubble.addEventListener("mousedown", startPress);
+        bubble.addEventListener("mouseup", cancelPress);
+        bubble.addEventListener("mouseleave", cancelPress);
+        bubble.addEventListener("contextmenu", (event) => event.preventDefault());
+      }));
+    }
 
     const cancelReplyBtn = document.getElementById("cancelReplyBtn");
     if (cancelReplyBtn) cancelReplyBtn.onclick = () => { replyingToMessage = null; paintReplyPreview(); };
@@ -1035,10 +1066,11 @@ function listenToConversationMessages(conversationId) {
       bubble.addEventListener("contextmenu", (event) => event.preventDefault());
     });
 
-    if (options.preserveScroll) chatMessagesBody.scrollTop = Math.min(previousTop, chatMessagesBody.scrollHeight);
-    else if (nearBottom || !chatMessagesBody.dataset.rendered) chatMessagesBody.scrollTo({ top: chatMessagesBody.scrollHeight, behavior: chatMessagesBody.dataset.rendered ? "smooth" : "auto" });
+    // Nothing on screen changed (delivery metadata, unread counters, timers): leave the scroll position alone.
+    const firstDraw = !chatMessagesBody.dataset.rendered;
+    if ((changed || replacedOwn) && !options.preserveScroll && (nearBottom || firstDraw)) chatMessagesBody.scrollTo({ top: chatMessagesBody.scrollHeight, behavior: firstDraw || replacedOwn ? "instant" : "smooth" });
     chatMessagesBody.dataset.rendered = "true";
-    window.dispatchEvent(new CustomEvent("netchat:messages-rendered", { detail: { conversationId, snapshot } }));
+    if (changed || replacedOwn || firstDraw) window.dispatchEvent(new CustomEvent("netchat:messages-rendered", { detail: { conversationId, snapshot } }));
 
     // Read only counts while the app is actually on screen, and respects the Read receipts setting.
     if (unreadDocs.length > 0 && !document.hidden) {
@@ -1058,7 +1090,6 @@ function listenToConversationMessages(conversationId) {
   const placeLoadEarlier = (snapshot) => {
     const body = document.getElementById("chatMessagesBody");
     if (!body) return;
-    document.getElementById("ncLoadEarlier")?.remove();
     const more = snapshot.size >= messagePage.size && !messagePage.reachedCleared;
     // Older messages that are all expired or deleted show nothing: keep going until something appears.
     if (messagePage.wanted !== null && more && messagePage.visible <= messagePage.wanted) {
@@ -1067,7 +1098,10 @@ function listenToConversationMessages(conversationId) {
     }
     if (messagePage.fromBottom !== null) body.scrollTop = body.scrollHeight - messagePage.fromBottom;
     if (!snapshot.metadata.fromCache || !navigator.onLine) messagePage.wanted = messagePage.fromBottom = null;
-    if (!more) return;
+    const existing = document.getElementById("ncLoadEarlier");
+    if (!more) return existing?.remove();
+    if (existing && !existing.disabled) { if (body.firstElementChild !== existing) body.prepend(existing); return; }
+    existing?.remove();
     const button = Object.assign(document.createElement("button"), { id: "ncLoadEarlier", type: "button", textContent: "Load earlier messages" });
     button.style.cssText = "align-self:center;flex:none;display:block;margin:4px auto 10px;padding:7px 16px;border-radius:16px;border:0;background:rgba(32,48,66,.88);color:#cfe8ff;font:600 13px system-ui,sans-serif";
     button.onclick = () => {
@@ -1128,12 +1162,20 @@ window.addEventListener("netchat:peer-changed", async (event) => {
 
 let currentPresenceUnsubscribe = null;
 let currentTypingUnsubscribe = null;
+let presenceRequest = 0, presenceText = "", peerIsTyping = false;
+function paintPeerStatus() {
+  const element = document.getElementById("chatUserStatus");
+  const next = peerIsTyping ? "typing..." : presenceText;
+  if (element && element.textContent !== next) element.textContent = next;
+}
 
 async function listenToUserPresence(userId) {
   if (currentPresenceUnsubscribe) {
     currentPresenceUnsubscribe();
     currentPresenceUnsubscribe = null;
   }
+  const request = ++presenceRequest;
+  presenceText = "";
 
   const userRef = doc(window.netChatDB, "user", userId);
   const userSnapshot = await getDoc(userRef);
@@ -1150,11 +1192,10 @@ async function listenToUserPresence(userId) {
     if (!theyHaveMe?.exists()) lastSeenPrivacy = "Nobody";
   }
 
-  const statusElement = document.getElementById("chatUserStatus");
-  if (!statusElement) return;
+  if (request !== presenceRequest) return; // a newer chat or privacy change took over while we were waiting
 
   if (lastSeenPrivacy === "Nobody") {
-    statusElement.textContent = "";
+    paintPeerStatus();
     return;
   }
 
@@ -1163,20 +1204,10 @@ async function listenToUserPresence(userId) {
   currentPresenceUnsubscribe = onValue(presenceRef, (snapshot) => {
     const presenceData = snapshot.val();
 
-    if (!presenceData) {
-      statusElement.textContent = "";
-      return;
-    }
-
-    if (presenceData.online === true) {
-      statusElement.textContent = "online";
-      return;
-    }
-
-    if (presenceData.lastSeen) {
-      const lastSeenDate = new Date(presenceData.lastSeen);
-      statusElement.textContent = `last seen ${lastSeenDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    }
+    if (presenceData?.online === true) presenceText = "online";
+    else if (presenceData?.lastSeen) presenceText = `last seen ${new Date(presenceData.lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    else presenceText = "";
+    paintPeerStatus();
   });
 }
 
@@ -1185,20 +1216,15 @@ function listenToTypingStatus(conversationId, otherUserId) {
     currentTypingUnsubscribe();
     currentTypingUnsubscribe = null;
   }
+  peerIsTyping = false;
 
   const typingRef = ref(window.netChatRealtimeDB, `typing/${conversationId}/${otherUserId}`);
 
   currentTypingUnsubscribe = onValue(typingRef, (snapshot) => {
     const value = snapshot.val();
     const isTyping = value === true || (value?.active === true && Date.now() - Number(value.updatedAt || 0) < 6000);
-    const statusElement = document.getElementById("chatUserStatus");
-    if (!statusElement) return;
-
-    if (isTyping) {
-      statusElement.textContent = "typing...";
-    } else {
-      listenToUserPresence(otherUserId);
-    }
+    peerIsTyping = isTyping;
+    paintPeerStatus();
   });
 }
 
@@ -1325,10 +1351,9 @@ function renderNetChatSystemCard() {
   if (!chatList) return;
 
   const existingCard = chatList.querySelector(".netchat-system-card");
-  if (existingCard) existingCard.remove();
 
   const activeSystemItems = netChatSystemItems.filter(item => item.resolved !== true);
-  if (!activeSystemItems.length) return;
+  if (!activeSystemItems.length) return existingCard?.remove();
 
   const latestItem = [...activeSystemItems].sort((a, b) => {
     const aTime = a.createdAt?.toMillis?.() || 0;
@@ -1358,8 +1383,15 @@ function renderNetChatSystemCard() {
     </div>
   `;
 
+  card.dataset.sig = card.innerHTML;
+  const firstCard = chatList.querySelector(":scope > .chat-card");
+  if (existingCard?.dataset.sig === card.dataset.sig) {
+    if (firstCard !== existingCard) chatList.insertBefore(existingCard, firstCard);
+    return;
+  }
+  existingCard?.remove();
   card.addEventListener("click", () => openNetChatSystem());
-  chatList.prepend(card);
+  chatList.insertBefore(card, chatList.querySelector(":scope > .chat-card"));
 }
 
 if (!window.netChatToast) {
@@ -1633,7 +1665,10 @@ window.netChatUserReady.then(() => {
       if (activeChatScreen) activeChatScreen.style.display = "none";
     }
 
-    chatList.innerHTML = "";
+    // Cards already on screen are kept; only new, changed or removed chats are touched.
+    chatList.querySelectorAll(":scope > :not(button):not(p):not(.chat-card)").forEach((placeholder) => placeholder.remove());
+    const cards = new Map([...chatList.querySelectorAll(":scope > .chat-card[data-conversation-id]")].map((card) => [card.dataset.conversationId, card]));
+    let previousCard = null;
 
     resolvedChats.forEach(({ chatId, chatData, otherUserData }) => {
       const chatCard = document.createElement("div");
@@ -1642,7 +1677,6 @@ window.netChatUserReady.then(() => {
       chatCard.tabIndex = 0;
       chatCard.setAttribute("role", "button");
       chatCard.setAttribute("aria-label", `Open chat with ${otherUserData.userFullname || "NetChat User"}`);
-      chatCard.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openConversation(otherUserData, chatId); } });
       chatCard.dataset.isGroup = String(!!otherUserData.isGroup);
       const isFavoriteInitially = chatData.favorites?.[currentUserId] === true || chatData.favoriteBy?.includes?.(currentUserId) || chatData.favouriteBy?.includes?.(currentUserId);
       chatCard.dataset.isFavorite = String(!!isFavoriteInitially);
@@ -1695,6 +1729,41 @@ window.netChatUserReady.then(() => {
       favoriteButton.className = "chat-favorite-toggle";
       favoriteButton.title = isFavoriteInitially ? "Remove from favourites" : "Add to favourites";
       favoriteButton.innerHTML = `<span class="material-symbols-outlined">${isFavoriteInitially ? "star" : "star_outline"}</span>`;
+      chatCard.appendChild(favoriteButton);
+
+      // chatCard is only the new description; keep or create the card that is really on screen.
+      let card = cards.get(chatId);
+      cards.delete(chatId);
+      const isNew = !card || card.classList.contains("chat-card-archiving");
+      if (isNew) { card?.remove(); card = buildDom(chatCard); }
+      else if (!card.chatTpl.isEqualNode(chatCard)) {
+        const preview = card.querySelector("[data-tr-preview]"), was = preview?.dataset.trPreview;
+        patchDom(card.chatTpl, chatCard, card);
+        if (preview && preview.dataset.trPreview !== was) delete preview.dataset.trDone;
+        card.chatTpl = chatCard;
+      }
+      if (isNew) card.chatTpl = chatCard;
+      card.chat = { chatData, otherUserData };
+      // Put it in place only if it is not already there.
+      const expected = previousCard ? previousCard.nextElementSibling : chatList.querySelector(":scope > .chat-card");
+      if (card !== expected) {
+        if (previousCard) previousCard.after(card);
+        else chatList.insertBefore(card, expected || chatList.querySelector(":scope > p"));
+      }
+      previousCard = card;
+      if (isNew) wireChatCard(card, chatId);
+    });
+    cards.forEach((card) => card.remove());
+
+    renderNetChatSystemCard();
+    applyChatListFilters();
+    window.netChatChatsDrawn = true; // hides the loading message
+  };
+
+  // Listeners are attached once per card and always read its latest data.
+  const wireChatCard = (chatCard, chatId) => {
+      const favoriteButton = chatCard.querySelector(".chat-favorite-toggle");
+      chatCard.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openConversation(chatCard.chat.otherUserData, chatId); } });
       favoriteButton.addEventListener("click", async (event) => {
         event.preventDefault(); event.stopPropagation();
         const next = chatCard.dataset.isFavorite !== "true";
@@ -1702,11 +1771,10 @@ window.netChatUserReady.then(() => {
           await updateDoc(doc(window.netChatDB, "chats", chatId), { [`favorites.${currentUserId}`]: next });
           chatCard.dataset.isFavorite = String(next);
           favoriteButton.title = next ? "Remove from favourites" : "Add to favourites";
-          favoriteButton.innerHTML = `<span class="material-symbols-outlined">${next ? "star" : "star_outline"}</span>`;
+          favoriteButton.firstElementChild.textContent = next ? "star" : "star_outline";
           applyChatListFilters();
         } catch (error) { console.error("Could not update favourite", error); toast("Could not save favourite. Check Firestore rules."); }
       });
-      chatCard.appendChild(favoriteButton);
 
       let pressTimer = null;
       let holdReady = false;
@@ -1769,8 +1837,8 @@ window.netChatUserReady.then(() => {
         try {
           await setDoc(archiveRef, {
             chatId,
-            title: otherUserData.userFullname || otherUserData.groupName || "Chat",
-            lastMessage: chatData.lastMessage || "",
+            title: chatCard.chat.otherUserData.userFullname || chatCard.chat.otherUserData.groupName || "Chat",
+            lastMessage: chatCard.chat.chatData.lastMessage || "",
             archivedAt: serverTimestamp()
           });
         } catch (error) {
@@ -1829,15 +1897,8 @@ window.netChatUserReady.then(() => {
       chatCard.addEventListener("contextmenu", (event) => event.preventDefault());
       chatCard.addEventListener("click", (event) => {
         if (suppressChatClick) { event.preventDefault(); event.stopPropagation(); return; }
-        openConversation(otherUserData, chatId);
+        openConversation(chatCard.chat.otherUserData, chatId);
       });
-
-      chatList.appendChild(chatCard);
-    });
-
-    renderNetChatSystemCard();
-    applyChatListFilters();
-    window.netChatChatsDrawn = true; // hides the loading message
   };
 
   // Archive, restore and Undo redraw the list at once, without refreshing the app.
@@ -3202,26 +3263,37 @@ $('#postStatusBtn').onclick = async () => {
   saveCurrentStatusMediaEdits();
   if (!statusMediaItems.length) return toast('Choose photos or videos first');
   postBtn.disabled = true;
+  const items = [...statusMediaItems];
   try {
-    for (let i = 0; i < statusMediaItems.length; i++) {
-      const item = statusMediaItems[i];
-      toast(`Uploading status ${i + 1} of ${statusMediaItems.length}…`);
-      const blob = await (await fetch(item.data)).blob();
-      const uploaded = await uploadChatMediaToCloudinary(blob);
-      await addDoc(collection(db, 'user', user.uid, 'statuses'), {
-        type: item.type, mediaUrl: uploaded.url, caption: item.caption || item.overlayText || null,
-        textOverlay: item.overlayText || null, mime: item.mime || null,
-        textOverlayBg: item.overlayBg || 'dark', textOverlayBgEnabled: !!item.overlayBgEnabled,
-        textOverlayX: item.overlayX ?? 50, textOverlayY: item.overlayY ?? 45,
-        batchIndex: i, batchSize: statusMediaItems.length,
-        createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + DAY)
-      });
-      window.netChatTrackAchievementEvent?.('status');
-    }
+    // Upload three at a time instead of one after another. Finished uploads are remembered, so a retry skips them.
+    let done = 0, failed = null;
+    toast(`Uploading ${items.length} status item${items.length > 1 ? 's' : ''}…`);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, items.length) }, async () => {
+      while (next < items.length && !failed) {
+        const item = items[next++];
+        try {
+          item.uploaded ||= await uploadChatMediaToCloudinary(item.file);
+          if (++done < items.length) toast(`Uploaded ${done} of ${items.length}…`);
+        } catch (error) { failed = error; }
+      }
+    }));
+    if (failed) throw failed;
+    // Saved in the chosen order without waiting for one before sending the next.
+    await Promise.all(items.map((item, i) => addDoc(collection(db, 'user', user.uid, 'statuses'), {
+      type: item.type, mediaUrl: item.uploaded.url, caption: item.caption || item.overlayText || null,
+      textOverlay: item.overlayText || null, mime: item.mime || null,
+      textOverlayBg: item.overlayBg || 'dark', textOverlayBgEnabled: !!item.overlayBgEnabled,
+      textOverlayX: item.overlayX ?? 50, textOverlayY: item.overlayY ?? 45,
+      batchIndex: i, batchSize: items.length,
+      createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + DAY)
+    }).then(() => window.netChatTrackAchievementEvent?.('status'))));
     statusMediaItems.splice(0, statusMediaItems.length); activeStatusMediaIndex = 0;
     $('#mediaCaption').value = ''; $('#mediaCaptionDescription').value = '';
-    $('#composer').classList.remove('active'); await renderMyCard(); await refreshStatusFeed(); toast('All status items posted');
-  } catch (error) { console.error('STATUS: media upload failed:', error); toast('Some items may have posted. Check your status before retrying.'); }
+    $('#composer').classList.remove('active'); toast('All status items posted');
+    // Refresh the lists afterwards; the post itself is already saved.
+    renderMyCard().then(refreshStatusFeed).catch((error) => console.warn('STATUS: refresh failed:', error));
+  } catch (error) { console.error('STATUS: media upload failed:', error); toast('Could not post. Check your network and tap Post status again.'); }
   finally { postBtn.disabled = false; }
 };
 
@@ -5253,7 +5325,7 @@ document.addEventListener("keydown", (e) => {
     if (updatesEl) updatesEl.style.display = "none";
     document.querySelectorAll(".bottom-nav .nav-item").forEach(n => n.classList.toggle("active", n.id === "chatsNavBtn"));
   }
-  function openFeature(id) { ensureRoot(); activeFeature = id; featureRoot.classList.add("open"); renderFeature(id); }
+  function openFeature(id) { ensureRoot(); activeFeature = id; featureRoot.classList.toggle("nc-tab", id === "communities" || id === "calls"); featureRoot.classList.add("open"); renderFeature(id); }
   window.netChatOpenFeature = openFeature;
   window.netChatCloseFeature = closeFeature;
   window.netChatTrackAchievementEvent = async (kind) => {
@@ -5279,7 +5351,6 @@ document.addEventListener("keydown", (e) => {
     featureBody.innerHTML = `<div class="nc-loading">${icon("progress_activity")} Loading…</div>`;
     try {
       if (window.netChatFeatureRenderers?.[id]) return await window.netChatFeatureRenderers[id](featureBody, { icon, empty, safe, toast: featureToast, reopen: () => renderFeature(id) });
-      if (id === "communities") return await renderCommunities();
       if (id === "calls") return await renderCalls();
       if (id === "achievements") return await renderAchievements();
       if (id === "newGroup") return await renderNewGroup();
@@ -5295,101 +5366,18 @@ document.addEventListener("keydown", (e) => {
       featureBody.querySelector("[data-retry]")?.addEventListener("click", () => renderFeature(id));
     }
   }
-  async function renderCommunities() {
-    const {user,db}=await userAndDb();
-    const uid=user.uid;
-    let mine=[], publicList=[], invitations=[];
-    // One-time migration for communities created by the older account-private implementation.
-    try {
-      const legacySnap=await getDocs(collection(db,"user",uid,"communities"));
-      for(const oldDoc of legacySnap.docs){
-        const old=oldDoc.data(); const sharedRef=doc(db,"communities",oldDoc.id); const existing=await getDoc(sharedRef);
-        if(existing.exists()) continue;
-        const batch=writeBatch(db);
-        batch.set(sharedRef,{name:String(old.name||"Community").slice(0,60),description:String(old.description||"").slice(0,240),visibility:"private",ownerId:uid,createdAt:old.createdAt||serverTimestamp(),deleted:false,migratedFromLegacy:true});
-        batch.set(doc(db,"communities",oldDoc.id,"members",uid),{uid,role:"owner",joinedAt:serverTimestamp()});
-        batch.set(doc(db,"user",uid,"communityMemberships",oldDoc.id),{communityId:oldDoc.id,role:"owner",joinedAt:serverTimestamp()});
-        batch.delete(oldDoc.ref); await batch.commit();
-      }
-    } catch(e) { console.warn("Legacy community migration skipped; old records were left untouched",e); }
-    try {
-      const mineSnap=await getDocs(collection(db,"user",uid,"communityMemberships"));
-      const ids=mineSnap.docs.map(d=>({id:d.id,...d.data()}));
-      mine=await Promise.all(ids.map(async m=>{try{const snap=await getDoc(doc(db,"communities",m.id));return snap.exists()?{id:snap.id,...snap.data(),membershipRole:m.role||"member"}:null;}catch(e){return null;}}));
-      mine=mine.filter(c=>c&&!c.deleted);
-    } catch(e) { console.warn("Community memberships could not be loaded",e); }
-    try {
-      const snap=await getDocs(query(collection(db,"communities"),where("visibility","==","public"),where("deleted","==",false)));
-      publicList=snap.docs.map(d=>({id:d.id,...d.data()})).filter(c=>!c.deleted&&!mine.some(m=>m.id===c.id));
-    } catch(e) { console.warn("Public community directory could not be loaded",e); }
-    try {
-      const snap=await getDocs(collection(db,"user",uid,"communityInvites"));
-      invitations=await Promise.all(snap.docs.map(async d=>{try{const c=await getDoc(doc(db,"communities",d.id));return c.exists()?{id:c.id,...c.data(),inviteData:d.data()}:null;}catch(e){return null;}}));
-      invitations=invitations.filter(c=>c&&!c.deleted);
-    } catch(e) { console.warn("Community invitations could not be loaded",e); }
-
-    const card=(c,mode)=>`<article class="nc-list-card"><div class="nc-avatar">${icon("groups")}</div><div class="nc-list-copy"><b>${safe(c.name||"Community")}<span class="vb-slot" data-vk="community_${safe(c.id)}"></span></b><p>${safe(c.description||"No description yet")}</p><small>${c.visibility==="public"?"Public":"Private"} · ${safe(c.ownerId===uid?"Owner":(c.membershipRole||"Member"))}</small><div class="nc-community-actions">${mode==="mine"?`<button class="nc-btn secondary" data-community-open="${safe(c.id)}">Open</button><button class="nc-btn secondary" data-community-group="${safe(c.id)}">Create group</button>${c.ownerId===uid?`<button class="nc-btn secondary" data-community-invite="${safe(c.id)}">Invite by UID</button><button class="nc-btn secondary" data-community-verify="${safe(c.id)}">Verification &amp; growth</button><button class="nc-btn danger" data-community-delete="${safe(c.id)}">Delete</button>`:""}`:mode==="public"?`<button class="nc-btn" data-community-join="${safe(c.id)}">Join community</button>`:`<button class="nc-btn" data-community-accept="${safe(c.id)}">Accept invitation</button><button class="nc-btn secondary" data-community-decline="${safe(c.id)}">Decline</button>`}</div></div></article>`;
-
-    featureBody.innerHTML=`<div class="nc-hero"><div class="nc-hero-icon">${icon("groups_3")}</div><div><h3>Communities</h3><p>Create public or private spaces, discover public communities, invite members, and create group chats inside a community.</p></div></div>
-      <form id="ncCommunityForm" class="nc-form"><label>Community name<input name="name" maxlength="60" required placeholder="e.g. School Friends"></label><label>Description<textarea name="description" maxlength="240" placeholder="What is this community about?"></textarea></label><label>Who can find it?<select name="visibility"><option value="private">Private — invite only</option><option value="public">Public — listed for discovery</option></select></label><button class="nc-btn" type="submit">${icon("add_circle")} Create community</button></form>
-      <h3 class="nc-section-title">Your communities <span>${mine.length}</span></h3><div class="nc-list">${mine.length?mine.map(c=>card(c,"mine")).join(""):empty("No communities yet","Create one above or join a public community below.")}</div>
-      <h3 class="nc-section-title">Invitations <span>${invitations.length}</span></h3><div class="nc-list">${invitations.length?invitations.map(c=>card(c,"invite")).join(""):empty("No invitations","Private community invitations sent to your account appear here.")}</div>
-      <h3 class="nc-section-title">Discover public communities <span>${publicList.length}</span></h3><div class="nc-list">${publicList.length?publicList.map(c=>card(c,"public")).join(""):empty("No public communities found","Create a public community or check back later.")}</div>
-      <p class="nc-note">Public communities can be discovered and joined. Private communities stay out of the directory and require an invitation. Community group chats use your existing Chats list and message system.</p>`;
-
-    featureBody.querySelector("#ncCommunityForm").addEventListener("submit",async e=>{
-      e.preventDefault(); const fd=new FormData(e.currentTarget); const name=String(fd.get("name")||"").trim(); const description=String(fd.get("description")||"").trim(); const visibility=String(fd.get("visibility")||"private"); if(!name)return;
-      try {
-        const communityRef=doc(collection(db,"communities")); const batch=writeBatch(db);
-        batch.set(communityRef,{name,description,visibility,ownerId:uid,createdAt:serverTimestamp(),deleted:false});
-        batch.set(doc(db,"communities",communityRef.id,"members",uid),{uid,role:"owner",joinedAt:serverTimestamp()});
-        batch.set(doc(db,"user",uid,"communityMemberships",communityRef.id),{communityId:communityRef.id,role:"owner",joinedAt:serverTimestamp()});
-        await batch.commit(); await window.netChatTrackAchievementEvent?.("community"); featureToast("Community created"); await renderCommunities();
-      } catch(err) { console.error("Create community failed",err); featureToast("Could not create community. Check that the updated Firestore rules are published."); }
-    });
-
-    featureBody.querySelectorAll("[data-community-join]").forEach(btn=>btn.addEventListener("click",async()=>{
-      const id=btn.dataset.communityJoin; try{const cRef=doc(db,"communities",id);const snap=await getDoc(cRef);if(!snap.exists()||snap.data().visibility!=="public"||snap.data().deleted)throw new Error("This community is not available to join.");const batch=writeBatch(db);const evRef=doc(db,"communities",id,"joinEvents",uid);const evSnap=await getDoc(evRef);if(!evSnap.exists())batch.set(evRef,{uid,joinedAt:serverTimestamp()});batch.set(doc(db,"communities",id,"members",uid),{uid,role:"member",joinedAt:serverTimestamp()});batch.set(doc(db,"user",uid,"communityMemberships",id),{communityId:id,role:"member",joinedAt:serverTimestamp()});await batch.commit();featureToast("Joined community");await renderCommunities();}catch(err){console.error("Join community failed",err);featureToast(err.message||"Could not join community. Check Firestore rules.");}
-    }));
-
-    featureBody.querySelectorAll("[data-community-invite]").forEach(btn=>btn.addEventListener("click",async()=>{
-      const id=btn.dataset.communityInvite; const targetUid=prompt("Enter the invitee's exact NetChat user UID:"); if(!targetUid||!targetUid.trim()||targetUid.trim()===uid)return; const invitee=targetUid.trim();
-      try{const cSnap=await getDoc(doc(db,"communities",id));if(!cSnap.exists()||cSnap.data().ownerId!==uid)throw new Error("Only the owner can invite members.");const batch=writeBatch(db);batch.set(doc(db,"communities",id,"invites",invitee),{inviteeUid:invitee,invitedBy:uid,createdAt:serverTimestamp()});batch.set(doc(db,"user",invitee,"communityInvites",id),{communityId:id,invitedBy:uid,createdAt:serverTimestamp()});await batch.commit();featureToast("Invitation sent to that UID");}catch(err){console.error("Invite failed",err);featureToast("Could not send invitation. Check the UID and Firestore rules.");}
-    }));
-
-    featureBody.querySelectorAll("[data-community-accept]").forEach(btn=>btn.addEventListener("click",async()=>{
-      const id=btn.dataset.communityAccept; try{const cSnap=await getDoc(doc(db,"communities",id));if(!cSnap.exists()||cSnap.data().deleted)throw new Error("Community not available.");const batch=writeBatch(db);const evRef=doc(db,"communities",id,"joinEvents",uid);const evSnap=await getDoc(evRef);if(!evSnap.exists())batch.set(evRef,{uid,joinedAt:serverTimestamp()});batch.set(doc(db,"communities",id,"members",uid),{uid,role:"member",joinedAt:serverTimestamp()});batch.set(doc(db,"user",uid,"communityMemberships",id),{communityId:id,role:"member",joinedAt:serverTimestamp()});batch.delete(doc(db,"communities",id,"invites",uid));batch.delete(doc(db,"user",uid,"communityInvites",id));await batch.commit();featureToast("Invitation accepted");await renderCommunities();}catch(err){console.error("Accept invite failed",err);featureToast("Could not accept invitation. Check Firestore rules.");}
-    }));
-    featureBody.querySelectorAll("[data-community-decline]").forEach(btn=>btn.addEventListener("click",async()=>{const id=btn.dataset.communityDecline;try{const batch=writeBatch(db);batch.delete(doc(db,"communities",id,"invites",uid));batch.delete(doc(db,"user",uid,"communityInvites",id));await batch.commit();featureToast("Invitation declined");await renderCommunities();}catch(err){console.error(err);featureToast("Could not decline invitation.");}}));
-
-    featureBody.querySelectorAll("[data-community-verify]").forEach(btn=>btn.addEventListener("click",()=>{ const c=mine.find(x=>x.id===btn.dataset.communityVerify); if(window.netChatOpenVerification) window.netChatOpenVerification({type:"community",id:btn.dataset.communityVerify,name:c?.name}); else toast("Verification is still loading"); }));
-    featureBody.querySelectorAll("[data-community-open]").forEach(btn=>btn.addEventListener("click",async()=>{
-      const id=btn.dataset.communityOpen; const c=mine.find(x=>x.id===id); if(!c)return; let members=[],groups=[];try{const s=await getDocs(collection(db,"communities",id,"members"));members=s.docs.map(d=>({id:d.id,...d.data()}));}catch(e){}try{const s=await getDocs(collection(db,"communities",id,"groups"));groups=s.docs.map(d=>({id:d.id,...d.data()}));}catch(e){}
-      featureBody.innerHTML=`<button class="nc-btn secondary" id="ncCommunityBack">← Back to communities</button><div class="nc-hero"><div class="nc-hero-icon">${icon("groups_3")}</div><div><h3>${safe(c.name)}<span class="vb-slot" data-vk="community_${safe(c.id)}"></span></h3><p>${safe(c.description||"Community space")} · ${c.visibility==="public"?"Public":"Private"}</p></div></div><h3 class="nc-section-title">Members <span>${members.length}</span></h3><div class="nc-list">${members.length?members.slice().sort((a,b)=>({owner:0,admin:1}[a.role]??2)-({owner:0,admin:1}[b.role]??2)).map(m=>`<article class="nc-list-card nc-member-card" data-member-uid="${safe(m.uid||m.id)}"><div class="nc-avatar nc-member-av"><img src="default-avatar.png" alt="" data-avatar="true" loading="lazy" width="48" height="48"></div><div class="nc-list-copy"><b class="nc-member-name">${m.uid===uid?"You":"Loading…"}</b><small class="nc-member-id"></small></div><span class="nc-role-badge nc-role-${safe(m.role||"member")}">${safe(({owner:"Owner",admin:"Admin"})[m.role]||"Member")}</span></article>`).join(""):empty("No members loaded","Check membership permissions.")}</div><h3 class="nc-section-title">Groups in this community <span>${groups.length}</span></h3><div class="nc-list">${groups.length?groups.map(g=>`<article class="nc-list-card"><div class="nc-avatar">${icon("forum")}</div><div class="nc-list-copy"><b>${safe(g.name||"Group chat")}</b><p>${safe(g.chatId||g.id)}</p></div><button class="nc-btn secondary" data-open-community-chat="${safe(g.chatId||g.id)}">Open chat</button></article>`).join(""):empty("No groups yet","Create a group from this community's card.")}</div>`;
-      /* Real member profiles (photo, real name, NetChat ID; never e-mail). Live listeners are capped at 40 and cleaned up on leaving. */
-      (window.__ncMemberUnsubs||[]).forEach(u=>{try{u();}catch{}}); window.__ncMemberUnsubs=[];
-      [...featureBody.querySelectorAll(".nc-member-card")].slice(0,40).forEach(card=>{const mu=card.dataset.memberUid; window.__ncMemberUnsubs.push(onSnapshot(doc(db,"user",mu),snap=>{const p=snap.exists()?snap.data():null; const img=card.querySelector("img"); if(p&&p.profileImage&&/^https?:/.test(p.profileImage)){img.dataset.avFallback="0";img.src=p.profileImage;}else img.src="default-avatar.png"; card.querySelector(".nc-member-name").textContent=(mu===uid?"You · ":"")+(p?.userFullname||"NetChat user"); card.querySelector(".nc-member-id").textContent=p?.netChatID||"";},()=>{card.querySelector(".nc-member-name").textContent="NetChat user";}));});
-      featureBody.querySelector("#ncCommunityBack")?.addEventListener("click",()=>{(window.__ncMemberUnsubs||[]).forEach(u=>{try{u();}catch{}});window.__ncMemberUnsubs=[];renderCommunities();});featureBody.querySelectorAll("[data-open-community-chat]").forEach(b=>b.addEventListener("click",()=>{const chatId=b.dataset.openCommunityChat;closeFeature();document.getElementById("chatsNavBtn")?.click();const card=[...document.querySelectorAll(".chat-card[data-conversation-id]")].find(el=>el.dataset.conversationId===chatId);if(card)card.click();else featureToast("Group created. If it is not visible yet, refresh Chats and try again.");}));
-    }));
-
-    featureBody.querySelectorAll("[data-community-group]").forEach(btn=>btn.addEventListener("click",async()=>{
-      const id=btn.dataset.communityGroup; const c=mine.find(x=>x.id===id); if(!c)return; const name=prompt("Name for the new group chat inside "+c.name+":",c.name+" group");if(!name||!name.trim())return;
-      try{const membersSnap=await getDocs(collection(db,"communities",id,"members"));const participants=[...new Set(membersSnap.docs.map(d=>d.id))];if(!participants.includes(uid))throw new Error("You are not a member of this community.");if(participants.length<2)throw new Error("Invite at least one other member before creating a group chat.");if(participants.length>100)throw new Error("This group currently supports up to 100 community members.");const chatRef=doc(collection(db,"chats"));const batch=writeBatch(db);batch.set(chatRef,{isGroup:true,type:"group",groupName:name.trim(),createdBy:uid,createdAt:serverTimestamp(),participants:[uid],communityId:id,communityName:c.name,unreadCount:{[uid]:0},lastMessage:"Community group created",lastMessageSenderId:uid,lastMessageAt:serverTimestamp(),lastMessageStatus:"sent"});batch.set(doc(db,"communities",id,"groups",chatRef.id),{chatId:chatRef.id,name:name.trim(),createdBy:uid,createdAt:serverTimestamp()});await batch.commit();const refused=await window.netChatAddMembers(chatRef,participants.filter(x=>x!==uid));await window.netChatTrackAchievementEvent?.("group");featureToast(refused?`Group created. ${refused} could not be added because of their privacy settings.`:"Community group created. Find it in Chats → Groups.");}catch(err){console.error("Create community group failed",err);featureToast(err.message||"Could not create group. Check Firestore rules.");}
-    }));
-
-    featureBody.querySelectorAll("[data-community-delete]").forEach(btn=>btn.addEventListener("click",async()=>{const id=btn.dataset.communityDelete;if(!confirm("Delete this community? It will be marked deleted and hidden from the directory."))return;try{await updateDoc(doc(db,"communities",id),{deleted:true,deletedAt:serverTimestamp()});featureToast("Community deleted");await renderCommunities();}catch(err){console.error(err);featureToast("Could not delete community. Only its owner can delete it.");}}));
-  }
-  async function renderCalls() {
+  async function renderCalls(saved = true) {
     const {user,db}=await userAndDb(); let records=[];
+    const readAll = saved ? getDocsFromCache : getDocs, readOne = saved ? getDocFromCache : getDoc;
     try {
-      const [outgoing,incoming,grouped]=await Promise.all([getDocs(query(collection(db,"calls"),where("offer.callerId","==",user.uid))),getDocs(query(collection(db,"calls"),where("offer.receiverId","==",user.uid))),getDocs(query(collection(db,"calls"),where("participants","array-contains",user.uid))).catch(()=>({docs:[]}))]);
+      const [outgoing,incoming,grouped]=await Promise.all([readAll(query(collection(db,"calls"),where("offer.callerId","==",user.uid))),readAll(query(collection(db,"calls"),where("offer.receiverId","==",user.uid))),readAll(query(collection(db,"calls"),where("participants","array-contains",user.uid))).catch(()=>({docs:[]}))]);
       const map=new Map(); [...outgoing.docs,...incoming.docs,...grouped.docs].forEach(d=>map.set(d.id,{id:d.id,...d.data()})); records=[...map.values()].sort((a,b)=>((b.offer?.createdAt?.toMillis?.()||0)-(a.offer?.createdAt?.toMillis?.()||0)));
     } catch(e) { records=localRead("calls",[]); }
     // Resolve the other person for every call so the list shows a real name and profile picture (never a raw ID).
     const peerOf = (c) => { const o = c.offer || {}; if ((c.participants || []).length > 2) return o.callerId === user.uid ? (c.participants || []).find((u) => u !== user.uid) : o.callerId; return o.callerId === user.uid ? o.receiverId : o.callerId; };
     const peerIds = [...new Set(records.map(peerOf).filter(Boolean))].slice(0, 80);
     const peers = new Map();
-    await Promise.all(peerIds.map(async (id) => { try { const ps = await getDoc(doc(db, "user", id)); peers.set(id, ps.exists() ? ps.data() : {}); } catch (_) { peers.set(id, {}); } }));
+    await Promise.all(peerIds.map(async (id) => { try { const ps = await readOne(doc(db, "user", id)); peers.set(id, ps.exists() ? ps.data() : {}); } catch (_) { peers.set(id, {}); } }));
     const fmtDur = (sec) => { const m = Math.floor(sec / 60), r = sec % 60; return m ? `${m}m ${String(r).padStart(2, "0")}s` : `${r}s`; };
     const callRow = (c) => {
       const offer = c.offer || {}, outgoing = offer.callerId === user.uid, peerId = peerOf(c), peer = peers.get(peerId) || {}, isGroupCall = (c.participants || []).length > 2;
@@ -5408,6 +5396,8 @@ document.addEventListener("keydown", (e) => {
         <span class="ncl-copy"><b>${safe(name)}</b><small class="${tone}">${icon(dirIcon)}<span>${safe(title)}</span></small><small class="ncl-when">${safe(when)}</small></span>
         <span class="ncl-pill ${tone}">${safe(label)}</span></button>`;
     };
+    if (activeFeature !== "calls") return;
+    if (saved && !records.length) return renderCalls(false);
     featureBody.innerHTML = `<div class="nc-hero"><div class="nc-hero-icon">${icon("call")}</div><div><h3>Your call history</h3><p>Calls placed and received on this account.</p></div></div>
       ${records.length ? `<div class="ncl-list">${records.map(callRow).join("")}</div>` : empty("No calls yet", "Your completed and missed calls will appear here.", `<button class="nc-btn" data-go-chats>Go to chats</button>`)}`;
     featureBody.querySelectorAll(".ncl-row").forEach((row) => row.addEventListener("click", async () => {
@@ -5415,6 +5405,7 @@ document.addEventListener("keydown", (e) => {
       try { const ps = await getDoc(doc(db, "user", id)); if (!ps.exists()) return; closeFeature(); await window.netChatOpenConversation({ ...ps.data(), uid: id, isGroup: false }, [user.uid, id].sort().join("_"), { focus: true }); } catch (_) {}
     }));
     featureBody.querySelector("[data-go-chats]")?.addEventListener("click",()=>{closeFeature();document.getElementById("chatsNavBtn")?.click();});
+    if (saved) await renderCalls(false);
   }
   async function renderAchievements() {
     const {user,db}=await userAndDb(); let stats=localRead("stats",{});
@@ -5832,7 +5823,7 @@ if (typeof window !== "undefined") {
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
     window.addEventListener("load", () => {
       let armed = !!navigator.serviceWorker.controller; // the very first install is not an "update"
-      let pending = false, lastCheck = 0, touched = false;
+      let pending = false, lastCheck = 0;
       const reloadOnce = () => { // never more than one automatic reload a minute
         try { if (Date.now() - Number(sessionStorage.getItem("nc_update_reload") || 0) < 60000) return; sessionStorage.setItem("nc_update_reload", String(Date.now())); } catch (_) {}
         location.reload();
@@ -5840,11 +5831,13 @@ if (typeof window !== "undefined") {
       const safeToReload = () => { // not during a call, and never while something is typed and unsent
         try {
           if (window.NetChatCalls?.isActive?.()) return false;
+          if (history.state?.ncBack) return false; // a chat or another screen is open: it must still be there on return
           for (const el of document.querySelectorAll("textarea, input:not([type]), input[type=text], input[type=search]")) if ((el.value || "").trim()) return false;
         } catch (_) {}
         return true;
       };
-      const markPending = () => { pending = true; if (document.hidden ? safeToReload() : (!touched && safeToReload())) reloadOnce(); };
+      // A visible app is never reloaded. The new release is applied while it is in the background, or at the next start.
+      const markPending = () => { pending = true; if (document.hidden && safeToReload()) reloadOnce(); };
       // Ask the service worker to download anything that changed on the server. true = a newer release is now saved.
       const fetchRelease = () => new Promise((resolve) => {
         const worker = navigator.serviceWorker.controller;
@@ -5868,9 +5861,8 @@ if (typeof window !== "undefined") {
         document.addEventListener("visibilitychange", () => {
           stopLater();
           if (document.hidden) { if (pending && safeToReload()) reloadOnce(); }
-          else { touched = false; check(); later = [setTimeout(() => check(true), 45000), setTimeout(() => check(true), 120000)]; }
+          else { check(); later = [setTimeout(() => check(true), 45000), setTimeout(() => check(true), 120000)]; }
         });
-        window.addEventListener("pointerdown", () => { touched = true; }, true);
         window.addEventListener("focus", () => check());
         window.addEventListener("online", () => check(true));
         setInterval(() => { if (!document.hidden) check(true); }, 3 * 60 * 1000);
@@ -5886,7 +5878,6 @@ if (typeof window !== "undefined") {
               if (remote === null) { remote = v; return; }
               if (v === remote) return;
               remote = v;
-              touched = false; // you asked for this update, so earlier taps must not hold it back
               check(true);
               setTimeout(() => check(true), 45000); // in case GitHub is still publishing
             }, () => { stop = null; });
@@ -5957,4 +5948,20 @@ window.netChatAddMembers = async (groupRef, ids) => {
   new MutationObserver((list) => list.forEach((m) => (m.type === "attributes" ? scan(m.target) : m.addedNodes.forEach(scan))))
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
   scan(document.documentElement);
+})();
+
+/* Keep the phone screen on while a status or group story is open. */
+(() => {
+  let on = false, lock = null;
+  const request = async () => { try { lock = await navigator.wakeLock?.request('screen'); if (!on) lock?.release(); } catch { /* unsupported */ } };
+  const update = () => {
+    const open = $('#viewer').classList.contains('active') || document.documentElement.classList.contains('gs-lock');
+    if (open === on) return;
+    on = open;
+    try { window.NetChatPushNative?.setKeepScreenOn?.(open); } catch { /* older app */ }
+    if (open) request(); else { lock?.release(); lock = null; }
+  };
+  const watch = new MutationObserver(update);
+  [$('#viewer'), document.documentElement].forEach((el) => watch.observe(el, { attributes: true, attributeFilter: ['class'] }));
+  document.addEventListener('visibilitychange', () => { if (on && !document.hidden) request(); });
 })();

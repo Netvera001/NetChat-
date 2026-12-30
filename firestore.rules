@@ -1925,11 +1925,16 @@ service cloud.firestore {
         && request.resource.data.admins.size() == 0
         && request.resource.data.createdAt == request.time
         && request.resource.data.deleted == false;
-      allow update: if isChannelOwner(channelId) && (
+      allow update: if (isChannelOwner(channelId) && (
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameLower', 'description', 'visibility', 'imageUrl', 'admins'])
             && validChannelInfo(request.resource.data))
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt'])
-            && request.resource.data.deleted == true));
+            && request.resource.data.deleted == true)))
+        // An admin may remove only their own name from the admin list.
+        || (isChannelAdmin(channelId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['admins'])
+          && resource.data.admins.hasAll(request.resource.data.admins)
+          && resource.data.admins.removeAll(request.resource.data.admins).hasOnly([actor()]));
       allow delete: if false;
 
       // Invite (join) code for private channels. Admins only.
@@ -1965,7 +1970,10 @@ service cloud.firestore {
         allow update: if signedIn() && actor() == followerUid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt'])
           && request.resource.data.lastSeenAt == request.time;
-        allow delete: if signedIn() && (actor() == followerUid || isChannelAdmin(channelId));
+        // Admins may remove ordinary followers; only the owner may remove another admin.
+        allow delete: if signedIn() && (actor() == followerUid || isChannelOwner(channelId)
+          || (isChannelAdmin(channelId) && followerUid != channelDoc(channelId).ownerId
+              && !(followerUid in channelDoc(channelId).get('admins', []))));
       }
 
       // FOLLOW EVENTS (growth records): create-only, same batch as the follower document, never deleted.
@@ -1982,7 +1990,10 @@ service cloud.firestore {
 
       match /banned/{bannedUid} {
         allow read: if isChannelAdmin(channelId) || (signedIn() && actor() == bannedUid);
-        allow create, delete: if isChannelAdmin(channelId);
+        // The owner can never be banned, and only the owner may ban an admin.
+        allow create: if isChannelAdmin(channelId) && bannedUid != channelDoc(channelId).ownerId
+          && (isChannelOwner(channelId) || !(bannedUid in channelDoc(channelId).get('admins', [])));
+        allow delete: if isChannelAdmin(channelId);
         allow update: if false;
       }
 

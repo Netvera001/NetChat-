@@ -16,7 +16,7 @@
 .nv-btn .material-symbols-outlined,.nq-btn .material-symbols-outlined,.nch-btn .material-symbols-outlined{font-size:20px}
 
 /* ================= PINNED MESSAGES ================= */
-.np-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:rgba(15,20,32,.92);border-bottom:1px solid var(--ns-line);cursor:pointer;flex:none;backdrop-filter:blur(12px);min-height:52px}
+.np-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:rgba(15,20,32,.92);border-bottom:1px solid var(--ns-line);cursor:pointer;flex:none;min-height:52px}
 .np-bar[hidden]{display:none}
 .np-ticks{display:flex;flex-direction:column;gap:3px;height:34px;justify-content:center;flex:none}.np-ticks i{display:block;width:3px;flex:1;border-radius:3px;background:rgba(255,255,255,.2)}.np-ticks i.on{background:var(--ns-cyan);box-shadow:0 0 8px var(--ns-cyan)}
 .np-main{display:flex;align-items:center;gap:10px;min-width:0;flex:1;color:var(--ns-cyan)}.np-main>.material-symbols-outlined{font-size:22px;flex:none}

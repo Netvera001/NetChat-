@@ -50,7 +50,7 @@
 #updatesScreen .my-status-card {
   flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 14px; margin-bottom: 22px;
   background: var(--st-card); border: 1px solid var(--st-line); border-radius: 20px;
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
 }
 #updatesScreen .my-status-card:hover { background: rgba(28, 39, 47, .78); border-color: var(--st-line); }
 #updatesScreen .my-status-avatar, #updatesScreen .sc-avatar { position: relative; width: 60px; height: 60px; flex: 0 0 60px; border-radius: 50%; padding: 0; background: none; box-shadow: none; animation: none; }
@@ -101,7 +101,7 @@
 #updatesScreen #recentList, #updatesScreen #viewedList { display: flex; flex-direction: column; gap: 8px; }
 #updatesScreen .status-contact-card {
   gap: 14px; padding: 12px 14px; background: var(--st-card); border: 1px solid var(--st-line); border-radius: 20px;
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background .18s, transform .14s var(--st-ease), border-color .18s;
+  transition: background .18s, transform .14s var(--st-ease), border-color .18s;
 }
 #updatesScreen .status-contact-card:hover { background: rgba(28, 39, 47, .8); border-color: rgba(255, 255, 255, .12); }
 #updatesScreen .status-contact-card:active { transform: scale(.985); }

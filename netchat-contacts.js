@@ -24,6 +24,21 @@ async function loadContacts(fresh) {
   people = found.filter(Boolean).sort((a, b) => String(a.userFullname || "").localeCompare(String(b.userFullname || "")));
 }
 
+const found = {}; // exact-ID lookups already made: id -> person, null (nobody) or undefined (not yet)
+
+/* Someone new: only a complete NetChat number is looked up, so people cannot be browsed by typing parts of numbers. */
+function fullId(term) { const m = term.replace(/[\s-]/g, "").match(/^(?:nc)?(\d{11})$/i); return m ? "NC" + m[1] : ""; }
+async function lookup(id) {
+  found[id] = "busy";
+  try {
+    const snap = await getDocs(query(collection(window.netChatDB, "user"), where("netChatID", "==", id)));
+    const d = snap.docs.find((x) => x.id !== me());
+    // An empty answer from the phone's own cache (no network) does not mean nobody has this number.
+    found[id] = d ? { ...d.data(), uid: d.id, isNew: true } : snap.metadata.fromCache ? "failed" : null;
+  } catch (e) { console.warn(e); found[id] = "failed"; }
+  draw();
+}
+
 function draw() {
   if (!root) return;
   const term = root.querySelector("input").value.trim().toLowerCase(), digits = term.replace(/\D/g, "");
@@ -32,17 +47,25 @@ function draw() {
   const list = all.filter((p) => !term || String(p.userFullname || "").toLowerCase().includes(term) ||
     (digits && [p.netChatID, p.netChatId, p.phone, p.phoneNumber].some((n) => String(n || "").replace(/\D/g, "").includes(digits))));
   const box = root.querySelector(".nct-people");
+  const id = list.length ? "" : fullId(term);
+  if (id && (found[id] === undefined || (found[id] === "failed" && root.dataset.retry === id))) { delete root.dataset.retry; lookup(id); }
+  if (id && found[id]?.uid) list.push(found[id]);
   box.replaceChildren(...list.map((p) => {
     const row = document.createElement("button"); row.type = "button"; row.className = "nct-row";
     const img = document.createElement("img"); img.src = p.profileImage || "default-avatar.png"; img.alt = "";
     const text = document.createElement("span"), name = document.createElement("b"), num = document.createElement("small");
-    name.textContent = p.userFullname || "NetChat User"; num.textContent = p.self ? "Personal notes" : p.netChatID || p.netChatId || "";
+    name.textContent = (p.userFullname || "NetChat User") + (p.isNew ? " · tap to chat" : ""); num.textContent = p.self ? "Personal notes" : p.netChatID || p.netChatId || "";
     text.append(name, num); row.append(img, text);
     row.onclick = () => { close(); if (p.self) return window.netChatOpenNotes?.(); // your own row opens Personal notes
       window.netChatOpenConversation({ ...p, isGroup: false }, [me(), p.uid].sort().join("_"), { focus: true }); };
     return row;
   }));
-  if (!list.length) box.innerHTML = `<p class="nct-empty">${term ? "No match in your chats." : "No contacts in your chats yet."}</p>`;
+  if (!list.length) {
+    const state = id && found[id];
+    const message = state === "busy" ? "Searching for this number..." : state === null ? "No NetChat account has this number." : state === "failed" ? "Could not search. Check your connection, then type the number again." : /\d/.test(term) ? "Not in your chats. Type the full number, like NC12345678901." : term ? "No match in your chats. To find someone new, type their full NetChat number." : "No contacts in your chats yet.";
+    box.innerHTML = `<p class="nct-empty">${message}</p>`;
+    if (state === "failed") root.dataset.retry = id; // the next keystroke tries again
+  }
   root.querySelector(".nct-count").textContent = `${people.length} contact${people.length === 1 ? "" : "s"}`;
 }
 

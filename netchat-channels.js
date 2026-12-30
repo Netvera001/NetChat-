@@ -1,6 +1,7 @@
 /* NetChat — Channels (broadcast: owner/admins publish, followers read). Separate from Groups and Communities.
    Firestore: channels/{CH#########}, channels/{id}/{private/meta, followers, followEvents, banned, posts}, user/{uid}/channelRefs.
    Everything is real data: follower counts come from getCountFromServer, "new followers" from create-only followEvents. */
+import { sync } from "./netchat-dom.js";
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -102,7 +103,7 @@ function listenMine() {
 /* ================= Discover ================= */
 async function openDiscover() {
   const s = screen("Discover channels", { cls: "nch-discover" });
-  s.body.innerHTML = `<label class="nch-search">${icon("search")}<input type="search" id="ncQ" placeholder="Search by name or paste a channel ID" autocomplete="off"></label><div id="ncList" class="nch-list"></div>`;
+  s.body.innerHTML = `<label class="nch-search">${icon("search")}<input type="search" id="ncQ" placeholder="Name or channel ID" autocomplete="off"></label><div id="ncList" class="nch-list"></div>`;
   const list = $("#ncList", s.el); let all = null, token = 0;
   list.innerHTML = stateBox("hourglass_top", "Loading channels…");
   try {
@@ -273,9 +274,10 @@ function openMenu(s, st, anchor) {
     ["share", "share", st.c.visibility === "private" && adm ? "Share invite link" : "Share channel"]
   ];
   if (st.role === "follower") items.push(["unfollow", "notifications_off", "Unfollow"]);
+  if (st.role === "admin") items.push(["stepdown", "logout", "Stop being an admin"]);
   if (!adm && !st.banned) items.push(["report", "flag", "Report channel"]);
   const m = document.createElement("div"); m.className = "nch-menu"; m.setAttribute("role", "menu");
-  m.innerHTML = items.map(([k, ic, l]) => `<button type="button" role="menuitem" data-k="${k}" class="${k === "report" || k === "unfollow" ? "warn" : ""}">${icon(ic)}<span>${l}</span></button>`).join("");
+  m.innerHTML = items.map(([k, ic, l]) => `<button type="button" role="menuitem" data-k="${k}" class="${k === "report" || k === "unfollow" || k === "stepdown" ? "warn" : ""}">${icon(ic)}<span>${l}</span></button>`).join("");
   s.el.appendChild(m);
   const off = (ev) => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("pointerdown", off, true); } };
   setTimeout(() => document.addEventListener("pointerdown", off, true), 0);
@@ -284,6 +286,10 @@ function openMenu(s, st, anchor) {
     const k = b.dataset.k;
     if (k === "info") openInfo(s, st); else if (k === "search") startSearch(s, st); else if (k === "media") openMedia(st); else if (k === "share") share(st);
     else if (k === "report") openReport(st);
+    else if (k === "stepdown" && await confirmBox("Stop being an admin?", "You will no longer be able to post or manage followers.", "Stop", false)) {
+      try { await F.updateDoc(chRef(st.c.id), { admins: F.arrayRemove(me()) }); toast("You are no longer an admin"); s.close(); openChannel(st.c.id); }
+      catch (er) { console.warn(er); toast(er.code === "permission-denied" ? "Publish the latest firestore.rules first." : "That didn’t work. Please try again."); }
+    }
     else if (k === "unfollow" && await confirmBox("Unfollow channel?", `You’ll stop receiving ${st.c.name}. You can follow again later.`, "Unfollow", false)) await doUnfollow(s, st);
   });
 }
@@ -368,8 +374,8 @@ function postHTML(p, st) {
   if (p.type === "poll" && p.poll && Array.isArray(p.poll.options)) {
     const votes = Object.entries(p.pollVotes || {}), counts = Object.fromEntries(p.poll.options.map((o) => [o.id, 0]));
     votes.forEach(([, v]) => { if (typeof v === "string" && v in counts) counts[v]++; });
-    const total = Object.values(counts).reduce((a, b) => a + b, 0), mine = (p.pollVotes || {})[me()], can = st.role === "follower";
-    poll = `<div class="nch-poll"><b>${icon("poll")}${esc(p.poll.question)}</b>${p.poll.options.map((o) => `<button type="button" class="nch-opt ${mine === o.id ? "sel" : ""}" data-vote="${esc(o.id)}" data-post="${esc(p.id)}" ${can ? "" : "disabled"}><i style="width:${total ? Math.round(counts[o.id] / total * 100) : 0}%"></i><span>${esc(o.text)}</span><em>${counts[o.id]}</em></button>`).join("")}<small>${total} vote${total === 1 ? "" : "s"}${can ? "" : " · Follow the channel to vote"}</small></div>`;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0), mine = (p.pollVotes || {})[me()], can = st.role === "follower", why = canPost(st.role) ? "Only followers can vote" : "Follow the channel to vote";
+    poll = `<div class="nch-poll"><b>${icon("poll")}${esc(p.poll.question)}</b>${p.poll.options.map((o) => `<button type="button" class="nch-opt ${mine === o.id ? "sel" : ""}" data-vote="${esc(o.id)}" data-post="${esc(p.id)}" ${can ? "" : "disabled"}><i style="width:${total ? Math.round(counts[o.id] / total * 100) : 0}%"></i><span>${esc(o.text)}</span><em>${counts[o.id]}</em></button>`).join("")}<small>${total} vote${total === 1 ? "" : "s"}${can ? "" : " · " + why}</small></div>`;
   }
   const link = p.link && safeUrl(p.link) ? `<a class="nch-link" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener noreferrer nofollow">${icon("link")}<span>${esc(safeUrl(p.link))}</span></a>` : "";
   const text = p.text ? `<p class="nch-text">${esc(p.text).replace(/(https?:\/\/[^\s<]+)/g, (m) => safeUrl(m) ? `<a href="${m}" target="_blank" rel="noopener noreferrer nofollow">${m}</a>` : m)}</p>` : "";
@@ -380,8 +386,15 @@ function paintPosts(s, st, first) {
   const feed = $("#ncFeed", s.el); if (!feed) return;
   const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
   let lastDay = "";
-  feed.innerHTML = st.posts.length ? st.posts.map((p) => { const d = dayLabel(p.createdAt), sep = d !== lastDay ? `<div class="nch-day"><span>${esc(d)}</span></div>` : ""; lastDay = d; return sep + postHTML(p, st); }).join("")
-    : `<div class="nch-empty">${avatarHTML(st.c, "lg")}<b>${esc(st.c.name)}</b>${st.c.description ? `<p>${esc(st.c.description)}</p>` : ""}<small>${canPost(st.role) ? "No posts yet. Write the first one below." : "No posts yet. New posts will appear here."}</small></div>`;
+  const items = [], node = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstElementChild; };
+  st.posts.forEach((p) => {
+    const d = dayLabel(p.createdAt);
+    if (d !== lastDay) items.push({ key: "day:" + d, tpl: node(`<div class="nch-day"><span>${esc(d)}</span></div>`) });
+    lastDay = d; items.push({ key: p.id, tpl: node(postHTML(p, st)) });
+  });
+  if (!items.length) items.push({ key: "empty", tpl: node(`<div class="nch-empty">${avatarHTML(st.c, "lg")}<b>${esc(st.c.name)}</b>${st.c.description ? `<p>${esc(st.c.description)}</p>` : ""}<small>${canPost(st.role) ? "No posts yet. Write the first one below." : "No posts yet. New posts will appear here."}</small></div>`) });
+  if (first) feed.textContent = "";
+  sync(feed, items);
   if (first || nearBottom) feed.scrollTop = feed.scrollHeight;
   window.dispatchEvent(new CustomEvent("netchat:messages-rendered"));   // lets the shared search bar re-apply its highlights
   if (!feed._wired) {
@@ -562,27 +575,37 @@ async function deleteChannel(infoScreen, st, chanScreen) {
 /* ---------------- followers management ---------------- */
 async function openFollowers(st) {
   const { c } = st, owner = st.role === "owner", s = screen("Followers", { cls: "nch-followers" });
-  s.body.innerHTML = `<div class="nch-tabs"><button class="on" data-tab="f">Followers</button><button data-tab="b">Banned</button></div><div id="ncFL" class="nch-list"></div>`;
+  s.body.innerHTML = `<div class="nch-tabs"><button class="on" data-tab="f">Followers</button><button data-tab="a">Admins</button><button data-tab="b">Banned</button></div><div id="ncFL" class="nch-list"></div>`;
   const list = $("#ncFL", s.el); let tab = "f";
   async function paint() {
     list.innerHTML = stateBox("hourglass_top", "Loading…");
     try {
+      if (tab === "a") return await paintAdmins();
       const snap = await F.getDocs(F.query(F.collection(db(), "channels", c.id, tab === "f" ? "followers" : "banned"), F.limit(200)));
       const docs = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
       if (!docs.length) { list.innerHTML = stateBox(tab === "f" ? "group" : "block", tab === "f" ? "No followers yet." : "Nobody is banned."); return; }
       const users = await Promise.all(docs.slice(0, 100).map((d) => userInfo(d.uid)));
       list.innerHTML = users.map((u, i) => { const d = docs[i], isAdm = (c.admins || []).includes(u.uid);
         return `<div class="nch-person" data-uid="${esc(u.uid)}">${personAva(u)}<div class="nch-card-main"><b>${esc(u.name)}<span class="vb-slot" data-vk="user_${esc(u.uid)}"></span>${isAdm ? ` <em class="nch-tag">Admin</em>` : ""}</b><small>${tab === "f" ? `Followed ${esc(fmtDate(d.followedAt))}` : "Banned"}</small></div>
-        <div class="nch-person-act">${tab === "b" ? `<button class="nch-btn sm" data-unban>Unban</button>` : `${owner ? `<button class="nch-btn sm ghost" data-admin="${isAdm ? "remove" : "add"}">${isAdm ? "Remove admin" : "Make admin"}</button>` : ""}<button class="nch-iconbtn" data-remove aria-label="Remove follower" title="Remove">${icon("person_remove")}</button><button class="nch-iconbtn" data-ban aria-label="Ban follower" title="Ban">${icon("block")}</button>`}</div></div>`; }).join("") + (docs.length > 100 ? `<p class="nch-muted sm">Showing the first 100 of ${docs.length}+.</p>` : "");
+        <div class="nch-person-act">${tab !== "b" && !owner && (isAdm || u.uid === c.ownerId) ? "" : tab === "b" ? `<button class="nch-btn sm" data-unban>Unban</button>` : `${owner ? `<button class="nch-btn sm ghost" data-admin="${isAdm ? "remove" : "add"}">${isAdm ? "Remove admin" : "Make admin"}</button>` : ""}<button class="nch-iconbtn" data-remove aria-label="Remove follower" title="Remove">${icon("person_remove")}</button><button class="nch-iconbtn" data-ban aria-label="Ban follower" title="Ban">${icon("block")}</button>`}</div></div>`; }).join("") + (docs.length > 100 ? `<p class="nch-muted sm">Showing the first 100 of ${docs.length}+.</p>` : "");
       window.NFVerify?.decorate?.(list);
     } catch (e) { console.warn(e); list.innerHTML = stateBox("error", "The list could not be loaded.", e.code === "permission-denied" ? "Only channel admins can see this." : "Check your connection."); }
+  }
+  /* Read from the channel itself, so an admin who stopped following is still listed and can be removed. */
+  async function paintAdmins() {
+    const ids = [c.ownerId, ...(c.admins || [])], users = await Promise.all(ids.map((u) => userInfo(u)));
+    if (tab !== "a") return;
+    list.innerHTML = users.map((u, i) => `<div class="nch-person" data-uid="${esc(u.uid)}">${personAva(u)}<div class="nch-card-main"><b>${esc(u.name)}<span class="vb-slot" data-vk="user_${esc(u.uid)}"></span></b><small>${i ? "Posts and manages followers" : "Owner · full control"}</small></div>
+      <div class="nch-person-act">${i && owner ? `<button class="nch-btn sm ghost" data-admin="remove">Remove admin</button>` : ""}</div></div>`).join("")
+      + `<p class="nch-muted sm">${owner ? "To add an admin, open Followers and tap Make admin. " : ""}Only the owner can change channel info, privacy and admins, or delete the channel.</p>`;
+    window.NFVerify?.decorate?.(list);
   }
   s.el.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; $$(".nch-tabs button", s.el).forEach((b) => b.classList.toggle("on", b === t)); return paint(); }
     const row = e.target.closest(".nch-person"); if (!row) return; const uid = row.dataset.uid, u = await userInfo(uid);
     try {
       if (e.target.closest("[data-remove]")) { if (!(await confirmBox("Remove follower?", `${u.name} will stop following. They can follow again.`, "Remove"))) return; await F.deleteDoc(F.doc(db(), "channels", c.id, "followers", uid)); toast("Follower removed"); }
-      else if (e.target.closest("[data-ban]")) { if (!(await confirmBox("Ban this person?", `${u.name} will be removed and can’t follow this channel again.`, "Ban"))) return; const b = F.writeBatch(db()); b.set(F.doc(db(), "channels", c.id, "banned", uid), { uid, by: me(), at: F.serverTimestamp() }); b.delete(F.doc(db(), "channels", c.id, "followers", uid)); await b.commit(); toast("Person banned"); }
+      else if (e.target.closest("[data-ban]")) { if (!(await confirmBox("Ban this person?", `${u.name} will be removed and can’t follow this channel again.`, "Ban"))) return; const b = F.writeBatch(db()); b.set(F.doc(db(), "channels", c.id, "banned", uid), { uid, by: me(), at: F.serverTimestamp() }); b.delete(F.doc(db(), "channels", c.id, "followers", uid)); if (owner && (c.admins || []).includes(uid)) b.update(chRef(c.id), { admins: F.arrayRemove(uid) }); await b.commit(); c.admins = (c.admins || []).filter((x) => x !== uid); toast("Person banned"); }
       else if (e.target.closest("[data-unban]")) { await F.deleteDoc(F.doc(db(), "channels", c.id, "banned", uid)); toast("Unbanned"); }
       else if (e.target.closest("[data-admin]")) { const add = e.target.closest("[data-admin]").dataset.admin === "add"; if (add && (c.admins || []).length >= 20) return toast("A channel can have up to 20 admins."); await F.updateDoc(chRef(c.id), { admins: add ? F.arrayUnion(uid) : F.arrayRemove(uid) }); c.admins = add ? [...(c.admins || []), uid] : (c.admins || []).filter((x) => x !== uid); toast(add ? `${u.name} is now an admin` : "Admin removed"); }
       paint();

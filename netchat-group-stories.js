@@ -432,7 +432,7 @@ async function deleteCurrent() {
 }
 
 /* ------------------------------------------------------------------ composer */
-const C = { mode: "media", file: null, url: "", bg: 0, busy: false };
+const C = { mode: "media", items: [], at: 0, bg: 0, busy: false };
 function buildCreate() {
   if ($("#gsCreate")) return $("#gsCreate");
   const el = document.createElement("div");
@@ -443,9 +443,10 @@ function buildCreate() {
       <div class="gs-tabs" role="tablist"><button type="button" role="tab" data-m="media" class="on">Image / Video</button><button type="button" role="tab" data-m="text">Text Story</button></div>
       <div id="gsPanelMedia" class="gs-panel">
         <div class="gs-drop" id="gsDrop">
-          <div class="gs-drop-prompt" id="gsPrompt"><div class="gs-drop-ic">${icon("add_photo_alternate")}</div><p>Upload Image or Video</p><small>JPG, PNG, GIF, MP4, WebM</small><label class="gs-choose">Choose File<input id="gsFile" type="file" accept="image/*,video/*" hidden></label></div>
+          <div class="gs-drop-prompt" id="gsPrompt"><div class="gs-drop-ic">${icon("add_photo_alternate")}</div><p>Upload Image or Video</p><small>JPG, PNG, GIF, MP4, WebM</small><label class="gs-choose">Choose File<input id="gsFile" type="file" accept="image/*,video/*" multiple hidden></label></div>
           <img id="gsPrevImg" alt="Preview" hidden><video id="gsPrevVid" autoplay loop muted playsinline hidden></video>
         </div>
+        <div class="gs-strip" id="gsStrip" hidden></div>
         <input id="gsCaptionIn" type="text" maxlength="140" placeholder="Add a caption...">
       </div>
       <div id="gsPanelText" class="gs-panel" hidden>
@@ -459,7 +460,9 @@ function buildCreate() {
   $("#gsCCancel", el).addEventListener("click", closeCreate);
   $("#gsCPost", el).addEventListener("click", publish);
   $$(".gs-tabs button", el).forEach((b) => b.addEventListener("click", () => setMode(b.dataset.m)));
-  $("#gsFile", el).addEventListener("change", (e) => pickFile(e.target.files && e.target.files[0]));
+  $("#gsFile", el).addEventListener("change", (e) => { pickFiles([...(e.target.files || [])]); e.target.value = ""; });
+  $("#gsStrip", el).addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b || C.busy) return; if (b.dataset.add !== undefined) return $("#gsFile", el).click(); if (b.dataset.drop !== undefined) return dropItem(); C.at = +b.dataset.at; showItemAt(); });
+  $("#gsCaptionIn", el).addEventListener("input", (e) => { if (C.items[C.at]) C.items[C.at].caption = e.target.value; });
   $("#gsTextIn", el).addEventListener("input", (e) => { $("#gsTextOut", el).textContent = e.target.value.trim() || "Share an update with the group..."; });
   $("#gsThemes", el).addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; C.bg = +b.dataset.i; $$("#gsThemes button", el).forEach((x) => x.classList.toggle("on", x === b)); $("#gsTextPrev", el).style.background = GRADS[C.bg]; });
   $("#gsTextPrev", el).style.background = GRADS[0];
@@ -469,7 +472,7 @@ function buildCreate() {
 function setMode(m) { C.mode = m; const el = $("#gsCreate"); $$(".gs-tabs button", el).forEach((b) => b.classList.toggle("on", b.dataset.m === m)); $("#gsPanelMedia", el).hidden = m !== "media"; $("#gsPanelText", el).hidden = m !== "text"; }
 function resetCreate() {
   const el = $("#gsCreate"); if (!el) return;
-  if (C.url) URL.revokeObjectURL(C.url); Object.assign(C, { file: null, url: "", bg: 0, busy: false });
+  C.items.forEach((x) => URL.revokeObjectURL(x.url)); Object.assign(C, { items: [], at: 0, bg: 0, busy: false }); $("#gsStrip", el).hidden = true;
   $("#gsPrevImg", el).hidden = true; $("#gsPrevVid", el).hidden = true; $("#gsPrevVid", el).removeAttribute("src"); $("#gsPrevImg", el).removeAttribute("src"); $("#gsPrompt", el).hidden = false;
   $("#gsFile", el).value = ""; $("#gsCaptionIn", el).value = ""; $("#gsTextIn", el).value = ""; $("#gsTextOut", el).textContent = "Share an update with the group...";
   $$("#gsThemes button", el).forEach((x, i) => x.classList.toggle("on", i === 0)); $("#gsTextPrev", el).style.background = GRADS[0];
@@ -480,17 +483,33 @@ function openCreate() {
   const el = buildCreate(); resetCreate(); el.classList.add("active"); document.documentElement.classList.add("gs-lock");
 }
 function closeCreate() { const el = $("#gsCreate"); if (!el || C.busy) return; el.classList.remove("active"); resetCreate(); if (!S.open) document.documentElement.classList.remove("gs-lock"); }
-function pickFile(file) {
-  if (!file) return; const el = $("#gsCreate");
-  const isImg = file.type.startsWith("image/"), isVid = file.type.startsWith("video/");
-  if (!isImg && !isVid) return toast("Choose a photo or a video.");
-  if (isVid && file.size > 60 * 1024 * 1024) return toast("That video is too large. Choose one under 60 MB.");
-  if (C.url) URL.revokeObjectURL(C.url);
-  C.file = file; C.url = URL.createObjectURL(file);
-  $("#gsPrompt", el).hidden = true;
-  const img = $("#gsPrevImg", el), vid = $("#gsPrevVid", el);
-  img.hidden = !isImg; vid.hidden = !isVid;
-  if (isImg) img.src = C.url; else vid.src = C.url;
+/* Up to 10 photos or videos, each with its own caption. */
+function pickFiles(files) {
+  if (C.busy || !files.length) return;
+  if (C.items.length + files.length > 10) return toast("Choose up to 10 photos or videos.");
+  for (const file of files) {
+    const isVid = file.type.startsWith("video/");
+    if (!isVid && !file.type.startsWith("image/")) { toast("Choose a photo or a video."); continue; }
+    if (isVid && file.size > 60 * 1024 * 1024) { toast("That video is too large. Choose one under 60 MB."); continue; }
+    C.items.push({ file, url: URL.createObjectURL(file), caption: "" });
+    C.at = C.items.length - 1;
+  }
+  showItemAt();
+}
+function dropItem() {
+  const [gone] = C.items.splice(C.at, 1); if (gone) URL.revokeObjectURL(gone.url);
+  C.at = Math.max(0, Math.min(C.at, C.items.length - 1)); showItemAt();
+}
+function showItemAt() {
+  const el = $("#gsCreate"), item = C.items[C.at], img = $("#gsPrevImg", el), vid = $("#gsPrevVid", el), strip = $("#gsStrip", el);
+  const isVid = !!item && item.file.type.startsWith("video/");
+  $("#gsPrompt", el).hidden = !!item; img.hidden = !item || isVid; vid.hidden = !isVid;
+  if (item && !isVid) img.src = item.url; else img.removeAttribute("src");
+  if (isVid) vid.src = item.url; else vid.removeAttribute("src");
+  $("#gsCaptionIn", el).value = item?.caption || "";
+  strip.hidden = !item;
+  strip.innerHTML = C.items.map((x, i) => `<button type="button" data-at="${i}" class="${i === C.at ? "on" : ""}" aria-label="Item ${i + 1}">${x.file.type.startsWith("video/") ? icon("movie") : `<img src="${x.url}" alt="">`}</button>`).join("")
+    + `<button type="button" data-add aria-label="Add more">${icon("add")}</button><button type="button" data-drop aria-label="Remove this one">${icon("delete")}</button>`;
 }
 async function publish() {
   if (C.busy) return; const uid = me(), el = $("#gsCreate"), d = window.netChatUserData || {};
@@ -501,23 +520,30 @@ async function publish() {
     const text = $("#gsTextIn", el).value.trim(); if (!text) return toast("Write something first");
     data = { ...base, type: "text", text: text.slice(0, 180), background: C.bg };
   } else {
-    if (!C.file) return toast("Choose a photo or video first");
+    if (!C.items.length) return toast("Choose a photo or video first");
     data = null;
   }
   C.busy = true; $("#gsCPost", el).disabled = true;
   const up = $("#gsUp", el), bar = $("#gsUpBar", el), txt = $("#gsUpTxt", el);
   try {
-    if (!data) {
+    const col = F.collection(db(), "chats", S.gid, "stories");
+    if (data) await F.addDoc(col, data);
+    else {
       if (!window.netChatUploadMedia) throw new Error("Uploader is not ready yet");
-      up.hidden = false; bar.style.width = "0%"; txt.textContent = "Uploading… 0%";
-      const up1 = await window.netChatUploadMedia(C.file, (p) => { bar.style.width = p + "%"; txt.textContent = `Uploading… ${p}%`; });
-      const isVid = C.file.type.startsWith("video/");
-      data = { ...base, type: isVid ? "video" : "image", mediaUrl: up1.url, mime: String(C.file.type || "").slice(0, 100) };
-      const cap = $("#gsCaptionIn", el).value.trim(); if (cap) data.caption = cap.slice(0, 140);
-      txt.textContent = "Posting…"; bar.style.width = "100%";
+      up.hidden = false;
+      const total = C.items.length;
+      // One at a time: what has posted leaves the list, so tapping Post again never posts it twice.
+      for (let n = 1; C.items.length; n++) {
+        const item = C.items[0], label = total > 1 ? ` ${n} of ${total}` : "";
+        bar.style.width = "0%"; txt.textContent = `Uploading${label}… 0%`;
+        const up1 = await window.netChatUploadMedia(item.file, (p) => { bar.style.width = p + "%"; txt.textContent = `Uploading${label}… ${p}%`; });
+        const story = { ...base, type: item.file.type.startsWith("video/") ? "video" : "image", mediaUrl: up1.url, mime: String(item.file.type || "").slice(0, 100) };
+        const cap = item.caption.trim(); if (cap) story.caption = cap.slice(0, 140);
+        await F.addDoc(col, story);
+        URL.revokeObjectURL(item.url); C.items.shift(); C.at = 0; showItemAt();
+      }
     }
-    await F.addDoc(F.collection(db(), "chats", S.gid, "stories"), data);
-    C.busy = false; closeCreate(); toast("Story posted to the group");
+    C.busy = false; closeCreate(); toast("Posted to the group");
   } catch (e) {
     console.warn("GROUP STORIES: post failed:", e?.code || e);
     C.busy = false; $("#gsCPost", el).disabled = false; up.hidden = true;

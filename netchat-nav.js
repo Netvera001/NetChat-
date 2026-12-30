@@ -33,19 +33,21 @@ function check() {
     if (at >= 0) stack.length = at + 1;
     else {
       stack.push(screen);
-      if (Date.now() - wentBackAt > 500 && !hasOwnSlide(screen) && !screen.classList.contains("ncl-sheet") && !screen.classList.contains("gev")) screen.animate([{ transform: "translateX(100%)" }, { transform: "none" }], MOVE);
+      if (Date.now() - wentBackAt > 500 && !hasOwnSlide(screen) && !isTab(button, screen) && !screen.classList.contains("ncl-sheet") && !screen.classList.contains("gev")) screen.animate([{ transform: "translateX(100%)" }, { transform: "none" }], MOVE);
     }
   }
   if (button && !armed) { history.pushState({ ncBack: 1 }, ""); armed = true; }
   else if (!button && armed && history.state?.ncBack) { armed = false; skipPop = true; history.back(); }
 }
+// The bottom-bar pages (Updates, Communities, Calls) are tabs: they swap at once, with no slide.
+const isTab = (button, screen) => button.id === "stBackBtn" || !!screen?.classList.contains("nc-tab");
 const later = () => { if (!timer) timer = setTimeout(() => { timer = 0; check(); }, 40); };
 
 async function goBack(button) {
   if (busy) return;
   const screen = screenOf(button);
   // A step inside the same window (or a bottom box) must not slide the whole window away and show Home.
-  if (button.dataset.inner || screen?.classList.contains("ncl-sheet")) {
+  if (button.dataset.inner || screen?.classList.contains("ncl-sheet") || isTab(button, screen)) {
     wentBackAt = Date.now(); passing = true; button.click(); passing = false; return later();
   }
   busy = true;
@@ -76,5 +78,8 @@ window.addEventListener("popstate", () => {
   const button = topBack();
   if (button) goBack(button);
 });
-new MutationObserver(later).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+const QUIET = "#chatMessagesBody,#chatList,.chat-composer,.chat-input-bar,#chatUserStatus";
+new MutationObserver((list) => {
+  if (list.some((m) => !(m.target.nodeType === 1 && m.target.closest(QUIET)))) later();
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
 document.addEventListener("transitionend", later, true);

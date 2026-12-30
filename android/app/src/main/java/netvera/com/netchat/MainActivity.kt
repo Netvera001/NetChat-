@@ -348,7 +348,23 @@ class MainActivity : ComponentActivity() {
                 fileChooserCallback = callback
 
                 return try {
-                    filePicker.launch(params.createIntent())
+                    val intent = params.createIntent()
+
+                    // createIntent() drops the page's "multiple" attribute and all
+                    // but the first accepted type, so both have to be added back.
+                    if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    val types = params.acceptTypes
+                        .flatMap { it.split(",") }
+                        .map { it.trim() }
+                        .filter { it.contains("/") }
+                    if (types.size > 1) {
+                        intent.type = "*/*"
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+                    }
+
+                    filePicker.launch(intent)
                     true
                 } catch (_: Exception) {
                     fileChooserCallback = null

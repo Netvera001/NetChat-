@@ -140,3 +140,7 @@ function open() {
   }, fail);
 }
 window.netChatOpenNotes = open;
+
+
+
+

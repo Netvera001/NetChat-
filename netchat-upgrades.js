@@ -104,7 +104,7 @@ function paintGroupTyping() {
   if (!groupTypingNames.length) return;
   const names = groupTypingNames.slice(0, 2).map((uid) => groupProfiles.get(uid)?.userFullname || "NetChat User");
   const suffix = groupTypingNames.length > 2 ? ` and ${groupTypingNames.length - 2} others` : "";
-  indicator.innerHTML = `<span>${esc(names.join(" and "))}${esc(suffix)} ${groupTypingNames.length === 1 ? "is" : "are"} typing…</span><i></i><i></i><i></i>`;
+  indicator.innerHTML = `<span>${esc(names.join(" and "))}${esc(suffix)} ${groupTypingNames.length === 1 ? "is" : "are"} typing</span><i></i><i></i><i></i>`;
 }
 
 async function loadMemberProfiles(members) {
