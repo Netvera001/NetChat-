@@ -128,9 +128,9 @@
     return signedPost({ action: "notifyChannel", channelId: String(channelId), postId: String(postId) });
   }
   /** Ring (or "missed call") alert for a call; the server works out who should get it. */
-  function notifyCall(callId, kind) {
+  function notifyCall(callId, kind, wave) {
     if (!callId) return Promise.resolve(null);
-    return signedPost({ action: "notifyCall", callId: String(callId), kind: kind === "missed" ? "missed" : "invite" });
+    return signedPost({ action: "notifyCall", callId: String(callId), kind: kind === "missed" ? "missed" : "invite", wave: Number(wave) || 0 });
   }
   /** Live Rooms alert: "live" (followers, reminders) or "invite". */
   function notifyRoom(roomId, kind, uids) {

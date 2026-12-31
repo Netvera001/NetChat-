@@ -478,7 +478,9 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
 
                 override fun handleOnBackPressed() {
-                    if (webView.canGoBack()) {
+                    if (callActive) {
+                        moveTaskToBack(true)   // Back never ends a call
+                    } else if (webView.canGoBack()) {
                         webView.goBack()
                     } else {
                         finish()
@@ -501,6 +503,8 @@ class MainActivity : ComponentActivity() {
         }
         handlePushIntent(intent)
     }
+
+    @Volatile private var callActive = false
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -609,6 +613,19 @@ class MainActivity : ComponentActivity() {
         }
 
         /** Live Rooms and calls: stop the screen timing out while one is open. */
+        @JavascriptInterface
+        fun setCallState(active: Boolean, video: Boolean) {
+            if (!trustedPage) return
+            runOnUiThread {
+                callActive = active
+                val service = Intent(this@MainActivity, CallService::class.java).putExtra("video", video)
+                try {
+                    if (active) androidx.core.content.ContextCompat.startForegroundService(this@MainActivity, service)
+                    else stopService(service)
+                } catch (e: Exception) { android.util.Log.w("NetChat", "call service", e) }
+            }
+        }
+
         @JavascriptInterface
         fun setKeepScreenOn(on: Boolean) {
             if (!trustedPage) return

@@ -18,3 +18,6 @@
  * credentials from your provider if it supports them.
  */
 window.NETCHAT_ICE_SERVERS = [];
+
+// Optional: point calls at a local or staging Worker (also set ALLOWED_ORIGINS on that Worker).
+// window.NETCHAT_CALLS_API = "http://localhost:8787";

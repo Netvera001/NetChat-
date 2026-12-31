@@ -494,7 +494,17 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     const result = { ok: true, recipients: 0, eligible: 0, sent: 0, failed: 0, removed: 0 };
     if (!missed && !['calling', 'connected'].includes(call.status)) return { status: 200, json: result };
 
-    const others = people.filter((p) => p !== actor.uid);
+    // group calls: the host may ring unanswered people again. A wave is only accepted if enough time has passed.
+    let wave = Number.isInteger(body.wave) ? body.wave : 0;
+    if (call.kind === 'group') {
+      if (call.createdBy !== actor.uid) throw fail(403, 'Only the host can send call alerts.');
+      const started = call.createdAt?.toMillis?.() ?? Number(call.createdAt) ?? t;
+      wave = Math.max(0, Math.min(wave, 10, Math.floor((t - (started || t)) / 40000)));
+    } else wave = 0;
+    const suffix = wave ? `_w${wave}` : '';
+    const removed = Array.isArray(call.removed) ? call.removed : [];
+
+    const others = people.filter((p) => p !== actor.uid && !removed.includes(p));
     const states = others.length ? await db.getAll(...others.map((u) => db.doc(`calls/${callId}/members/${u}`))) : [];
     const ringing = Array.isArray(call.ringing) ? call.ringing : [];
     const targets = others.filter((uid, i) => {
@@ -511,7 +521,7 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
     for (let i = 0; i < targets.length; i++) {
       const uid = targets[i];
       if (blocks[i].exists || (settings[uid] && settings[uid].callNotif === false)) continue;
-      const key = `${missed ? 'missed' : 'call'}_${callId}__${uid}`;
+      const key = `${missed ? 'missed' : 'call'}_${callId}__${uid}${suffix}`;
       try { await db.doc(`pushSent/${key}`).create({ at: t, by: actor.uid }); eligible.push(uid); }   // once per person
       catch (e) { if (!isExists(e)) throw e; }
     }
@@ -527,10 +537,11 @@ export function createPushService({ auth, db, messaging, now = () => Date.now(),
       type: 'system', kind: missed ? 'missed_call' : 'incoming_call', itemId: `${missed ? 'missed' : 'call'}_${callId}`,
       recipientUid: d.uid, ts: String(t),
       title: missed ? `Missed ${kind} call` : `Incoming ${kind} call`,
+      callId, video: kind === 'video' ? '1' : '0',
       preview: missed ? `You missed a call from ${name}${group}` : `${name} is calling you${group}. Tap to answer.`
     }), result, missed ? TTL_MS : 45000);       // a ringing alert is useless once the ringing has stopped
     if (result.sent === 0 && transient > 0) {
-      for (const uid of eligible) await db.doc(`pushSent/${missed ? 'missed' : 'call'}_${callId}__${uid}`).delete().catch(() => {});
+      for (const uid of eligible) await db.doc(`pushSent/${missed ? 'missed' : 'call'}_${callId}__${uid}${suffix}`).delete().catch(() => {});
       throw fail(502, 'Push service temporarily unavailable.');
     }
     return { status: 200, json: result };

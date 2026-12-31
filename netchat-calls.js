@@ -11,11 +11,16 @@
    ===================================================================== */
 import * as F from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
-const { doc, collection, setDoc, updateDoc, getDoc, getDocs, addDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, arrayRemove, arrayUnion } = F;
+const { doc, collection, setDoc, updateDoc, getDoc, getDocs, addDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, arrayRemove, arrayUnion, runTransaction } = F;
 
 const MAX_PARTICIPANTS = 6;          // direct (mesh) calls: every participant uploads to every other one
-const MAX_GROUP = 12;                // group calls go through the LiveKit server (firestore.rules must allow 12)
-const TOKEN_URL = window.NETCHAT_TOKEN_URL || "https://netchat-calls.netchat37.workers.dev/token";
+const MAX_GROUP = 20;                // active people in a group call; enforced by the Worker and LiveKit
+const MAX_INVITED = 50;              // group members that can be invited
+const WAVE_MS = Number(window.NETCHAT_CALL_WAVE_MS) || 45000;                // unanswered members are rung again this often
+const STALE_CALL_MS = 120000;        // a group call with no heartbeat this long is over (server rules use 90 s; slack for phone clocks)
+const GRACE_MS = 90000;              // how long we keep trying to get back after losing the network
+/* set window.NETCHAT_CALLS_API (netchat-ice-config.js) to use a local or staging Worker */
+const callsUrl = () => String(window.NETCHAT_CALLS_API || "https://netchat-calls.netchat37.workers.dev").replace(/\/+$/, "");
 const SDK_URL = "https://cdn.jsdelivr.net/npm/livekit-client@2.15.0/dist/livekit-client.umd.min.js";
 const RING_MS = Number(window.NETCHAT_CALL_RING_MS) || 45000;               // unanswered calls become "missed" after this
 const STALE_RING_MS = 90000;         // ignore ringing records older than this (caller crashed)
@@ -69,6 +74,7 @@ let ui = null;              // cached DOM
 let tick = null;
 let wakeLock = null;
 let tone = null;
+let waiting = null;         // second call that arrived while I am in one
 
 /* ---------- ringtone (generated with WebAudio — no audio asset needed) ---------- */
 function startTone(kind) {
@@ -146,17 +152,6 @@ function loadSdk() {
     document.head.appendChild(el);
   });
 }
-function sfuPeer(uid) {
-  let p = S.peers.get(uid);
-  if (!p) { p = { uid, sfu: true, remote: new MediaStream(), state: "connected" }; S.peers.set(uid, p); }
-  if (!S.startedAt) { S.startedAt = Date.now(); S.everConnected = true; stopTone(); }
-  return p;
-}
-function sfuTrack(uid, track, add) {
-  const p = sfuPeer(uid), t = track.mediaStreamTrack;
-  p.remote = new MediaStream([...p.remote.getTracks().filter((x) => x.kind !== t.kind), ...(add ? [t] : [])]);
-  scheduleRender();
-}
 /* keep what the server has in step with my microphone and camera */
 function sfuSync(s = S) {
   if (!s?.room) return;
@@ -167,46 +162,11 @@ function sfuSync(s = S) {
       if (want === have) continue;
       if (have) await s.room.localParticipant.unpublishTrack(have, false);
       s.sent[kind] = null;
-      if (want) { await s.room.localParticipant.publishTrack(want, { source, stream: "netchat", simulcast: kind === "video" }); s.sent[kind] = want; }
+      if (want) { await s.room.localParticipant.publishTrack(want, kind === "video" ? { source, stream: "netchat", simulcast: true, degradationPreference: "balanced" } : { source, stream: "netchat", dtx: true, red: true }); s.sent[kind] = want; }
     }
   }).catch((e) => { console.warn("NetChat call: publish failed", e); toast("Your camera or microphone couldn’t be sent."); });
 }
-async function connectRoom(s, attempt = 1) {
-  try {
-    const LK = await loadSdk();
-    const res = await fetch(TOKEN_URL, { method: "POST", headers: { Authorization: "Bearer " + await window.netChatAuthUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify({ callId: s.id }) });
-    const pass = await res.json();
-    if (!res.ok) throw new Error(pass.error || "Could not get a call pass");
-    if (S !== s) return;
-    const room = new LK.Room({ dynacast: true }), E = LK.RoomEvent;
-    s.room = room; s.sent = { audio: null, video: null };
-    const live = (fn) => (...a) => { if (S === s && s.room === room) fn(...a); };
-    const all = (state) => { s.peers.forEach((p) => { p.state = state; }); setStatusLine(); scheduleRender(); };
-    room.on(E.ParticipantConnected, live((who) => { sfuPeer(who.identity); scheduleRender(); }))
-      .on(E.ParticipantDisconnected, live((who) => { s.peers.delete(who.identity); scheduleRender(); }))
-      .on(E.TrackPublished, live((pub) => { if (s.peers.size > 3) pub.setVideoQuality?.(LK.VideoQuality.LOW); }))
-      .on(E.TrackSubscribed, live((track, pub, who) => { if (track.kind === "video" && s.peers.size > 3) pub.setVideoQuality?.(LK.VideoQuality.LOW); sfuTrack(who.identity, track, true); }))
-      .on(E.TrackUnsubscribed, live((track, pub, who) => { if (s.peers.has(who.identity)) sfuTrack(who.identity, track, false); }))
-      .on(E.TrackMuted, live(scheduleRender)).on(E.TrackUnmuted, live(scheduleRender))
-      .on(E.Reconnecting, live(() => all("reconnecting"))).on(E.Reconnected, live(() => { all("connected"); sfuSync(s); }))
-      .on(E.Disconnected, live(() => {
-        s.room = null; s.peers.clear(); scheduleRender(); showBanner("Connection lost. Reconnecting…");
-        setTimeout(() => { if (S === s) connectRoom(s, 1); }, 3000);
-      }));
-    await room.connect(pass.url, pass.token);
-    if (S !== s) { room.disconnect(); return; }
-    hideBanner(); room.remoteParticipants.forEach((who) => sfuPeer(who.identity));
-    sfuSync(s); setStatusLine(); scheduleRender();
-  } catch (e) {
-    console.warn("NetChat call: group connection failed", e);
-    if (S !== s) return;
-    s.room?.disconnect(); s.room = null;
-    if (attempt < 4) { showBanner("Connecting to the group call…"); setTimeout(() => { if (S === s) connectRoom(s, attempt + 1); }, attempt * 2500); }
-    else leave("Couldn’t join the group call. " + (e.message || ""));
-  }
-}
-
-const alertCall = (callId, kind) => { window.NCPush?.notifyCall?.(callId, kind)?.catch?.(() => {}); };
+const alertCall = (callId, kind, wave = 0) => { window.NCPush?.notifyCall?.(callId, kind, wave)?.catch?.(() => {}); };
 
 /* ---------- peers ---------- */
 function ensurePeer(uid) {
@@ -320,7 +280,7 @@ function closePeer(uid) {
   try { p.pc.onicecandidate = p.pc.ontrack = p.pc.oniceconnectionstatechange = p.pc.onconnectionstatechange = null; p.pc.close(); } catch { /* */ }
   S.peers.delete(uid);
 }
-window.addEventListener("online", () => { if (!S) return; hideBanner(); S.peers.forEach((p) => { if (p.state !== "connected") { p.restarts = 0; requestRestart(p); } }); });
+window.addEventListener("online", () => { if (!S) return; hideBanner(); if (S.sfu && !S.room) { S.lostAt = Date.now(); S.tries = 0; clearTimeout(S.retry); connectGroup(S); } S.peers.forEach((p) => { if (p.state !== "connected") { p.restarts = 0; requestRestart(p); } }); });
 window.addEventListener("offline", () => { if (S) showBanner("You’re offline. Trying to reconnect…"); });
 
 const LEVELS = ["Good connection", "Unstable connection", "Poor connection"];
@@ -343,6 +303,7 @@ function readStats(reports, store) {
 }
 async function measure() {
   const s = S; if (!s) return;
+  if (s.sfu) return adapt(s);
   const reports = []; let server = 0;
   try {
     if (s.room) {
@@ -363,7 +324,6 @@ async function measure() {
 }
 function saveData(s, on) {
   if (!!s.saving === on) return; s.saving = on;
-  s.room?.remoteParticipants.forEach((who) => who.trackPublications?.forEach((pub) => { if (pub.kind === "video") pub.setVideoQuality?.(on ? 0 : 2); }));
   s.peers.forEach((p) => p.pc?.getSenders().forEach((sender) => {
     if (sender.track?.kind !== "video") return;
     const params = sender.getParameters(); if (!params.encodings?.length) return;
@@ -402,12 +362,14 @@ async function watchdog() {
 
 /* ---------- local controls (independent per user) ---------- */
 async function setMic(on) {
-  if (!S?.local.audio) return;
-  S.local.audio.enabled = on; S.local.micOn = on;
+  if (!S) return;
+  if (S.local.audio) S.local.audio.enabled = on; S.local.micOn = on; scheduleRender();
+  if (on && S.room) S.room.localParticipant.trackPublications?.forEach((pub) => { if (pub.source === "microphone" && pub.isMuted) pub.unmute().catch(() => {}); });
   await pushMember({ micOn: on }); scheduleRender();
 }
 async function setCamera(on) {
   if (!S) return;
+  if (S.sfu) { S.local.camOn = on; scheduleRender(); if (on) await S.media; if (!S || S.local.camOn !== on) return; }
   if (!on) {
     const v = S.local.video;
     S.local.video = null; S.local.camOn = false;
@@ -416,14 +378,14 @@ async function setCamera(on) {
     sfuSync(); await pushMember({ camOn: false }); scheduleRender(); return;
   }
   try {
-    const group = S.participantsCount() > 2;
+    const group = S.sfu || S.participantsCount() > 2;
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: S.local.facing, width: { ideal: group ? 640 : 1280 }, height: { ideal: group ? 480 : 720 }, frameRate: { ideal: 24, max: 30 } } });
     const track = stream.getVideoTracks()[0];
     track.onended = () => { if (S?.local.video === track) setCamera(false); };
     S.local.video = track; S.local.camOn = true; S.local.stream.addTrack(track);
     S.peers.forEach((p) => p.pc?.getTransceivers().filter((t) => t.receiver?.track?.kind === "video").forEach((t) => { try { t.direction = "sendrecv"; } catch { /* */ } t.sender.replaceTrack(track).catch(() => {}); }));
     sfuSync(); await pushMember({ camOn: true }); scheduleRender();
-  } catch (e) { toast(mediaErrorText(e, true)); }
+  } catch (e) { if (S) { S.local.camOn = false; scheduleRender(); } toast(mediaErrorText(e, true)); }
 }
 async function switchCamera() {
   if (!S || !S.local.camOn || S.switching) return; S.switching = true; ui.switchBtn.disabled = true;
@@ -454,7 +416,7 @@ async function switchCamera() {
   finally { if (S) { S.switching = false; ui.switchBtn.disabled = false; } }
 }
 async function pushMember(patch) {
-  if (!S) return;
+  if (!S || S.sfu && !S.joined) return;
   try { await setDoc(memberRef(S.id, S.myUid), { ...patch, updatedAt: serverTimestamp() }, { merge: true }); } catch (e) { console.warn("NetChat call: member update failed", e); }
 }
 
@@ -464,9 +426,9 @@ function newSession(id, data, local, camError) {
     id, myUid: me(), sid: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
     type: data.callType || data.offer?.callType || "video", title: data.title || "", creator: data.createdBy || data.offer?.callerId,
     participants: [...(data.participants || [data.offer?.callerId, data.offer?.receiverId])], local,
-    ringing: [...(data.ringing || [])], original: [...(data.ringing || [])], inviteTimers: [], sfu: !!data.title, conversationId: data.offer?.conversationId || "", room: null,
+    ringing: [...(data.ringing || [])], original: [...(data.ringing || [])], inviteTimers: [], sfu: data.kind === "group", conversationId: data.offer?.conversationId || "", room: null,
     peers: new Map(), members: new Map(), unsubs: [], earlySignals: [], sigChain: Promise.resolve(),
-    startedAt: 0, everConnected: false, leaving: false, status: data.status || "calling", ringTimer: 0, switching: false,
+    startedAt: 0, everConnected: false, retry: 0, leaving: false, status: data.status || "calling", ringTimer: 0, switching: false,
     names: new Map(), camError,
     participantsCount() { return this.participants.length; },
     otherJoined() { return [...this.members.values()].filter((m) => m.uid !== this.myUid && m.state === "joined"); },
@@ -491,7 +453,6 @@ async function joinSession(id, data, media, role) {
     if (batch.length) consumeSignals(batch);
   }, (e) => console.warn("NetChat call: signal listener", e)));
   await setDoc(memberRef(id, S.myUid), { uid: S.myUid, state: "joined", sid: S.sid, micOn: true, camOn: !!video, joinedAt: serverTimestamp(), updatedAt: serverTimestamp() });
-  if (S?.sfu) connectRoom(S);
 }
 function onCallDoc(snap) {
   if (!S || !snap.exists()) return;
@@ -538,10 +499,10 @@ function onMembers(snap) {
 }
 
 /* ---------- starting calls ---------- */
-async function start({ type, uids, conversationId, title }) {
+async function start({ type, uids, conversationId }) {
   if (S || incoming) { toast("You’re already in a call."); return false; }
   const myUid = me(); if (!myUid || !db()) { toast("Sign in to make calls."); return false; }
-  uids = [...new Set(uids)].filter((u) => u && u !== myUid).slice(0, (title ? MAX_GROUP : MAX_PARTICIPANTS) - 1);
+  uids = [...new Set(uids)].filter((u) => u && u !== myUid).slice(0, MAX_PARTICIPANTS - 1);
   if (!uids.length) { toast("There’s nobody to call."); return false; }
   const group = uids.length > 1;
   if (!group) {
@@ -555,7 +516,7 @@ async function start({ type, uids, conversationId, title }) {
   const ref = doc(collection(db(), "calls"));
   const data = {
     offer: { callerId: myUid, receiverId: uids[0], conversationId: conversationId || "", callType: type, createdAt: serverTimestamp() },
-    participants: [myUid, ...uids], ringing: uids, status: "calling", callType: type, title: title || "", createdBy: myUid, createdAt: serverTimestamp()
+    participants: [myUid, ...uids], ringing: uids, status: "calling", callType: type, title: "", createdBy: myUid, createdAt: serverTimestamp()
   };
   try { await setDoc(ref, data); }
   catch (e) { media.stream.getTracks().forEach((t) => t.stop()); console.error(e); toast(e?.code === "permission-denied" ? "You can’t call this contact right now." : "Couldn’t start the call. Check your connection."); return false; }
@@ -576,37 +537,7 @@ async function onRingTimeout() {
   else if (unanswered.length) { await updateDoc(callRef(S.id), { ringing: arrayRemove(...unanswered) }).catch(() => {}); alertCall(S.id, "missed"); scheduleRender(); }
 }
 async function startDirect({ conversationId, peerUid, type }) { return start({ type, uids: [peerUid], conversationId }); }
-async function startGroup({ conversationId, members, type, title }) {
-  const myUid = me(); const others = [...new Set(members || [])].filter((u) => u !== myUid);
-  if (conversationId && !S && !incoming && await rejoin(conversationId, type)) return true;
-  if (!others.length) { toast("There are no other members to call."); return false; }
-  let chosen = others;
-  if (others.length > MAX_GROUP - 1) {
-    chosen = await pickPeople({ title: `Choose up to ${MAX_GROUP - 1} people to call`, uids: others, max: MAX_GROUP - 1 });
-    if (!chosen?.length) return false;
-  }
-  return start({ type, uids: chosen, conversationId, title: title || "Group call" });
-}
-/* a group call of this kind is already running: join it (e.g. after leaving) instead of ringing everyone again */
-async function rejoin(conversationId, type) {
-  let found = null;
-  try {
-    const snap = await getDocs(query(collection(db(), "calls"), where("participants", "array-contains", me())));
-    for (const d of snap.docs) {
-      const c = d.data();
-      if (c.offer?.conversationId !== conversationId || c.callType !== type || !["calling", "connected"].includes(c.status) || (c.participants || []).length < 3 || Date.now() - ms(c.createdAt) > 4 * 3600e3) continue;
-      const members = await getDocs(collection(db(), "calls", d.id, "members"));
-      if (members.docs.some((m) => m.id !== me() && m.data().state === "joined")) { found = { id: d.id, data: c }; break; }
-    }
-  } catch (e) { console.warn("NetChat call: could not check for a running call", e); }
-  if (!found) return false;
-  let media;
-  try { media = await acquireMedia(type === "video", true); }
-  catch (e) { toast(mediaErrorText(e, type === "video")); return true; }
-  try { await joinSession(found.id, found.data, media, "callee"); await updateDoc(callRef(found.id), { ringing: arrayRemove(me()) }).catch(() => {}); }
-  catch (e) { console.error(e); destroy("Couldn’t join the call"); }
-  return true;
-}
+/* group calls: see the GROUP CALLS section */
 
 /* ---------- incoming calls ---------- */
 function listen() {
@@ -614,17 +545,22 @@ function listen() {
   const q = query(collection(db(), "calls"), where("ringing", "array-contains", me()));
   incomingUnsub = onSnapshot(q, (snap) => {
     snap.docChanges().forEach((c) => {
-      if (c.type === "removed") { handled.delete(c.doc.id); if (incoming?.id === c.doc.id) noteMissed(); return; }
+      if (c.type === "removed") { handled.delete(c.doc.id); if (waiting?.id === c.doc.id) hideWaiting(); if (incoming?.id === c.doc.id) ringStopped(c.doc.id); return; }
       const d = c.doc.data(); const id = c.doc.id;
       if (!["calling", "connected"].includes(d.status) || d.createdBy === me() || handled.has(id)) return;
       const created = ms(d.createdAt) || Date.now();
-      if (d.status === "calling" && Date.now() - created > STALE_RING_MS) { updateDoc(callRef(id), { ringing: arrayRemove(me()) }).catch(() => {}); return; }   // stale record: drop myself
-      if (S?.id === id || incoming?.id === id) return;
-      if (S || incoming) { busyReply(id); return; }
+      const group = d.kind === "group";
+      const dead = group ? !liveDoc(d) : d.status === "calling" && Date.now() - created > STALE_RING_MS;
+      if (dead) { if (incoming?.id === id) ringStopped(id); updateDoc(callRef(id), { ringing: arrayRemove(me()) }).catch(() => {}); return; }   // stale record: drop myself
+      if (group && d.locked && !(d.admitted || []).includes(me())) { if (incoming?.id === id) hideIncoming(); return; }
+      if (incoming?.id === id) { incoming.data = d; if (group && (d.wave || 0) > incoming.wave) ringIncoming(d); return; }
+      if (S?.id === id || waiting?.id === id) return;
+      if (S) { if (waiting) busyReply(id); else showWaiting(id, d); return; }
+      if (incoming) { busyReply(id); return; }
       showIncoming(id, d);
     });
     // a ringing doc that changed to ended/missed
-    snap.docs.forEach((x) => { const d = x.data(); if (incoming?.id === x.id && !["calling", "connected"].includes(d.status)) noteMissed(); });
+    snap.docs.forEach((x) => { const d = x.data(); if (!["calling", "connected"].includes(d.status)) { if (incoming?.id === x.id) ringStopped(x.id); if (waiting?.id === x.id) hideWaiting(); } });
   }, (e) => console.warn("NetChat call: incoming listener", e));
 }
 async function busyReply(id) {
@@ -633,19 +569,14 @@ async function busyReply(id) {
 async function showIncoming(id, d) {
   const callerId = d.createdBy || d.offer?.callerId; const caller = await profile(callerId);
   if (handled.has(id) || incoming || S) return;
-  incoming = { id, data: d, caller };
-  incoming.timer = setTimeout(async () => {          // my own ringing limit, even if the person who invited me has gone
-    if (incoming?.id !== id) return;
-    const direct = (d.participants || []).length <= 2;
-    handled.add(id); noteMissed();
-    await updateDoc(callRef(id), direct ? { ringing: [], status: "missed", endedAt: serverTimestamp(), endedBy: me() } : { ringing: arrayRemove(me()) }).catch(() => {});
-  }, RING_MS + 2000);
+  incoming = { id, data: d, caller, wave: d.wave || 0 };
+  armRing(id);
   setDoc(memberRef(id, me()), { uid: me(), state: "ringing", updatedAt: serverTimestamp() }).catch(() => {});
   buildUI();
-  const n = (d.participants || []).length; const group = n > 2;
+  const n = (d.participants || []).length; const group = d.kind === "group" || n > 2;
   ui.inAvatar.src = group ? (d.groupAvatar || caller.avatar || DEFAULT_AVATAR) : (caller.avatar || DEFAULT_AVATAR); ui.inAvatar.onerror = () => { ui.inAvatar.src = DEFAULT_AVATAR; };
   ui.inName.textContent = group && d.title ? d.title : caller.name;
-  ui.inKind.textContent = (group ? "Group " : "") + ((d.callType || d.offer?.callType) === "voice" ? "voice call" : "video call") + (group ? ` · ${n} people` : "");
+  ui.inKind.textContent = (group ? "Group " : "") + ((d.callType || d.offer?.callType) === "voice" ? "voice call" : "video call") + "";
   ui.inSub.textContent = group ? `${caller.name} is calling` : "is calling you";
   ui.inAccept.innerHTML = icon((d.callType || d.offer?.callType) === "voice" ? "call" : "videocam") + "<span>Accept</span>";
   ui.incoming.hidden = false; document.body.classList.add("ncc-ringing"); startTone("ring");
@@ -655,6 +586,51 @@ async function showIncoming(id, d) {
   }
 }
 const handled = new Set();   // invitations I have already answered or let expire
+/* my own ringing limit. A group invitation goes quiet but stays on screen, and rings again when the host repeats it. */
+function armRing(id) {
+  clearTimeout(incoming.timer);
+  incoming.timer = setTimeout(async () => {
+    if (incoming?.id !== id) return;
+    const d = incoming.data;
+    if (d.kind === "group") {
+      stopTone(); ui.inSub.textContent = "Call in progress";
+      const check = async () => { if (incoming?.id !== id) return; const x = await getDoc(callRef(id)).catch(() => null); if (x && (!x.exists() || !liveDoc(x.data()))) return noteMissed(); incoming.timer = setTimeout(check, 30000); };
+      incoming.timer = setTimeout(check, 30000); return;
+    }
+    const direct = (d.participants || []).length <= 2;
+    handled.add(id); noteMissed();
+    await updateDoc(callRef(id), direct ? { ringing: [], status: "missed", endedAt: serverTimestamp(), endedBy: me() } : { ringing: arrayRemove(me()) }).catch(() => {});
+  }, RING_MS + 2000);
+}
+function ringIncoming(d) { incoming.wave = d.wave || 0; ui.inSub.textContent = `${incoming.caller.name} is calling`; startTone("ring"); armRing(incoming.id); }
+/* ringing ended: was it answered or declined on my other device, or did I really miss it? */
+async function ringStopped(id) {
+  const m = await getDoc(memberRef(id, me())).catch(() => null);
+  if (incoming?.id !== id) return;
+  if (["joined", "declined", "left"].includes(m?.data?.()?.state)) hideIncoming(); else noteMissed();
+}
+/* a second call while I'm on one: silent notice, the current call is never touched unless I choose to */
+async function showWaiting(id, d) {
+  waiting = { id, data: d };
+  const caller = await profile(d.createdBy || d.offer?.callerId);
+  if (waiting?.id !== id || !S) return;
+  waiting.caller = caller;
+  ui.waitText.textContent = `${caller.name}${d.kind === "group" ? ` · ${d.title || "Group call"}` : ""} is calling`;
+  ui.waiting.hidden = false;
+  setDoc(memberRef(id, me()), { uid: me(), state: "ringing", updatedAt: serverTimestamp() }).catch(() => {});
+  if (d.kind !== "group") waiting.timer = setTimeout(() => { if (waiting?.id === id) { hideWaiting(); handled.add(id); busyReply(id); toast(`Missed call from ${caller.name}`); } }, RING_MS - 3000);
+}
+function hideWaiting() { clearTimeout(waiting?.timer); waiting = null; if (ui) ui.waiting.hidden = true; }
+async function declineWaiting() {
+  if (!waiting) return; const { id, data, caller } = waiting; hideWaiting(); handled.add(id);
+  incoming = { id, data, caller }; await declineIncoming();
+}
+async function switchToWaiting() {
+  if (!waiting?.caller) return; const { id, data, caller } = waiting; hideWaiting();
+  handled.add(id);
+  await leave("Call ended");
+  incoming = { id, data, caller }; await acceptIncoming();
+}
 function noteMissed() {
   if (!incoming) return;
   const name = incoming.caller?.name || "a contact", kind = (incoming.data.callType || incoming.data.offer?.callType) === "voice" ? "voice" : "video";
@@ -664,6 +640,11 @@ function noteMissed() {
 function hideIncoming() { clearTimeout(incoming?.timer); stopTone(); try { incoming?.notif?.close(); } catch { /* */ } incoming = null; if (ui) ui.incoming.hidden = true; document.body.classList.remove("ncc-ringing"); }
 async function acceptIncoming() {
   if (!incoming || S) return; const { id, data } = incoming; handled.add(id); hideIncoming();
+  if (data.kind === "group") {
+    const now = await getDoc(callRef(id)).catch(() => null);
+    if (!now?.exists() || !liveDoc(now.data())) { toast("This call has already ended."); return; }
+    await joinGroup(id, now.data()); return;
+  }
   const type = data.callType || data.offer?.callType; const group = (data.participants || []).length > 2;
   let media;
   try { media = await acquireMedia(type === "video", group); }
@@ -678,7 +659,7 @@ async function acceptIncoming() {
 }
 async function declineIncoming() {
   if (!incoming) return; const { id, data } = incoming; handled.add(id); hideIncoming();
-  const direct = (data.participants || []).length <= 2;
+  const direct = data.kind !== "group" && (data.participants || []).length <= 2;
   try {
     await setDoc(memberRef(id, me()), { uid: me(), state: "declined", updatedAt: serverTimestamp() });
     await updateDoc(callRef(id), direct ? { ringing: [], status: "rejected", endedAt: serverTimestamp(), endedBy: me() } : { ringing: arrayRemove(me()) });
@@ -687,6 +668,7 @@ async function declineIncoming() {
 
 /* ---------- ending ---------- */
 async function leave(message) {
+  if (S?.sfu) return leaveGroup(message);
   if (!S || S.leaving) return; S.leaving = true; const s = S;
   clearTimeout(s.ringTimer);
   try { await setDoc(memberRef(s.id, s.myUid), { state: "left", updatedAt: serverTimestamp() }, { merge: true }); } catch { /* */ }
@@ -701,6 +683,7 @@ async function leave(message) {
 async function destroy(message, opts = {}) {
   const s = S; if (!s) return;
   S = null;
+  clearTimeout(s.retry); nativeCall(false); hideWaiting();
   try { s.room?.disconnect(); } catch { /* */ }
   clearTimeout(s.ringTimer); clearTimeout(s.aloneTimer); s.inviteTimers.forEach(clearTimeout); stopTone(); clearInterval(tick); tick = null; releaseWake();
   if (opts.end && !opts.skipDoc) updateDoc(callRef(s.id), { status: opts.end, ringing: [], endedAt: serverTimestamp(), endedBy: s.myUid }).catch(() => {});
@@ -709,45 +692,48 @@ async function destroy(message, opts = {}) {
   s.local.stream?.getTracks().forEach((t) => { try { t.stop(); } catch { /* */ } });
   // remove signalling documents I wrote that were never consumed
   try { const mine = await getDocs(query(signals(s.id), where("from", "==", s.myUid))); mine.forEach((d) => deleteDoc(d.ref).catch(() => {})); } catch { /* */ }
-  if (ui) { ui.root.hidden = true; ui.mini.hidden = true; ui.stage.innerHTML = ""; ui.pipHost.innerHTML = ""; ui.rosterList.innerHTML = ""; ui.root.classList.remove("roster-open"); hideBanner(); }
+  if (ui) { ui.audios.forEach((a) => a.remove()); ui.audios.clear(); ui.pager.hidden = true; ui.endMenu.hidden = true; ui.rosterHtml = ""; ui.root.hidden = true; ui.mini.hidden = true; ui.stage.innerHTML = ""; ui.pipHost.innerHTML = ""; ui.rosterList.innerHTML = ""; ui.root.classList.remove("roster-open"); hideBanner(); }
   document.body.classList.remove("ncc-active");
   if (message) toast(message);
 }
-window.addEventListener("pagehide", () => { if (S && !S.leaving) { try { setDoc(memberRef(S.id, S.myUid), { state: "left", updatedAt: serverTimestamp() }, { merge: true }); } catch { /* */ } } });
+window.addEventListener("pagehide", () => { if (S && !S.leaving && (!S.sfu || S.joined)) { try { setDoc(memberRef(S.id, S.myUid), { state: "left", updatedAt: serverTimestamp() }, { merge: true }); } catch { /* */ } } });
 
 /* ---------- screen wake lock (keeps the call alive while the screen is on) ---------- */
 async function requestWake() { try { window.NetChatPushNative?.setKeepScreenOn?.(true); } catch { /* older app */ } try { wakeLock = await navigator.wakeLock?.request("screen"); } catch { /* not supported or denied */ } }
 function releaseWake() { try { window.NetChatPushNative?.setKeepScreenOn?.(false); } catch { /* older app */ } try { wakeLock?.release(); } catch { /* */ } wakeLock = null; }
 document.addEventListener("visibilitychange", async () => {
+  if (S?.sfu) applySubs(S);            // no video downloads while the app is in the background
   if (!S || document.hidden) return;
   requestWake();
   if (S.local.camOn && (!S.local.video || S.local.video.readyState === "ended" || S.local.video.muted)) { const old = S.local.video; if (old) { old.stop(); S.local.stream.removeTrack(old); } await setCamera(true); }
 });
 
 /* ---------- add people ---------- */
-async function pickPeople({ title, uids, max, exclude = [] }) {
+async function pickPeople({ title, uids, max, exclude = [], preselect = false, verb = "Add" }) {
   buildUI();
   return new Promise(async (resolve) => {
     const dlg = ui.picker; dlg.hidden = false; ui.pickTitle.textContent = title; ui.pickList.innerHTML = `<div class="ncc-empty">Loading…</div>`; ui.pickSearch.value = "";
     let ids = uids;
     if (!ids) { try { const s = await getDocs(collection(db(), "user", me(), "contacts")); ids = s.docs.map((d) => d.id); } catch { ids = []; } }
-    ids = ids.filter((u) => u !== me() && !exclude.includes(u)).slice(0, 80);
-    const people = await Promise.all(ids.map(profile)); const chosen = new Set();
+    ids = ids.filter((u) => u !== me() && !exclude.includes(u)).slice(0, 100);
+    const people = await Promise.all(ids.map(profile)); const chosen = new Set(preselect ? ids.slice(0, max) : []);
     const draw = () => {
       const q = ui.pickSearch.value.trim().toLowerCase(); const list = people.filter((p) => p.name.toLowerCase().includes(q));
       ui.pickList.innerHTML = list.length ? list.map((p) => `<button type="button" class="ncc-person ${chosen.has(p.uid) ? "on" : ""}" data-uid="${esc(p.uid)}" role="checkbox" aria-checked="${chosen.has(p.uid)}"><img src="${esc(p.avatar || DEFAULT_AVATAR)}" alt="" onerror="this.src='${DEFAULT_AVATAR}'"><span>${esc(p.name)}</span><i>${icon(chosen.has(p.uid) ? "check_circle" : "radio_button_unchecked")}</i></button>`).join("") : `<div class="ncc-empty">${ids.length ? "No one matches your search." : "You have no contacts to invite yet."}</div>`;
-      ui.pickDone.disabled = !chosen.size; ui.pickDone.textContent = chosen.size ? `Add ${chosen.size}` : "Add";
+      ui.pickDone.disabled = !chosen.size; ui.pickDone.textContent = chosen.size ? `${verb} ${chosen.size}` : verb;
+      ui.pickAll.hidden = !ids.length || ids.length > max; ui.pickAll.textContent = chosen.size === ids.length ? "Clear all" : "Select everyone";
     };
-    const close = (v) => { dlg.hidden = true; ui.pickList.onclick = ui.pickSearch.oninput = ui.pickDone.onclick = ui.pickCancel.onclick = null; resolve(v); };
+    const close = (v) => { dlg.hidden = true; ui.pickList.onclick = ui.pickSearch.oninput = ui.pickDone.onclick = ui.pickCancel.onclick = ui.pickAll.onclick = null; resolve(v); };
     ui.pickList.onclick = (e) => { const b = e.target.closest("[data-uid]"); if (!b) return; const u = b.dataset.uid; if (chosen.has(u)) chosen.delete(u); else if (chosen.size < max) chosen.add(u); else toast(`You can add up to ${max} more.`); draw(); };
-    ui.pickSearch.oninput = draw; ui.pickCancel.onclick = () => close(null); ui.pickDone.onclick = () => close([...chosen]); draw();
+    ui.pickSearch.oninput = draw;
+    ui.pickAll.onclick = () => { if (chosen.size === ids.length) chosen.clear(); else ids.forEach((u) => chosen.add(u)); draw(); }; ui.pickCancel.onclick = () => close(null); ui.pickDone.onclick = () => close([...chosen]); draw();
   });
 }
 async function addPeople() {
-  if (!S) return; const limit = S.sfu ? MAX_GROUP : MAX_PARTICIPANTS, room = limit - S.participantsCount();
+  if (!S) return; if (S.sfu) return inviteGroup();
+  const limit = MAX_PARTICIPANTS, room = limit - S.participantsCount();
   if (room <= 0) { toast(`Calls support up to ${limit} people.`); return; }
-  let uids;   // in a group call only members of that group can be added
-  if (S.sfu && S.conversationId) { try { uids = (await getDoc(doc(db(), "chats", S.conversationId))).data()?.participants || []; } catch { uids = []; } }
+  let uids;
   const picked = await pickPeople({ title: "Add people to this call", uids, max: room, exclude: S.participants });
   if (!picked?.length || !S) return;
   try { const s = S;
@@ -764,25 +750,365 @@ async function addPeople() {
   catch (e) { console.warn(e); toast("Couldn’t add those people."); }
 }
 
+/* =====================================================================
+   GROUP CALLS (LiveKit SFU, up to 20 active people; groups of up to 50)
+     calls/{id}             kind:"group", createdBy = host, participants = invited, ringing = unanswered,
+                            locked, removed[], admitted[], wave (re-ring counter), lastSeen (heartbeat)
+     callLocks/{chatId}     { callId } — one running call per group
+   LiveKit (not Firestore) is the authority on who is actually in the call.
+   ===================================================================== */
+const liveDoc = (d) => !!d && ["calling", "connected"].includes(d.status) && (!ms(d.lastSeen) || Date.now() - ms(d.lastSeen) < STALE_CALL_MS);
+async function api(path, body) {
+  const res = await fetch(callsUrl() + path, { method: "POST", headers: { Authorization: "Bearer " + await window.netChatAuthUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(out.error || "The call server didn’t answer"); e.code = out.code || ""; e.status = res.status; throw e; }
+  return out;
+}
+
+async function startGroup({ conversationId, members, type, title }) {
+  const myUid = me(); if (!myUid || !db()) { toast("Sign in to make calls."); return false; }
+  if (S) { if (S.sfu && S.conversationId === conversationId) { maximise(); return true; } toast("You’re already in a call."); return false; }
+  if (!conversationId) return false;
+  if (!navigator.onLine) { toast("You’re offline. Connect to the internet to call."); return false; }
+  const running = await runningCall(conversationId);
+  if (running) return joinGroup(running.id, running.data);
+  const others = [...new Set(members || [])].filter((u) => u && u !== myUid).slice(0, MAX_INVITED - 1);
+  if (!others.length) { toast("There are no other members to call."); return false; }
+  const chosen = await pickPeople({ title: "Who do you want to call?", uids: others, max: others.length, preselect: true, verb: "Call" });
+  if (!chosen?.length || S) return false;
+
+  const ref = doc(collection(db(), "calls"));
+  const data = {
+    kind: "group", offer: { callerId: myUid, receiverId: chosen[0], conversationId, callType: type, createdAt: serverTimestamp() },
+    participants: [myUid, ...chosen], ringing: chosen, status: "calling", callType: type, title: title || "Group call",
+    createdBy: myUid, createdAt: serverTimestamp(), locked: false, removed: [], admitted: [], wave: 0, lastSeen: serverTimestamp()
+  };
+  const s = openGroup(ref.id, data, "caller");        // the call screen opens now; everything else catches up
+  try {
+    const lock = doc(db(), "callLocks", conversationId);
+    await runTransaction(db(), async (tx) => { await tx.get(lock); tx.set(ref, data); tx.set(lock, { callId: ref.id, by: myUid, at: serverTimestamp() }); });
+  } catch (e) {
+    console.warn("NetChat call: could not create the group call", e);
+    if (S !== s) return false;
+    destroy("", { skipDoc: true });
+    const other = await runningCall(conversationId);
+    if (other) return joinGroup(other.id, other.data);
+    toast(e?.code === "permission-denied" ? "A call is already running in this group. Ask its host to invite you." : "Couldn’t start the call. Check your connection.", 4000);
+    return false;
+  }
+  if (S !== s) { updateDoc(ref, { status: "missed", ringing: [], endedAt: serverTimestamp(), endedBy: myUid }).catch(() => {}); return false; }
+  s.created = true; s.lastWaveAt = Date.now();
+  alertCall(ref.id, "invite", 0);
+  window.netChatTrackAchievementEvent?.("call");
+  watchGroup(s); connectGroup(s);
+  return true;
+}
+async function runningCall(conversationId) {
+  try {
+    const lock = await getDoc(doc(db(), "callLocks", conversationId));
+    if (!lock.exists()) return null;
+    const call = await getDoc(callRef(lock.data().callId));      // refused if I wasn't invited
+    return call.exists() && liveDoc(call.data()) ? { id: lock.data().callId, data: call.data() } : null;
+  } catch { return null; }
+}
+async function joinGroup(id, data) {
+  if (S) return false;
+  if ((data.removed || []).includes(me())) { toast("The host removed you from this call."); return false; }
+  const s = openGroup(id, data, "callee"); s.created = true;
+  watchGroup(s); connectGroup(s);
+  return true;
+}
+
+function openGroup(id, data, role) {
+  const wantVideo = data.callType === "video";
+  const local = { stream: new MediaStream(), audio: null, video: null, micOn: true, camOn: wantVideo, facing: "user" };
+  const s = S = newSession(id, data, local, null);
+  Object.assign(s, { role, sfu: true, host: data.createdBy === me(), locked: !!data.locked, removed: data.removed || [], wave: data.wave || 0, order: [], page: 0, spoke: new Map(), ceil: 2, joined: false, created: false, lastBeat: Date.now() });
+  s.names.set(s.myUid, { name: "You", avatar: "" });
+  buildUI(); showCallUI(); setStatusLine(); startTicker(); requestWake();
+  s.participants.forEach(async (u) => { const p = await profile(u); s.names.set(u, p); if (S === s) scheduleRender(); });
+  loadSdk().catch(() => {});
+  s.media = startMedia(s, wantVideo);
+  nativeCall(true, wantVideo);
+  return s;
+}
+/* camera and microphone start alongside the connection; the buttons already work and are applied when the tracks arrive */
+async function startMedia(s, wantVideo) {
+  let media;
+  try { media = await acquireMedia(wantVideo, true); }
+  catch (e) { if (S === s) leave(mediaErrorText(e, wantVideo)); return; }
+  const audio = media.stream.getAudioTracks()[0] || null; let video = media.stream.getVideoTracks()[0] || null;
+  if (S !== s) { media.stream.getTracks().forEach((t) => t.stop()); return; }
+  if (video && !s.local.camOn) { video.stop(); video = null; }
+  if (media.camError) toast("Camera unavailable — joined with your camera off.");
+  if (audio) { audio.enabled = s.local.micOn; s.local.audio = audio; s.local.stream.addTrack(audio); }
+  if (video) { s.local.video = video; s.local.stream.addTrack(video); video.onended = () => { if (S?.local.video === video) setCamera(false); }; }
+  s.local.camOn = !!video;
+  sfuSync(s); if (s.joined) pushMember({ micOn: s.local.micOn, camOn: s.local.camOn }); scheduleRender();
+}
+function watchGroup(s) {
+  s.unsubs.push(onSnapshot(callRef(s.id), (snap) => onGroupDoc(s, snap), (e) => console.warn("NetChat call: doc listener", e)));
+  s.unsubs.push(onSnapshot(collection(db(), "calls", s.id, "members"), (snap) => {
+    if (S !== s) return;
+    snap.docChanges().forEach((c) => { if (c.type === "removed") s.members.delete(c.doc.id); else s.members.set(c.doc.id, { ...c.doc.data(), uid: c.doc.id }); });
+    scheduleRender();
+  }, (e) => console.warn("NetChat call: members listener", e)));
+}
+function onGroupDoc(s, snap) {
+  if (S !== s || s.leaving || !snap.exists()) return;
+  const d = snap.data(); s.status = d.status;
+  if ((d.removed || []).includes(s.myUid)) { destroy("The host removed you from the call", { skipDoc: true }); return; }
+  if (!["calling", "connected"].includes(d.status)) { destroy(s.host ? "Call ended" : "The host ended the call", { skipDoc: true }); return; }
+  const added = (d.participants || []).filter((u) => !s.participants.includes(u));
+  s.participants = [...(d.participants || [])]; s.ringing = d.ringing || []; s.removed = d.removed || [];
+  s.wave = d.wave || 0; s.locked = !!d.locked;
+  added.forEach(async (u) => { s.names.set(u, await profile(u)); scheduleRender(); });
+  scheduleRender();
+}
+
+async function connectGroup(s) {
+  if (S !== s || s.connecting || s.room) return;
+  s.connecting = true;
+  let room = null;
+  try {
+    const [LK, pass] = await Promise.all([loadSdk(), api("/token", { callId: s.id })]);
+    if (S !== s) return;
+    room = new LK.Room({ dynacast: true }); const E = LK.RoomEvent;
+    s.room = room; s.sent = { audio: null, video: null };
+    const live = (fn) => (...a) => { if (S === s && s.room === room) fn(...a); };
+    const all = (state) => { s.peers.forEach((p) => { p.state = state; }); setStatusLine(); scheduleRender(); };
+    room.on(E.ParticipantConnected, live((who) => { addPeer(s, who.identity); toast(`${s.nameOf(who.identity)} joined`); scheduleRender(); }))
+      .on(E.ParticipantDisconnected, live((who) => { dropPeer(s, who.identity); toast(`${s.nameOf(who.identity)} left`); scheduleRender(); }))
+      .on(E.TrackPublished, live((pub, who) => { addPeer(s, who.identity); if (pub.kind === "audio") pub.setSubscribed(true); scheduleRender(); }))
+      .on(E.TrackSubscribed, live((track, pub, who) => { groupTrack(s, who.identity, track, true); }))
+      .on(E.TrackUnsubscribed, live((track, pub, who) => { if (s.peers.has(who.identity)) groupTrack(s, who.identity, track, false); }))
+      .on(E.TrackMuted, live((pub, who) => { if (who === room.localParticipant) hostSilenced(s, pub); else scheduleRender(); }))
+      .on(E.TrackUnmuted, live(scheduleRender))
+      .on(E.ActiveSpeakersChanged, live((list) => promoteSpeakers(s, list.map((x) => x.identity))))
+      .on(E.Reconnecting, live(() => all("reconnecting")))
+      .on(E.Reconnected, live(() => { all("connected"); hideBanner(); sfuSync(s); scheduleRender(); }))
+      .on(E.Disconnected, live((reason) => {
+        const R = LK.DisconnectReason || {};
+        s.room = null; [...s.peers.keys()].forEach((u) => dropPeer(s, u)); scheduleRender();
+        if (reason === R.DUPLICATE_IDENTITY) return destroy("The call moved to your other device", { skipDoc: true });
+        if (reason === R.PARTICIPANT_REMOVED) return destroy("The host removed you from the call", { skipDoc: true });
+        if (reason === R.ROOM_DELETED) return destroy("Call ended", { skipDoc: true });
+        showBanner("Connection lost. Reconnecting…"); s.lostAt = Date.now(); s.tries = 0; retryGroup(s);
+      }));
+    await room.connect(pass.url, pass.token, { autoSubscribe: false });
+    if (S !== s || s.room !== room) { room.disconnect(); return; }
+    s.host = !!pass.host; s.lostAt = 0; s.tries = 0; hideBanner();
+    room.remoteParticipants.forEach((who) => { addPeer(s, who.identity); who.trackPublications.forEach((pub) => { if (pub.kind === "audio") pub.setSubscribed(true); }); });
+    await enterGroup(s);
+    sfuSync(s); setStatusLine(); scheduleRender();
+  } catch (e) {
+    if (S !== s) return;
+    console.warn("NetChat call: group connection failed", e);
+    if (s.room === room) s.room = null; room?.disconnect();
+    if (["full", "locked", "removed", "forbidden"].includes(e.code) || e.status === 410) {
+      // no slot taken and no queue: stop ringing and say why
+      updateDoc(callRef(s.id), { ringing: arrayRemove(s.myUid) }).catch(() => {});
+      destroy(e.message, { skipDoc: true }); return;
+    }
+    s.lostAt ||= Date.now(); showBanner("Connecting to the group call…"); retryGroup(s);
+  } finally { s.connecting = false; }
+}
+function retryGroup(s) {
+  clearTimeout(s.retry);
+  if (Date.now() - s.lostAt > GRACE_MS) { leave("Couldn’t reconnect to the call."); return; }
+  s.tries = (s.tries || 0) + 1;
+  s.retry = setTimeout(() => connectGroup(s), Math.min(10000, 1000 * 2 ** (s.tries - 1)));
+}
+/* only now does this person count as "in the call" */
+async function enterGroup(s) {
+  if (!s.joined) {
+    s.joined = true;
+    await setDoc(memberRef(s.id, s.myUid), { uid: s.myUid, state: "joined", sid: s.sid, micOn: s.local.micOn, camOn: s.local.camOn, joinedAt: serverTimestamp(), updatedAt: serverTimestamp() }).catch(() => {});
+    if (!s.host) {
+      const patch = { ringing: arrayRemove(s.myUid) };
+      if (s.status === "calling") { patch.status = "connected"; patch.answeredAt = serverTimestamp(); }
+      await updateDoc(callRef(s.id), patch).catch(() => updateDoc(callRef(s.id), { ringing: arrayRemove(s.myUid) }).catch(() => {}));
+    }
+  }
+  if (!s.startedAt) s.startedAt = Date.now();
+  s.everConnected = true;
+}
+function addPeer(s, uid) {
+  if (!s.peers.has(uid)) { s.peers.set(uid, { uid, sfu: true, remote: new MediaStream(), state: "connected" }); s.order.push(uid); }
+  return s.peers.get(uid);
+}
+function dropPeer(s, uid) {
+  s.peers.delete(uid); s.order = s.order.filter((u) => u !== uid); ui?.audios.get(uid)?.remove(); ui?.audios.delete(uid);
+}
+function groupTrack(s, uid, track, add) {
+  const p = addPeer(s, uid), t = track.mediaStreamTrack;
+  if (track.kind === "audio") {     // audio has its own player, so it never stops when tiles are paged or resized
+    let a = ui.audios.get(uid);
+    if (!a) { a = document.createElement("audio"); a.autoplay = true; ui.audios.set(uid, a); ui.audioHost.appendChild(a); if (s.sink) a.setSinkId?.(s.sink).catch(() => {}); }
+    a.srcObject = add ? new MediaStream([t]) : null;
+    if (add) a.play?.().catch(() => { showBanner("Tap anywhere to enable call audio."); document.addEventListener("pointerdown", () => { ui.audios.forEach((x) => x.play().catch(() => {})); hideBanner(); }, { once: true }); });
+  } else p.remote = new MediaStream(add ? [t] : []);
+  scheduleRender();
+}
+
+/* ---------- which video to download ---------- */
+const pageSize = () => (innerWidth < 600 ? 5 : 8);      // remote tiles per page (plus your own)
+function pageUids(s) {
+  const size = pageSize(), pages = Math.max(1, Math.ceil(s.order.length / size));
+  s.page = Math.min(s.page, pages - 1);
+  return { pages, uids: s.order.slice(s.page * size, (s.page + 1) * size) };
+}
+function promoteSpeakers(s, ids) {
+  const now = Date.now(), size = pageSize();
+  ids.forEach((u) => s.spoke.set(u, now));
+  if (s.page === 0) for (const u of ids) {
+    const at = s.order.indexOf(u); if (at < size) continue;
+    let quiet = 0; for (let i = 1; i < size; i++) if ((s.spoke.get(s.order[i]) || 0) < (s.spoke.get(s.order[quiet]) || 0)) quiet = i;
+    [s.order[quiet], s.order[at]] = [s.order[at], s.order[quiet]];
+  }
+  s.speaking = new Set(ids); scheduleRender();
+}
+function applySubs(s = S) {
+  if (!s?.sfu || !s.room?.remoteParticipants) return;
+  const watching = !!ui && !ui.root.hidden && !document.hidden;
+  const shown = new Set(watching ? pageUids(s).uids : []);
+  const byCount = shown.size > 3 ? 0 : shown.size > 1 ? 1 : 2;       // LiveKit VideoQuality: LOW, MEDIUM, HIGH
+  s.room.remoteParticipants.forEach((who) => who.trackPublications.forEach((pub) => {
+    if (pub.kind !== "video") return;
+    const want = shown.has(who.identity);
+    if (pub.isDesired !== want) pub.setSubscribed(want);
+    if (want) { const q = Math.min(byCount, s.ceil); if (pub.ncQ !== q) { pub.ncQ = q; pub.setVideoQuality?.(q); } }
+  }));
+}
+/* drop quality at once on a weak link; climb back one step at a time */
+function adapt(s) {
+  const cq = s.room?.localParticipant?.connectionQuality;
+  if (cq === "poor" || cq === "lost") { s.ceil = 0; s.good = 0; s.quality = 2; s.why = "Weak network"; }
+  else { s.quality = 0; s.why = ""; if (++s.good >= 5 || !Number.isFinite(s.good)) { s.good = 0; s.ceil = Math.min(2, s.ceil + 1); } }
+  applySubs(s); showQuality();
+}
+/* the host switched my microphone or camera off (the server can never switch them on) */
+function hostSilenced(s, pub) {
+  if (pub.source === "microphone" && s.local.micOn) { setMic(false); toast("The host muted your microphone"); }
+  if (pub.source === "camera" && s.local.camOn) { setCamera(false); toast("The host turned off your camera"); }
+}
+
+/* every second: heartbeat, and ring unanswered people again (host) */
+function groupTick(s) {
+  if (!s.joined || s.room?.state !== "connected") return;
+  const now = Date.now();
+  if (s.sent && ((s.local.audio && !s.sent.audio) || (s.local.video && !s.sent.video))) sfuSync(s);      // a failed publish is tried again
+  if (now - s.lastBeat >= 30000) { s.lastBeat = now; updateDoc(callRef(s.id), { lastSeen: serverTimestamp() }).catch(() => {}); }
+  if (s.host && s.ringing.length && !s.locked && now - (s.lastWaveAt || 0) >= WAVE_MS) ringAgain(s);
+}
+function ringAgain(s) {
+  s.lastWaveAt = Date.now(); const wave = s.wave + 1; s.wave = wave;
+  updateDoc(callRef(s.id), { wave, lastSeen: serverTimestamp() }).then(() => { if (wave <= 10) alertCall(s.id, "invite", wave); }).catch(() => {});
+}
+
+/* ---------- host controls ---------- */
+async function hostDo(action, uid) {
+  const s = S; if (!s?.host) return;
+  try {
+    if (action === "remove") await updateDoc(callRef(s.id), { removed: arrayUnion(uid), ringing: arrayRemove(uid) });
+    await api("/host", { callId: s.id, action, uid });
+  } catch (e) { toast(e.message || "That didn’t work."); }
+}
+async function toggleLock() {
+  const s = S; if (!s?.host) return;
+  const locked = !s.locked; s.locked = locked; scheduleRender();
+  try { await updateDoc(callRef(s.id), { locked, admitted: locked ? [s.myUid, ...s.peers.keys()] : [] }); toast(locked ? "Call locked. Nobody new can join." : "Call unlocked"); }
+  catch { s.locked = !locked; scheduleRender(); toast("Couldn’t change the lock."); }
+}
+async function inviteGroup() {
+  const s = S; if (!s?.host) return;
+  if (s.locked) { toast("Unlock the call to invite people."); return; }
+  if (s.peers.size + 1 >= MAX_GROUP) { toast("Call is full"); return; }
+  let uids = [];
+  try { uids = (await getDoc(doc(db(), "chats", s.conversationId))).data()?.participants || []; } catch { /* offline */ }
+  const picked = await pickPeople({ title: "Invite to this call", uids, max: MAX_INVITED, exclude: [...s.peers.keys()], verb: "Invite" });
+  if (!picked?.length || S !== s) return;
+  try {
+    await updateDoc(callRef(s.id), { participants: arrayUnion(...picked), ringing: arrayUnion(...picked), ...(picked.some((u) => s.removed.includes(u)) ? { removed: arrayRemove(...picked) } : {}) });
+    ringAgain(s); toast(`Calling ${picked.length} ${picked.length === 1 ? "person" : "people"}…`);
+  } catch (e) { console.warn(e); toast("Couldn’t invite them. A call can include up to 50 group members."); }
+}
+async function endForAll(message) {
+  const s = S; if (!s?.host || s.leaving) return; s.leaving = true;
+  const status = s.peers.size || s.status === "connected" ? "ended" : "missed";
+  if (s.created) {
+    try { await updateDoc(callRef(s.id), { status, ringing: [], endedAt: serverTimestamp(), endedBy: s.myUid }); alertCall(s.id, "missed"); await api("/host", { callId: s.id, action: "end" }).catch((e) => console.warn("NetChat call: room cleanup failed", e)); }
+    catch (e) { console.warn("NetChat call: could not end for everyone", e); s.leaving = false; toast("Couldn’t end the call for everyone. Check your connection."); return; }
+  }
+  destroy(message || "Call ended", { skipDoc: true });
+}
+async function leaveGroup(message) {
+  const s = S; if (!s || s.leaving) return;
+  if (s.host && !s.peers.size) return endForAll(message);       // nobody else is here
+  s.leaving = true;
+  if (s.joined) setDoc(memberRef(s.id, s.myUid), { state: "left", updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+  destroy(message || "You left the call", { skipDoc: true });
+}
+
+/* ---------- group screen ---------- */
+function renderGroup(s) {
+  ui.title.textContent = (s.locked ? "🔒 " : "") + (s.title || "Group call"); ui.miniName.textContent = ui.title.textContent;
+  const { pages, uids } = pageUids(s);
+  [...ui.tiles.keys()].forEach((u) => { if (!uids.includes(u)) { ui.tiles.get(u).el.remove(); ui.tiles.delete(u); } });
+  uids.forEach((u) => {
+    let t = ui.tiles.get(u); if (!t) { t = makeTile(u, false); t.video.muted = true; ui.tiles.set(u, t); }
+    const m = s.members.get(u) || {}; const prof = s.names.get(u) || { name: "Participant", avatar: "" }; const p = s.peers.get(u);
+    t.nm.textContent = prof.name; t.ini.textContent = initials(prof.name);
+    if (prof.avatar) { if (t.img.getAttribute("src") !== prof.avatar) { t.img.hidden = false; t.img.src = prof.avatar; } } else t.img.hidden = true;
+    const hasVideo = m.camOn !== false && !!p && p.remote.getVideoTracks().some((x) => x.readyState === "live");
+    t.el.classList.toggle("has-video", hasVideo); setVideo(t, hasVideo ? p.remote : null);
+    t.el.classList.toggle("speaking", !!s.speaking?.has(u));
+    t.flags.innerHTML = (m.micOn === false ? icon("mic_off") : "") + (m.camOn === false ? icon("videocam_off") : "");
+    t.state.textContent = p?.state === "reconnecting" ? "Reconnecting…" : ""; t.state.hidden = p?.state !== "reconnecting"; t.retry.hidden = true;
+    if (t.el.parentNode !== ui.stage) ui.stage.appendChild(t.el);
+  });
+  renderSelf(s);
+  if (ui.self.el.parentNode !== ui.stage) ui.stage.insertBefore(ui.self.el, ui.stage.firstChild);
+  ui.pipHost.hidden = true; ui.root.dataset.layout = "grid"; ui.stage.dataset.count = String(uids.length + 1);
+  ui.pager.hidden = pages < 2; ui.pageLabel.textContent = `${s.page + 1} / ${pages}`;
+  renderControls(s); ui.add.hidden = !s.host;
+  // participant list: in the call first, then everyone invited
+  const rank = (u) => (u === s.myUid ? 0 : s.peers.has(u) ? 1 : s.ringing.includes(u) ? 2 : 3);
+  const everyone = [...new Set([...s.participants, ...s.peers.keys()])].sort((a, b) => rank(a) - rank(b));
+  const tools = s.host ? `<li class="ncc-host"><button type="button" data-host="lock">${icon(s.locked ? "lock_open" : "lock")}${s.locked ? "Unlock call" : "Lock call"}</button><button type="button" data-host="invite">${icon("person_add")}Invite</button></li>` : (s.locked ? `<li class="ncc-host">${icon("lock")}The host has locked this call</li>` : "");
+  const html = tools + everyone.map((u) => {
+    const mine = u === s.myUid, here = mine || s.peers.has(u);
+    const m = mine ? { micOn: s.local.micOn, camOn: s.local.camOn } : (s.members.get(u) || {}); const prof = s.names.get(u) || { name: "Participant", avatar: "" };
+    const state = here ? (mine ? "You" : "In the call") : s.removed.includes(u) ? "Removed" : s.ringing.includes(u) ? (m.state === "ringing" ? "Ringing…" : "Calling…") : m.state === "declined" ? "Declined" : m.state === "busy" ? "Busy" : m.state === "joined" ? "Disconnected" : m.state === "left" ? "Left" : "Not answered";
+    const acts = s.host && here && !mine ? `<span class="ncc-acts"><button type="button" data-host="mute" data-uid="${esc(u)}" aria-label="Mute ${esc(prof.name)}" ${m.micOn === false ? "disabled" : ""}>${icon("mic_off")}</button><button type="button" data-host="camera" data-uid="${esc(u)}" aria-label="Turn off ${esc(prof.name)}’s camera" ${m.camOn === false ? "disabled" : ""}>${icon("videocam_off")}</button><button type="button" data-host="remove" data-uid="${esc(u)}" aria-label="Remove ${esc(prof.name)}">${icon("person_remove")}</button></span>`
+      : `<span class="fl">${here ? icon(m.micOn === false ? "mic_off" : "mic") + icon(m.camOn === false ? "videocam_off" : "videocam") : ""}</span>`;
+    return `<li><img src="${esc(prof.avatar || DEFAULT_AVATAR)}" alt="" onerror="this.src='${DEFAULT_AVATAR}'"><span class="nm"><b>${esc(prof.name)}${mine ? " (you)" : ""}${u === s.creator ? " · Host" : ""}</b><small>${esc(state)}</small></span>${acts}</li>`;
+  }).join("");
+  if (ui.rosterHtml !== html) { ui.rosterHtml = html; ui.rosterList.innerHTML = html; }
+  applySubs(s); setStatusLine();
+}
+
 /* ---------- UI ---------- */
 let raf = 0;
 function scheduleRender() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }
 function fmtDur(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); }
-function startTicker() { clearInterval(tick); let n = 0; tick = setInterval(() => { if (S) { setStatusLine(); if (++n % 3 === 0) watchdog(); } }, 1000); }
+function startTicker() { clearInterval(tick); let n = 0; tick = setInterval(() => { if (S) { setStatusLine(); if (S.sfu) groupTick(S); if (++n % 3 === 0) watchdog(); } }, 1000); }
 function showBanner(t) { if (ui) { ui.banner.textContent = t; ui.banner.hidden = false; } }
 function hideBanner() { if (ui) ui.banner.hidden = true; }
 function setStatusLine() {
   if (!S || !ui) return;
-  const others = S.otherJoined(); const group = S.participantsCount() > 2;
+  const others = S.sfu ? [...S.peers.values()] : S.otherJoined(); const group = S.sfu || S.participantsCount() > 2;
   const reconnecting = [...S.peers.values()].some((p) => p.state === "reconnecting");
   const ringingMember = [...S.members.values()].some((m) => m.uid !== S.myUid && m.state === "ringing");
   let t;
-  if (S.startedAt) t = (reconnecting ? "Reconnecting… · " : "") + fmtDur(Math.floor((Date.now() - S.startedAt) / 1000));
+  if (S.sfu && !S.startedAt) t = "Connecting…";
+  else if (S.sfu && !S.peers.size) t = S.ringing.length ? "Ringing… you can start talking" : "Waiting for others";
+  else if (S.startedAt) t = (reconnecting ? "Reconnecting… · " : "") + fmtDur(Math.floor((Date.now() - S.startedAt) / 1000));
   else if (others.length) t = "Connecting…";
   else if (S.role === "caller") t = ringingMember ? "Ringing…" : "Calling…";
   else t = "Connecting…";
   ui.status.textContent = t; ui.miniStatus.textContent = t; showQuality();
-  ui.count.textContent = String(1 + others.length); ui.countWrap.hidden = !group && S.participantsCount() <= 2;
+  ui.count.textContent = String(1 + others.length); ui.countWrap.hidden = !group;
 }
 
 function buildUI() {
@@ -799,6 +1125,10 @@ function buildUI() {
     </header>
     <div class="ncc-banner" id="nccBanner" role="status" hidden></div>
     <div class="ncc-net" id="nccNet" role="status" hidden></div>
+    <div class="ncc-wait" id="nccWait" role="alert" hidden><span id="nccWaitText"></span><div><button type="button" class="ncc-text" id="nccWaitNo">Decline</button><button type="button" class="ncc-solid" id="nccWaitYes">End and answer</button></div></div>
+    <div class="ncc-pager" id="nccPager" hidden><button type="button" class="ncc-ic" id="nccPrev" aria-label="Previous people">${icon("chevron_left")}</button><span id="nccPage"></span><button type="button" class="ncc-ic" id="nccNext" aria-label="More people">${icon("chevron_right")}</button></div>
+    <div class="ncc-menu ncc-endmenu" id="nccEndMenu" hidden><button type="button" id="nccEndAll">End for everyone</button><button type="button" id="nccLeaveOnly">Leave call</button><button type="button" id="nccStay">Stay</button></div>
+    <div id="nccAudio" hidden></div>
     <footer class="ncc-bar" id="nccBar">
       <button type="button" class="ncc-btn" id="nccMic" aria-label="Mute microphone" aria-pressed="false">${icon("mic")}<small>Mute</small></button>
       <button type="button" class="ncc-btn" id="nccCam" aria-label="Turn camera off" aria-pressed="false">${icon("videocam")}<small>Camera</small></button>
@@ -822,7 +1152,7 @@ function buildUI() {
     <div class="ncc-picker-card"><div class="ncc-picker-head"><b id="nccPickTitle">Add people</b></div>
     <label class="ncc-search">${icon("search")}<input id="nccPickSearch" type="search" placeholder="Search" autocomplete="off"></label>
     <div class="ncc-picker-list" id="nccPickList"></div>
-    <div class="ncc-picker-actions"><button type="button" class="ncc-text" id="nccPickCancel">Cancel</button><button type="button" class="ncc-solid" id="nccPickDone" disabled>Add</button></div></div>
+    <div class="ncc-picker-actions"><button type="button" class="ncc-text" id="nccPickAll" hidden>Select everyone</button><button type="button" class="ncc-text" id="nccPickCancel">Cancel</button><button type="button" class="ncc-solid" id="nccPickDone" disabled>Add</button></div></div>
   </section>`;
   while (root.firstChild) document.body.appendChild(root.firstChild);
   const g = (id) => document.getElementById(id);
@@ -831,14 +1161,29 @@ function buildUI() {
     mini: g("nccMini"), miniName: g("nccMiniName"), miniStatus: g("nccMiniStatus"),
     incoming: g("nccIncoming"), inAvatar: g("nciAvatar"), inName: g("nciName"), inSub: g("nciSub"), inKind: g("nciKind"), inAccept: g("nciAccept"), inDecline: g("nciDecline"),
     picker: g("nccPicker"), pickTitle: g("nccPickTitle"), pickSearch: g("nccPickSearch"), pickList: g("nccPickList"), pickDone: g("nccPickDone"), pickCancel: g("nccPickCancel"),
-    quality: g("nccQuality"), net: g("nccNet"), tiles: new Map(), self: null };
+    quality: g("nccQuality"), net: g("nccNet"), tiles: new Map(), self: null,
+    waiting: g("nccWait"), waitText: g("nccWaitText"), pager: g("nccPager"), pageLabel: g("nccPage"), endMenu: g("nccEndMenu"), audioHost: g("nccAudio"), audios: new Map(), pickAll: g("nccPickAll"), rosterHtml: "" };
   ui.mic.onclick = () => S && setMic(!S.local.micOn);
   ui.cam.onclick = () => S && setCamera(!S.local.camOn);
   ui.switchBtn.onclick = switchCamera;
   ui.add.onclick = addPeople;
-  ui.end.onclick = () => leave("Call ended");
-  g("nccMin").onclick = () => { ui.root.hidden = true; ui.mini.hidden = false; document.body.classList.remove("ncc-active"); };
-  ui.mini.onclick = () => { ui.mini.hidden = true; ui.root.hidden = false; document.body.classList.add("ncc-active"); scheduleRender(); };
+  ui.end.onclick = () => { if (S?.sfu && S.host && S.peers.size) ui.endMenu.hidden = false; else leave("Call ended"); };
+  g("nccEndAll").onclick = () => { ui.endMenu.hidden = true; endForAll(); };
+  g("nccLeaveOnly").onclick = () => { ui.endMenu.hidden = true; leave("You left the call"); };
+  g("nccStay").onclick = () => { ui.endMenu.hidden = true; };
+  g("nccWaitNo").onclick = declineWaiting; g("nccWaitYes").onclick = switchToWaiting;
+  g("nccPrev").onclick = () => { if (S) { S.page = Math.max(0, S.page - 1); scheduleRender(); } };
+  g("nccNext").onclick = () => { if (S) { S.page++; scheduleRender(); } };
+  let armed = null;
+  ui.rosterList.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-host]"); if (!b) return; const { host: act, uid } = b.dataset;
+    if (act === "lock") return toggleLock();
+    if (act === "invite") return inviteGroup();
+    if (act === "remove" && armed !== uid) { armed = uid; toast(`Tap again to remove ${S?.nameOf(uid)}`); setTimeout(() => { armed = null; }, 4000); return; }
+    armed = null; hostDo(act, uid);
+  });
+  g("nccMin").onclick = minimise;
+  ui.mini.onclick = maximise;
   ui.countWrap.onclick = () => ui.root.classList.toggle("roster-open");
   g("nccRosterClose").onclick = () => ui.root.classList.remove("roster-open");
   ui.speaker.onclick = openOutputMenu;
@@ -847,6 +1192,8 @@ function buildUI() {
   ui.pipHost.addEventListener("click", () => { if (ui.pipHost.classList.contains("collapsed")) { ui.pipHost.classList.remove("collapsed"); return; } ui.swapped = !ui.swapped; scheduleRender(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !ui.picker.hidden) ui.pickCancel.click(); });
 }
+function minimise() { ui.root.hidden = true; ui.mini.hidden = false; document.body.classList.remove("ncc-active"); applySubs(); if (waiting?.caller) toast(`${waiting.caller.name} is calling. Open your call to answer.`); }
+function maximise() { ui.mini.hidden = true; ui.root.hidden = false; document.body.classList.add("ncc-active"); scheduleRender(); }
 function showCallUI() {
   ui.root.hidden = false; ui.mini.hidden = true; document.body.classList.add("ncc-active");
   ui.stage.innerHTML = ""; ui.pipHost.innerHTML = ""; ui.tiles.clear(); ui.self = null; ui.root.classList.remove("roster-open");
@@ -878,8 +1225,22 @@ function setVideo(t, stream) {
   });
 }
 
+function renderSelf(s) {
+  const st = ui.self, my = s.names.get(s.myUid) || { name: "You", avatar: "" }; st.nm.textContent = "You"; st.ini.textContent = initials(my.name);
+  if (my.avatar) { if (st.img.getAttribute("src") !== my.avatar) { st.img.hidden = false; st.img.src = my.avatar; } } else st.img.hidden = true;
+  const show = !!s.local.camOn && !!s.local.video;
+  st.el.classList.toggle("has-video", show); st.el.classList.toggle("mirror", s.local.facing === "user");
+  setVideo(st, show ? s.local.stream : null); if (!show) { st.video.srcObject = null; st.src = null; }
+  st.flags.innerHTML = (s.local.micOn ? "" : icon("mic_off")) + (s.local.camOn ? "" : icon("videocam_off"));
+}
+function renderControls(s) {
+  const mic = ui.mic; mic.classList.toggle("off", !s.local.micOn); mic.setAttribute("aria-pressed", String(!s.local.micOn)); mic.setAttribute("aria-label", s.local.micOn ? "Mute microphone" : "Unmute microphone"); mic.innerHTML = icon(s.local.micOn ? "mic" : "mic_off") + `<small>${s.local.micOn ? "Mute" : "Unmute"}</small>`;
+  const cam = ui.cam; cam.classList.toggle("off", !s.local.camOn); cam.setAttribute("aria-pressed", String(!s.local.camOn)); cam.setAttribute("aria-label", s.local.camOn ? "Turn camera off" : "Turn camera on"); cam.innerHTML = icon(s.local.camOn ? "videocam" : "videocam_off") + `<small>${s.local.camOn ? "Camera" : "Camera off"}</small>`;
+  ui.switchBtn.hidden = !s.local.camOn;
+}
 function render() {
   if (!S || !ui || ui.root.hidden && ui.mini.hidden) return;
+  if (S.sfu) return renderGroup(S);
   const group = S.participantsCount() > 2;
   const direct = !group;
   const otherUids = S.participants.filter((u) => u !== S.myUid);
@@ -921,10 +1282,7 @@ function render() {
     if (st.el.parentNode !== ui.stage) ui.stage.insertBefore(st.el, ui.stage.firstChild);
     visible.forEach((u) => { const t = ui.tiles.get(u); if (t.el.parentNode !== ui.stage) ui.stage.appendChild(t.el); });
   }
-  // controls
-  const mic = ui.mic; mic.classList.toggle("off", !S.local.micOn); mic.setAttribute("aria-pressed", String(!S.local.micOn)); mic.setAttribute("aria-label", S.local.micOn ? "Mute microphone" : "Unmute microphone"); mic.innerHTML = icon(S.local.micOn ? "mic" : "mic_off") + `<small>${S.local.micOn ? "Mute" : "Unmute"}</small>`;
-  const cam = ui.cam; cam.classList.toggle("off", !S.local.camOn); cam.setAttribute("aria-pressed", String(!S.local.camOn)); cam.setAttribute("aria-label", S.local.camOn ? "Turn camera off" : "Turn camera on"); cam.innerHTML = icon(S.local.camOn ? "videocam" : "videocam_off") + `<small>${S.local.camOn ? "Camera" : "Camera off"}</small>`;
-  ui.switchBtn.hidden = !S.local.camOn; ui.add.hidden = S.participantsCount() >= (S.sfu ? MAX_GROUP : MAX_PARTICIPANTS);
+  renderControls(S); ui.add.hidden = S.participantsCount() >= MAX_PARTICIPANTS;
   // roster
   ui.rosterList.innerHTML = S.participants.map((u) => {
     const m = u === S.myUid ? { state: "joined", micOn: S.local.micOn, camOn: S.local.camOn } : (S.members.get(u) || {}); const prof = S.names.get(u) || { name: "Participant", avatar: "" };
@@ -947,7 +1305,7 @@ async function openOutputMenu() {
   const menu = ui.outMenu; menu.innerHTML = outs.map((d, i) => `<button type="button" data-id="${esc(d.deviceId)}">${esc(d.label || "Speaker " + (i + 1))}</button>`).join(""); menu.hidden = false;
   const off = (e) => { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("pointerdown", off, true); } };
   setTimeout(() => document.addEventListener("pointerdown", off, true), 0);
-  menu.onclick = async (e) => { const b = e.target.closest("[data-id]"); if (!b) return; menu.hidden = true; for (const t of ui.tiles.values()) { try { await t.video.setSinkId(b.dataset.id); } catch { toast("Couldn’t switch the audio output."); } } };
+  menu.onclick = async (e) => { const b = e.target.closest("[data-id]"); if (!b) return; menu.hidden = true; if (S) S.sink = b.dataset.id; for (const t of [...ui.tiles.values()].map((x) => x.video).concat([...ui.audios.values()])) { try { await t.setSinkId(b.dataset.id); } catch { toast("Couldn’t switch the audio output."); } } };
 }
 function makeDraggable(el) {
   let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, pid = null;
@@ -973,4 +1331,15 @@ window.addEventListener("resize", () => { if (ui) ui.pipHost.style.left = ui.pip
   if (db() && me()) listen();
 })();
 
-window.NetChatCalls = { start, startDirect, startGroup, listen, leave: () => leave("Call ended"), isActive: () => !!S, MAX_PARTICIPANTS, _debug: () => ({ S, incoming, forceRestart: (uid) => { const p = S?.peers.get(uid); if (p) { p.restarts = 0; requestRestart(p); } } }) };
+/* Android: keep the call alive in the background, and act on Accept / Decline from the notification */
+function nativeCall(active, video) { try { window.NetChatPushNative?.setCallState?.(!!active, !!video); } catch { /* older app */ } }
+async function fromNotification(callId, action) {
+  for (let i = 0; i < 100 && !(db() && me()); i++) await sleep(100);
+  if (S?.id === callId) return maximise();
+  for (let i = 0; i < 60 && incoming?.id !== callId && waiting?.id !== callId; i++) await sleep(100);
+  if (incoming?.id === callId) { if (action === "accept") acceptIncoming(); else if (action === "decline") declineIncoming(); }
+  else if (waiting?.id === callId && action === "decline") declineWaiting();
+}
+if (window.NetChatPendingCall) { fromNotification(window.NetChatPendingCall.callId, window.NetChatPendingCall.action); window.NetChatPendingCall = null; }
+
+window.NetChatCalls = { start, startDirect, startGroup, listen, fromNotification, leave: () => leave("Call ended"), isActive: () => !!S, MAX_PARTICIPANTS, _debug: () => ({ S, incoming, waiting, hostDo, toggleLock, endForAll, forceRestart: (uid) => { const p = S?.peers.get(uid); if (p) { p.restarts = 0; requestRestart(p); } } }) };

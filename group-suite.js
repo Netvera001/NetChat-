@@ -518,18 +518,15 @@ async function openPrivateFromUid(memberUid, callMode) {
 }
 
 async function openCallPicker() {
-  const members = suite.group?.participants || suite.target?.participants || [];
-  const body = openSheet("Call a group member", "VOICE & VIDEO", `<p class="ncs-sheet-intro">Choose a member to start a secure one-to-one WebRTC call.</p><div class="ncs-call-members"><div class="ncs-loading">Loading member profiles…</div></div>`);
-  const profiles = await Promise.all(members.filter(member => member !== uid()).map(async member => {
-    try {
-      const snapshot = await getDoc(doc(window.netChatDB, "user", member));
-      return { uid: member, ...(snapshot.exists() ? snapshot.data() : {}) };
-    } catch (_) { return { uid: member }; }
+  const group = suite.group || suite.target || {};
+  const members = group.participants || [];
+  const conversationId = suite.chatId || "";
+  const body = openSheet("Group call", "VOICE & VIDEO", `<p class="ncs-sheet-intro">Call everyone or choose who to invite. Up to 20 people can be in the call.</p><button type="button" class="ncs-primary" data-group-call="voice">Voice call</button> <button type="button" class="ncs-primary" data-group-call="video">Video call</button>`);
+  $$("[data-group-call]", body).forEach(button => button.addEventListener("click", () => {
+    if (!conversationId) return toast("Open the group chat to start a call");
+    closeSheet();
+    window.NetChatCalls?.startGroup({ conversationId, members, type: button.dataset.groupCall, title: group.groupName || group.name || "Group call" });
   }));
-  const list = $(".ncs-call-members", body);
-  if (!list) return;
-  list.innerHTML = profiles.length ? profiles.map(profile => `<div class="ncs-call-member"><img src="${esc(profile.profileImage || "default-avatar.png")}" alt=""><span><b>${esc(profile.userFullname || "NetChat User")}</b><small>${esc(profile.about || "Group member")}</small></span><button type="button" data-call-uid="${esc(profile.uid)}" data-call-mode="voice" aria-label="Voice call ${esc(profile.userFullname || "member")}"><span class="material-symbols-outlined">call</span></button><button type="button" data-call-uid="${esc(profile.uid)}" data-call-mode="video" aria-label="Video call ${esc(profile.userFullname || "member")}"><span class="material-symbols-outlined">videocam</span></button></div>`).join("") : `<p class="ncs-empty">No other members are available to call.</p>`;
-  $$("[data-call-uid]", list).forEach(button => button.addEventListener("click", () => openPrivateFromUid(button.dataset.callUid, button.dataset.callMode)));
 }
 
 function closeGroupMembers() {

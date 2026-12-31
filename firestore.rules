@@ -385,6 +385,29 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/calls/$(callId))
         && actor() in callPeople(get(/databases/$(database)/documents/calls/$(callId)).data);
     }
+    function groupHost() {
+      return resource.data.createdBy == actor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'ringing', 'status', 'answeredAt', 'endedAt', 'endedBy', 'locked', 'removed', 'admitted', 'wave', 'lastSeen'])
+        && request.resource.data.participants.size() <= 50
+        && request.resource.data.participants.hasAll(resource.data.participants)
+        && (request.resource.data.participants == resource.data.participants
+            || get(/databases/$(database)/documents/chats/$(resource.data.offer.conversationId)).data.participants.hasAll(
+                 request.resource.data.participants.removeAll(resource.data.participants)))
+        && !request.resource.data.get('removed', []).hasAny([actor()]);
+    }
+    // everyone else: take only THEMSELVES off the ringing list, mark the call answered, keep the heartbeat,
+    // or close a call whose heartbeat stopped (all phones gone)
+    function groupMember() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['status', 'answeredAt', 'endedAt', 'endedBy', 'ringing', 'lastSeen'])
+        && resource.data.ringing.hasAll(request.resource.data.ringing)
+        && resource.data.ringing.removeAll(request.resource.data.ringing).hasOnly([actor()])
+        && (!changed.hasAny(['lastSeen']) || request.resource.data.lastSeen == request.time)
+        && (request.resource.data.status == resource.data.status
+            || (resource.data.status == 'calling' && request.resource.data.status == 'connected')
+            || (request.resource.data.status == 'ended' && request.resource.data.endedBy == actor()
+                && resource.data.lastSeen < request.time - duration.value(90, 's')));
+    }
     function callMemberJoined(callId) {
       return exists(/databases/$(database)/documents/calls/$(callId)/members/$(actor()))
         && get(/databases/$(database)/documents/calls/$(callId)/members/$(actor())).data.state == 'joined';
@@ -1521,8 +1544,47 @@ service cloud.firestore {
     //   calls/{id}                 call record; participants are fixed at creation and may only GROW (by someone already in the call)
     //   calls/{id}/members/{uid}   each person's own join state, mic and camera flags — writable only by that person
     //   calls/{id}/signals/{id}    SDP / ICE messages between two participants — readable only by sender and recipient
+    // one running call per group: stops two members creating parallel calls
+    match /callLocks/{conversationId} {
+      allow get: if isChatParticipant(conversationId);
+      allow create, update: if signedIn() && !isRestricted() && isChatParticipant(conversationId)
+        && request.resource.data.keys().hasOnly(['callId', 'by', 'at'])
+        && request.resource.data.by == actor() && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/calls/$(request.resource.data.callId)).data.offer.conversationId == conversationId
+        && (resource == null
+            || !exists(/databases/$(database)/documents/calls/$(resource.data.callId))
+            || !(get(/databases/$(database)/documents/calls/$(resource.data.callId)).data.status in ['calling', 'connected'])
+            || get(/databases/$(database)/documents/calls/$(resource.data.callId)).data.lastSeen < request.time - duration.value(90, 's'));
+    }
+
     match /calls/{callId} {
+      // GROUP CALLS (kind == 'group'): createdBy is the host; only the host may lock, remove, invite or end.
       allow create: if signedIn() && !isRestricted()
+        && request.resource.data.kind == 'group'
+        && request.resource.data.createdBy == actor()
+        && request.resource.data.offer.callerId == actor()
+        && request.resource.data.participants.size() >= 2 && request.resource.data.participants.size() <= 50
+        && request.resource.data.participants[0] == actor()
+        && request.resource.data.participants.hasAll(request.resource.data.ringing)
+        && !request.resource.data.ringing.hasAny([actor()])
+        && request.resource.data.status == 'calling'
+        && request.resource.data.callType in ['voice', 'video']
+        && request.resource.data.offer.callType == request.resource.data.callType
+        && request.resource.data.lastSeen == request.time
+        && request.resource.data.keys().hasOnly(['kind', 'offer', 'participants', 'ringing', 'status', 'callType', 'title', 'createdBy', 'createdAt', 'locked', 'removed', 'admitted', 'wave', 'lastSeen'])
+        && get(/databases/$(database)/documents/chats/$(request.resource.data.offer.conversationId)).data.participants.hasAll(request.resource.data.participants);
+
+      allow update: if signedIn() && resource.data.get('kind', '') == 'group' && actor() in resource.data.participants
+        && request.resource.data.kind == 'group'
+        && request.resource.data.offer == resource.data.offer
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.callType == resource.data.callType
+        && resource.data.status in ['calling', 'connected']
+        && request.resource.data.status in ['calling', 'connected', 'ended', 'missed']
+        && (groupHost() || groupMember());
+
+      allow create: if signedIn() && !isRestricted()
+        && !('kind' in request.resource.data)
         && request.resource.data.offer.callerId == actor()
         && request.resource.data.createdBy == actor()
         && request.resource.data.participants is list
@@ -1552,6 +1614,7 @@ service cloud.firestore {
         );
 
       allow update: if signedIn() && actor() in callPeople(resource.data)
+        && resource.data.get('kind', '') != 'group' && !('kind' in request.resource.data)
         && request.resource.data.offer == resource.data.offer
         && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '')
         && request.resource.data.get('callType', '') == resource.data.get('callType', '')
@@ -1577,7 +1640,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if signedIn() && actor() in callPeople(resource.data);
+      allow delete: if signedIn() && actor() in callPeople(resource.data) && resource.data.get('kind', '') != 'group';
 
       match /members/{memberId} {
         allow read: if isCallParticipant(callId);

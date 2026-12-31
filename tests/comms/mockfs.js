@@ -45,3 +45,4 @@ export const onSnapshot = (target, cb, err) => {
   } };
   subs.add(s); s.run(); return () => { s.dead = true; subs.delete(s); };
 };
+export const runTransaction = async (db, fn) => { const writes = []; await fn({ get: getDoc, set: (r, d, o) => writes.push(() => setDoc(r, d, o)) }); for (const w of writes) await w(); };
