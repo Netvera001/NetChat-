@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
 
+// Testing NetChat automatic update workflow.
     // In-app  update reminder (see UpdateChecker.kt)
     private var keepingScreenOn = false
     private val updateChecker by lazy {
