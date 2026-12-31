@@ -95,17 +95,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          LATEST_TAG="$(gh release list \
-            --limit 100 \
-            --json tagName \
-            --jq '[.[] | select(.tagName | test("^v1\\.0\\.[0-9]+$"))] | .[0].tagName // empty')"
-
-          if [ -z "$LATEST_TAG" ]; then
-            NEXT_VERSION_CODE=1
-          else
-            CURRENT_VERSION_CODE="${LATEST_TAG##*.}"
-            NEXT_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
-          fi
+          # Highest v1.0.N git tag + 1. Tags outlive deleted releases, so the number never goes back.
+          TAGS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v1.0." --jq '.[].ref')"
+          LAST="$(printf '%s\n' "$TAGS" | sed -nE 's#^refs/tags/v1\.0\.([0-9]+)$#\1#p' | sort -n | tail -1)"
+          NEXT_VERSION_CODE=$(( ${LAST:-0} + 1 ))
 
           VERSION_NAME="1.0.$NEXT_VERSION_CODE"
           RELEASE_TAG="v$VERSION_NAME"
@@ -131,11 +124,29 @@ jobs:
 
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
 
+      - name: Check signing certificate matches the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          COUNT="$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'length')"
+          if [ "$COUNT" = "0" ]; then echo "First release."; exit 0; fi
+          gh release download --pattern '*.apk' --dir previous
+          cert() { "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$1" | grep -m1 'SHA-256' | awk '{print $NF}'; }
+          OLD="$(cert "$(ls previous/*.apk | head -1)")"
+          NEW="$(cert android/app/build/outputs/apk/release/app-release.apk)"
+          if [ "$OLD" != "$NEW" ]; then echo "ERROR: signing key differs from the last release. Not publishing."; exit 1; fi
+
+      - name: Prepare NetChat.apk
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/NetChat.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NetChat-Android-${{ env.VERSION_NAME }}
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: dist/NetChat.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -144,6 +155,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" \
-            android/app/build/outputs/apk/release/app-release.apk \
+            dist/NetChat.apk \
+            --latest \
             --title "NetChat $VERSION_NAME" \
             --generate-notes

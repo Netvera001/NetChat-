@@ -3,12 +3,10 @@ package netvera.com.netchat
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -31,9 +29,6 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
@@ -41,6 +36,15 @@ import androidx.activity.ComponentActivity
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
+
+    // In-app update reminder (see UpdateChecker.kt)
+    private var keepingScreenOn = false
+    private val updateChecker by lazy {
+        UpdateChecker(this, webView) {
+            callActive || keepingScreenOn || mediaDialog?.isShowing == true ||
+                fileChooserCallback != null || pendingWebPermission != null || pendingGeoCallback != null
+        }
+    }
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: PermissionRequest? = null
@@ -489,10 +493,6 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        if (savedInstanceState == null) {
-            checkForUpdate()
-        }
-
         // PUSH NOTIFICATIONS
         NetChatPush.ensureChannel(this)
         NetChatPush.tokenListener = {
@@ -515,9 +515,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         NetChatPush.appInForeground = true
+        updateChecker.onResume()
     }
 
     override fun onPause() {
+        updateChecker.onPause()
         NetChatPush.appInForeground = false
         super.onPause()
     }
@@ -528,6 +530,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        updateChecker.onDestroy()
 
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
@@ -630,6 +633,7 @@ class MainActivity : ComponentActivity() {
         fun setKeepScreenOn(on: Boolean) {
             if (!trustedPage) return
             runOnUiThread {
+                keepingScreenOn = on
                 val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 if (on) window.addFlags(flag) else window.clearFlags(flag)
             }
@@ -674,98 +678,6 @@ class MainActivity : ComponentActivity() {
             pendingChatId = null
             return id
         }
-    }
-
-    // UPDATE CHECK
-    @Suppress("DEPRECATION")
-    private fun installedVersionCode(): Long {
-
-        val info = packageManager.getPackageInfo(packageName, 0)
-
-        return if (Build.VERSION.SDK_INT >= 28) {
-            info.longVersionCode
-        } else {
-            info.versionCode.toLong()
-        }
-    }
-
-    private fun checkForUpdate() {
-
-        if (
-            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        ) return
-
-        Thread {
-
-            try {
-
-                val conn =
-                    URL(UPDATE_INFO_URL).openConnection() as HttpURLConnection
-
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.useCaches = false
-
-                val text =
-                    conn.inputStream.bufferedReader().use { it.readText() }
-
-                conn.disconnect()
-
-                val json = JSONObject(text)
-
-                val latest = json.optLong("versionCode", 0L)
-
-                if (latest > installedVersionCode()) {
-
-                    val name = json.optString("versionName", "")
-                    val notes = json.optString("notes", "")
-
-                    runOnUiThread {
-                        showUpdateDialog(name, notes)
-                    }
-                }
-
-            } catch (_: Exception) {
-                // No internet or no release yet: stay silent.
-            }
-
-        }.start()
-    }
-
-    private fun showUpdateDialog(
-        name: String,
-        notes: String
-    ) {
-
-        if (isFinishing || isDestroyed) return
-
-        val message =
-            if (notes.isBlank()) {
-                "A new version of NetChat is ready."
-            } else {
-                "A new version of NetChat is ready.\n\n" + notes
-            }
-
-        AlertDialog.Builder(this)
-            .setTitle(
-                if (name.isBlank()) "Update available"
-                else "Update available ($name)"
-            )
-            .setMessage(message)
-            .setPositiveButton("Update") { _, _ ->
-
-                try {
-                    startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse(UPDATE_APK_URL)
-                        )
-                    )
-                } catch (_: ActivityNotFoundException) {
-                }
-            }
-            .setNegativeButton("Later", null)
-            .show()
     }
 
     // NATIVE SHARE SHEET
@@ -998,16 +910,6 @@ class MainActivity : ComponentActivity() {
         // NETCHAT WEBSITE
         private const val APP_URL =
             "https://netvera001.github.io/NetChat-/index.html"
-
-        // GITHUB RELEASE UPDATES
-        private const val RELEASE_BASE =
-            "https://github.com/Netvera001/NetChat-/releases/latest/download/"
-
-        private const val UPDATE_INFO_URL =
-            RELEASE_BASE + "version.json"
-
-        private const val UPDATE_APK_URL =
-            RELEASE_BASE + "NetChat.apk"
 
         // NATIVE SHARE POLYFILL
         private val SHARE_POLYFILL = """
