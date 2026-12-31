@@ -497,6 +497,8 @@ onAuthStateChanged(auth, async (user) => {
   window.ncStage = "Getting your profile";
   // Never keep a verified user locked out while the profile is slow: open the app after 2.5 s with what this
   // phone already knows. Read receipts and typing stay off until the real privacy settings arrive.
+  let hasSavedProfile = false;
+  try { hasSavedProfile = !!localStorage.getItem(`nc:me:${user.uid}`); } catch (_) {}
   const openEarly = setTimeout(() => {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(`nc:me:${user.uid}`) || "null"); } catch (_) {}
@@ -511,7 +513,7 @@ onAuthStateChanged(auth, async (user) => {
     const nameEl = document.getElementById("profileName");
     if (nameEl) nameEl.textContent = window.netChatUserData.userFullname;
     window.resolveNetChatUserReady(window.netChatUserData);
-  }, 2500);
+  }, hasSavedProfile ? 300 : 2500);   // a returning user opens almost at once
 
   let userSnapshot;
   try {
