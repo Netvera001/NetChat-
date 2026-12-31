@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
 
-    // In-app update reminder (see UpdateChecker.kt)
+    // In-app  update reminder (see UpdateChecker.kt)
     private var keepingScreenOn = false
     private val updateChecker by lazy {
         UpdateChecker(this, webView) {

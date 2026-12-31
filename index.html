@@ -17,6 +17,7 @@
   <link rel="modulepreload" href="./vendor/firebase-analytics.js">
   <style id="ncAuthGate">html.nc-auth-pending body{visibility:hidden}</style>
   <script>document.documentElement.classList.add("nc-auth-pending")</script>
+  <style>#ncBoot{display:none}html.nc-auth-pending{background:#071923}html.nc-auth-pending #ncBoot{display:flex;visibility:visible;position:fixed;inset:0;z-index:2147483647;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:#071923;color:#EAF2FA;font:16px/1.5 system-ui,sans-serif}#ncBoot p{margin:0}#ncBoot button{border:0;border-radius:14px;padding:14px 32px;background:#00D9FF;color:#04222B;font:700 16px system-ui,sans-serif}#ncBoot button[hidden]{display:none}</style>
   <script>try{var r=new URLSearchParams(location.search).get("ref");var at=+localStorage.getItem("nx:pendingRefAt")||0,fresh=localStorage.getItem("nx:pendingRef")&&Date.now()-at<2592e6;if(r&&/^NC[0-9]{11}$/i.test(r)&&!fresh){localStorage.setItem("nx:pendingRef",r.toUpperCase());localStorage.setItem("nx:pendingRefAt",String(Date.now()))}}catch(e){}</script>
 
   <link rel="manifest" href="manifest.webmanifest">
@@ -57,6 +58,8 @@
   <link rel="stylesheet" href="netchat-communities.css?v=1">
 </head>
 <body>
+<div id="ncBoot"><p id="ncBootText" role="status">Loading NetChat…</p><button id="ncBootRetry" type="button" hidden onclick="location.reload()">Try again</button></div>
+<script>setTimeout(function(){if(!document.documentElement.classList.contains("nc-auth-pending"))return;document.getElementById("ncBootText").textContent=(navigator.onLine?"NetChat is taking too long to open. Check your internet connection.":"You’re offline. Connect to the internet and try again.")+(window.ncStage?" (Stuck at: "+window.ncStage+")":" (Stuck at: starting)");document.getElementById("ncBootRetry").hidden=false},15000)</script>
 
  
  

@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// The build server passes an ever-increasing number so every release counts as newer than the last.
+// The build  server passes an ever-increasing number so every release counts as newer than the last.
 val netchatVersionCode = (System.getenv("NETCHAT_VERSION_CODE") ?: "1").toIntOrNull() ?: 1
 
 android {
