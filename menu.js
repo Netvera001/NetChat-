@@ -398,7 +398,7 @@
       title: "About NetChat", tint: "slate", icon: "info",
       desc: "The neon conversation, everywhere.",
       rows: [
-        { t:"info", tint:"slate", icon:"deployed_code", label:"Version", get value() { const v = window.NETCHAT_VERSION || ""; return /^\d/.test(v) ? "v" + v : v === "web" ? "Web app" : "Not reported by this build"; } },
+        { t:"info", tint:"slate", icon:"deployed_code", label:"Version", get value() { const v = (navigator.userAgent.match(/NetChatAndroid\/([\d.]+)/) || [])[1]; return v ? "v" + v : /; wv\)/.test(navigator.userAgent) ? "Not reported by this build" : "Web app"; } },
         { t:"nav",  tint:"slate", icon:"gavel", label:"Terms of Service", action:"showTerms" },
         { t:"nav",  tint:"slate", icon:"shield", label:"Privacy Policy", action:"showPrivacy" },
         { t:"nav",  tint:"slate", icon:"favorite", label:"Open-Source Licenses", action:"showLicenses" },
