@@ -16,6 +16,8 @@ android {
         targetSdk = 34
         versionCode = netchatVersionCode
         versionName = "1.0.$netchatVersionCode"
+        // Test copies set netchatUpdateRepo in gradle.properties; the real app uses the default.
+        resValue("string", "update_repo", (project.findProperty("netchatUpdateRepo") as String?) ?: "Netvera001/NetChat-")
     }
 
     signingConfigs {
@@ -56,6 +58,7 @@ android {
 
 dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.core:core:1.13.1") // FileProvider
 
     // Firebase Cloud Messaging only (no other Firebase products). The BoM keeps versions compatible.
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))

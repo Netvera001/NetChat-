@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 else -> null
             }
 
+            if (uris != null) updateChecker.filePicked() // preparing and uploading comes next
             fileChooserCallback?.onReceiveValue(uris)
             fileChooserCallback = null
         }
@@ -271,6 +272,7 @@ class MainActivity : ComponentActivity() {
                 trustedPage = isNetChatPage(url)
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 injectShare(view, url)
+                if (trustedPage) updateChecker.watchUploads()
             }
 
             override fun onPageFinished(
@@ -279,6 +281,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 super.onPageFinished(view, url)
                 injectShare(view, url)
+                if (isNetChatPage(url)) updateChecker.watchUploads()
             }
         }
 
