@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
         webView.settings.userAgentString =
             webView.settings.userAgentString + " NetChatAndroid/1.0.0"
 
+        webView.settings.userAgentString += " NetChatAndroid/" + packageManager.getPackageInfo(packageName, 0).versionName
         webView.addJavascriptInterface(BiometricBridge(this, webView), "NetChatBio")
         webView.addJavascriptInterface(
             ShareBridge(),

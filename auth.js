@@ -322,27 +322,10 @@ const database = getFirestore(app);
     /* =====================================================================
      * terms & privacy modal
      * ===================================================================== */
-    const policies = {
-        terms: {
-            title: 'Terms of Service',
-            html: '<h4>1. Acceptance</h4><p>By creating a NetChat account you agree to these Terms. If you do not agree, please do not use the service.</p>' +
-                  '<h4>2. Your account</h4><p>You are responsible for keeping your password confidential and for all activity under your account. Choose a strong password — our strength meter can help.</p>' +
-                  '<h4>3. Acceptable use</h4><p>Do not use NetChat to harass others, spread malware, or share unlawful content. We may suspend accounts that violate these rules.</p>' +
-                  '<h4>4. Your content</h4><p>You retain ownership of what you post. You grant NetChat a limited license to store and display it so the service can function.</p>' +
-                  '<h4>5. Changes</h4><p>We may update these terms from time to time. Continued use of NetChat after changes means you accept the updated terms.</p>'
-        },
-        privacy: {
-            title: 'Privacy Policy',
-            html: '<h4>1. What we collect</h4><p>We store your name, email and profile picture so you can sign in and be recognised by friends.</p>' +
-                  '<h4>2. Remember me</h4><p>If you enable "Remember me", your email is saved on this device only (localStorage) so the form is pre-filled next time. Your password is never stored.</p>' +
-                  '<h4>3. How we use data</h4><p>Your data is used only to operate NetChat: authentication, message delivery and account recovery. We never sell your personal information.</p>' +
-                  '<h4>4. Your rights</h4><p>You can request a copy of your data or permanent deletion of your account at any time from the settings page.</p>' +
-                  '<h4>5. Security</h4><p>Firebase and Cloudinary protect data in transit. Account access and database permissions depend on Firebase Authentication and the security rules deployed for this project.</p>'
-        }
-    };
+    const policies = { terms: { title: 'Terms of Service' }, privacy: { title: 'Privacy Policy' } };
     function openPolicy(kind) {
         modalTitle.textContent = policies[kind].title;
-        modalBody.innerHTML = policies[kind].html;          // static, trusted strings above
+        modalBody.innerHTML = `<iframe src="./${kind}.html" title="${policies[kind].title}" style="width:100%;height:60vh;border:0;background:#0b0f17"></iframe>`;
         modal.classList.add('show');
         $('modalAccept').onclick = () => { termsBox.checked = true; closePolicy(); };
     }

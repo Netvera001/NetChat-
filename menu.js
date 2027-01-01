@@ -398,7 +398,7 @@
       title: "About NetChat", tint: "slate", icon: "info",
       desc: "The neon conversation, everywhere.",
       rows: [
-        { t:"info", tint:"slate", icon:"deployed_code", label:"Version", value:"NetChat v2.4.1" },
+        { t:"info", tint:"slate", icon:"deployed_code", label:"Version", get value() { const v = window.NETCHAT_VERSION || ""; return /^\d/.test(v) ? "v" + v : v === "web" ? "Web app" : "Not reported by this build"; } },
         { t:"nav",  tint:"slate", icon:"gavel", label:"Terms of Service", action:"showTerms" },
         { t:"nav",  tint:"slate", icon:"shield", label:"Privacy Policy", action:"showPrivacy" },
         { t:"nav",  tint:"slate", icon:"favorite", label:"Open-Source Licenses", action:"showLicenses" },
@@ -680,13 +680,9 @@
         return;
       }
       if (["showTerms", "showPrivacy", "showLicenses"].includes(action)) {
-        const documents = {
-          showTerms: ["Terms of Service", "Use NetChat lawfully and respectfully. Keep your credentials confidential. You retain ownership of your content and grant the service permission to store and deliver it. Abuse, malware and harassment are prohibited."],
-          showPrivacy: ["Privacy Policy", "NetChat stores account profiles, chats and attachment metadata in Firebase. Media is uploaded to Cloudinary. Presence and typing use Firebase Realtime Database. Device-only appearance and sound preferences use local storage. You can export account metadata from Account settings."],
-          showLicenses: ["Open-Source Licenses", "Firebase JS SDK: Apache License 2.0. Material Symbols: Apache License 2.0. NetChat application code and generated fallback avatar are supplied with this project. Cloudinary is an external service subject to its own terms."]
-        };
-        const [title, copy] = documents[action]; subHead.textContent = title;
-        subBody.innerHTML = `<div class="set-group"><div class="set-row" style="cursor:default;display:block;line-height:1.7"><span class="meta"><b>${title}</b><small style="white-space:normal;display:block;margin-top:12px">${copy}</small></span></div></div>`;
+        const [title, file] = { showTerms: ["Terms of Service", "terms"], showPrivacy: ["Privacy Policy", "privacy"], showLicenses: ["Open-Source Licenses", "licenses"] }[action];
+        subHead.textContent = title;
+        subBody.innerHTML = `<iframe src="./${file}.html" title="${title}" style="display:block;width:100%;height:calc(100dvh - 130px);border:0;background:#0b0f17"></iframe>`;
         return;
       }
     };

@@ -61,7 +61,7 @@ export async function submitSupportTicket(db, authUser, payload = {}) {
       subject,
       category,
       description,
-      appVersion: String(payload.appVersion || "2.4.1").slice(0, 20),
+      appVersion: String(payload.appVersion || window.NETCHAT_VERSION || "web").slice(0, 20),
       userAgent: String(navigator.userAgent || "").slice(0, 300),
       status: "open",
       createdAt: serverTimestamp(),

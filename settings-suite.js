@@ -9,7 +9,7 @@
    ============================================================ */
 (function () {
   "use strict";
-  const APP_VERSION = "2.4.1";            // single source of truth for the version shown in the app
+  const APP_VERSION = (navigator.userAgent.match(/NetChatAndroid\/([\d.]+)/) || [])[1] || (/; wv\)/.test(navigator.userAgent) ? "unknown" : "web");
   const BUILD_DATE = "2026-11-22";
   window.NETCHAT_VERSION = APP_VERSION;
 
@@ -252,6 +252,8 @@
   function deepLink(id, label) {
     const l = String(label).toLowerCase();
     const map = {
+      help: [["center", "help.center"], ["contact", "help.contact"], ["report", "help.report"]],
+      about: [["about netchat", "about.home"], ["version", "about.version"], ["terms", "about.terms"], ["privacy", "about.privacy"]],
       profile: [["edit profile", "profile.edit"], ["picture", "profile.photo"]],
       account: [["information", "account.info"], ["email", "account.info"], ["session", "account.security"], ["password", "account.password"]],
       privacy: [["block", "privacy.blocked"]],
@@ -1011,7 +1013,8 @@
     box.innerHTML = hero("help", "Help & Support", "Guides, and a way to reach the NetChat team.") + navCard([
       ["help.center", "menu_book", "Help Center", "Searchable guides"],
       ["help.contact", "support_agent", "Contact NetChat Support", "Ask a question"],
-      ["help.report", "flag", "Report a Problem", "Tell us what went wrong"]
+      ["help.report", "flag", "Report a Problem", "Tell us what went wrong"],
+      ["help.mine", "inbox", "My requests", "Status and replies"]
     ]);
     bindGo(box);
   } };
@@ -1025,6 +1028,19 @@
     };
     $("#ssHelpQ", box).addEventListener("input", (e) => draw(e.target.value)); draw();
   } };
+  GUIDES.push(["Calls", "call", "Voice and video calls", "Start a call from an open chat. Allow microphone and camera access when asked. Calls need a stable internet connection."],
+    ["Communities", "diversity_3", "Communities", "Open the menu and choose Communities to browse or manage them."]);
+  views["help.mine"] = { title: "My requests", async render(box) {
+    box.innerHTML = `<p class="ss-note">Loading…</p>`;
+    try {
+      const fs = await FS();
+      const snap = await fs.getDocs(fs.query(fs.collection(db(), "supportRequests"), fs.where("uid", "==", me())));
+      const rows = await Promise.all(snap.docs.map(async (d) => ({ ...d.data(), replies: (await fs.getDocs(fs.query(fs.collection(db(), "supportRequests", d.id, "replies"), fs.where("internal", "==", false)))).docs.map((x) => x.data()) })));
+      const t = (x) => x.createdAt?.toMillis?.() || 0;
+      rows.sort((a, b) => t(b) - t(a));
+      box.innerHTML = rows.length ? `<div class="ss-card ss-list">${rows.map((r) => `<details class="ss-faq"><summary>${icon(r.kind === "problem" ? "flag" : "support_agent")}<span><b>${esc(r.subject)}</b><small>${esc(String(r.status).replace("_", " "))} · ${new Date(t(r)).toLocaleDateString()}</small></span>${icon("expand_more")}</summary><p>${esc(r.description)}</p>${r.replies.sort((a, b) => t(a) - t(b)).map((x) => `<p><b>${esc(x.authorName || "Support")}:</b> ${esc(x.body)}</p>`).join("") || "<p>No reply yet.</p>"}</details>`).join("")}</div>` : emptyState("inbox", "No requests yet", "Requests you send appear here.");
+    } catch (e) { console.error(e); box.innerHTML = emptyState("cloud_off", "Couldn't load your requests", "Check your connection and open this page again."); }
+  } };
   const CATEGORIES = [["account", "Account & sign-in"], ["messaging", "Messaging"], ["groups", "Groups"], ["privacy", "Privacy"], ["notifications", "Notifications"], ["storage", "Storage & media"], ["calls", "Calls"], ["polls", "Polls"], ["disappearing", "Disappearing messages"], ["other", "Something else"]];
   function supportForm(kind) {
     return { title: kind === "problem" ? "Report a Problem" : "Contact Support", async render(box) {
@@ -1034,7 +1050,7 @@
           <label>Category<select name="category">${CATEGORIES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></label>
           <label>Subject<input name="subject" maxlength="120" placeholder="${problem ? "What went wrong?" : "What do you need help with?"}" required></label>
           <label>${problem ? "What happened? What did you expect?" : "Description"}<textarea name="description" rows="6" maxlength="4000" placeholder="${problem ? "Steps to reproduce, what you saw, what you expected…" : "Give us the details"}" required></textarea><small class="ss-count" id="ssDescCount">0/4000</small></label>
-          <p class="ss-note">We attach your account email, app version (v${APP_VERSION}) and browser details so we can help. Don't include your password.</p>
+          <p class="ss-note">We attach your account email, app version and browser details so we can help. Don't include your password.</p>
           ${msgEl}<div class="ss-actions"><button class="ss-btn primary" type="submit">${problem ? "Submit report" : "Send request"}</button></div></form>`;
       const f = $("form", box);
       f.elements.description.addEventListener("input", () => { $("#ssDescCount", box).textContent = `${f.elements.description.value.length}/4000`; });
@@ -1050,7 +1066,7 @@
           const fs = await FS();
           const ref = await fs.addDoc(fs.collection(db(), "supportRequests"), { uid: me(), email: window.netChatAuthUser.email || "", kind, category: f.elements.category.value, subject, description, appVersion: APP_VERSION, userAgent: navigator.userAgent.slice(0, 300), status: "open", createdAt: fs.serverTimestamp() });
           try { sessionStorage.setItem("nx:lastSupport", String(Date.now())); } catch {}
-          box.innerHTML = `<div class="ss-card ss-center">${icon("check_circle")}<h3>${problem ? "Report received" : "Request sent"}</h3><p class="ss-note">Thank you. Your reference is <code>${esc(ref.id)}</code>. We'll use your account email to reply.</p><div class="ss-actions"><button class="ss-btn primary" id="ssDoneHelp">Done</button></div></div>`;
+          box.innerHTML = `<div class="ss-card ss-center">${icon("check_circle")}<h3>${problem ? "Report received" : "Request sent"}</h3><p class="ss-note">Thank you. Your reference is <code>${esc(ref.id)}</code>. Replies appear in Help & Support › My requests.</p><div class="ss-actions"><button class="ss-btn primary" id="ssDoneHelp">Done</button></div></div>`;
           $("#ssDoneHelp", box).onclick = () => toHome();
         } catch (err) { console.error(err); msg(box, err?.code === "permission-denied" ? "Your support request could not be submitted right now. Please try again later." : "Your message couldn't be sent. Check your connection and try again.", "err"); btn.disabled = false; btn.textContent = problem ? "Submit report" : "Send request"; }
       });
@@ -1062,47 +1078,35 @@
   /* ============================================================
      9. ABOUT
      ============================================================ */
-  const OWNER = `<span class="ss-todo">[Owner to confirm]</span>`;
   views["about.home"] = { title: "About NetChat", async render(box) {
-    box.innerHTML = `<div class="ss-about-hero"><div class="ss-logo">N</div><h2>NetChat</h2><p class="ss-ver">Version ${APP_VERSION}</p></div>
+    box.innerHTML = `<div class="ss-about-hero"><div class="ss-logo">N</div><h2>NetChat</h2></div>
       <div class="ss-card"><p>NetChat is a modern messaging app for private chats, groups and communities — with photos, files, voice notes, polls, calls, statuses and an AI assistant (Vera), built to feel fast and personal.</p>
       <p class="ss-note">Our mission: make it easy and safe for people to stay connected, with privacy controls that are actually enforced. Messages are protected in transit and by access rules, but NetChat does not currently offer end-to-end encryption.</p></div>
       <div class="ss-card"><p><b>Support:</b> open Settings › Help &amp; Support to contact the team.</p><p class="ss-note">© ${new Date().getFullYear()} NetChat. All rights reserved.</p></div>` + navCard([
-        ["about.version", "deployed_code", "Version & build", `v${APP_VERSION}`],
+        ["about.version", "deployed_code", "Version & build", "Installed and latest"],
         ["about.terms", "gavel", "Terms of Service", "The rules for using NetChat"],
         ["about.privacy", "shield", "Privacy Policy", "How your data is handled"]
       ]);
     bindGo(box);
   } };
   views["about.version"] = { title: "Version", async render(box) {
-    box.innerHTML = `<div class="ss-card ss-list"><div class="ss-row"><span><b>NetChat</b></span><span class="ss-val">v${APP_VERSION}</span></div><div class="ss-row"><span><b>Build date</b></span><span class="ss-val">${BUILD_DATE}</span></div><div class="ss-row"><span><b>Platform</b></span><span class="ss-val">${esc(deviceInfo())}</span></div></div>
-      <p class="ss-note">The version number is defined once, in <code>settings-suite.js</code> (<code>APP_VERSION</code>), and shown everywhere in the app.</p>`;
+    const installed = APP_VERSION === "web" ? "Web app" : APP_VERSION === "unknown" ? "Not reported by this build" : "v" + APP_VERSION;
+    box.innerHTML = `<div class="ss-card ss-list"><div class="ss-row"><span><b>Installed</b></span><span class="ss-val">${installed}</span></div><div class="ss-row"><span><b>Latest Android release</b></span><span class="ss-val" id="vLatest">Checking…</span></div></div><p class="ss-note" id="vNote"></p>`;
+    try {
+      const res = await fetch("https://api.github.com/repos/Netvera001/NetChat-/releases/latest", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      const latest = String((await res.json()).tag_name).replace(/^v/i, "");
+      if (!/^\d+(\.\d+)*$/.test(latest)) throw new Error("bad tag");
+      $("#vLatest", box).textContent = "v" + latest;
+      const known = /^\d/.test(APP_VERSION), newer = known && latest.localeCompare(APP_VERSION, undefined, { numeric: true }) > 0;
+      $("#vNote", box).innerHTML = known && !newer ? "You're up to date." : `${newer ? "An update is available. " : ""}<a href="https://github.com/Netvera001/NetChat-/releases/latest/download/NetChat.apk" target="_blank" rel="noopener">Download the latest APK</a>`;
+    } catch { $("#vLatest", box).textContent = "Unavailable"; $("#vNote", box).textContent = "Couldn't check for updates. Try again when you're online."; }
   } };
-  const legal = (title, updated, sections) => `<div class="ss-doc"><p class="ss-note">Last updated ${updated}</p>${sections.map(([h, p]) => `<h4>${h}</h4>${p.map((x) => `<p>${x}</p>`).join("")}`).join("")}</div>`;
   views["about.terms"] = { title: "Terms of Service", async render(box) {
-    box.innerHTML = `<div class="ss-card">${legal("Terms", BUILD_DATE, [
-      ["1. Using NetChat", ["By creating an account or using NetChat you agree to these terms. You must provide accurate registration details and verify your email address. NetChat is operated by " + OWNER + "."]],
-      ["2. Your account", ["You are responsible for your password and for activity on your account. Tell us promptly if you think it has been accessed without permission. You may only use one account per person unless we agree otherwise."]],
-      ["3. Acceptable use", ["Don't use NetChat to harass or threaten others, send spam or malware, share illegal content, impersonate people, or try to access other people's accounts or data. Don't attempt to bypass blocking, privacy or security controls."]],
-      ["4. Your content", ["You keep ownership of what you send. You give NetChat the permission needed to store, transmit and display it to the people you send it to. You are responsible for having the right to share what you upload."]],
-      ["5. Disappearing messages and deletion", ["Messages with a timer are hidden in the app once they expire and are removed from our database by an automatic Firestore time-to-live policy, which can take up to a day or more after expiry. Backups and copies that recipients made before expiry are outside our control."]],
-      ["6. Enforcement", ["We may remove content or suspend accounts that break these terms or the law. " + OWNER + " — describe the appeals process."]],
-      ["7. Service and liability", ["NetChat is provided “as is”. To the extent allowed by law we are not liable for indirect losses or for service interruptions. " + OWNER + " — governing law and jurisdiction."]],
-      ["8. Changes and contact", ["We may update these terms and will show the new date here. Contact: use Help & Support in the app, or " + OWNER + " — a legal contact address."]]
-    ])}</div><p class="ss-note">This page is a starting point written from how NetChat works. It is not legal advice; have it reviewed before publishing. Items marked <span class="ss-todo">[Owner to confirm]</span> need your input.</p>`;
+    box.innerHTML = `<iframe src="./terms.html" title="Terms of Service" style="width:100%;height:75vh;border:0;border-radius:16px;background:#0b0f17"></iframe>`;
   } };
   views["about.privacy"] = { title: "Privacy Policy", async render(box) {
-    box.innerHTML = `<div class="ss-card">${legal("Privacy", BUILD_DATE, [
-      ["Who we are", ["NetChat is operated by " + OWNER + ". Questions: use Help & Support in the app or " + OWNER + " — a privacy contact address."]],
-      ["What we collect", ["<b>Account:</b> email address, name, NetChat ID, profile photo, about text and signature, and when you joined and last signed in (handled by Firebase Authentication).", "<b>Chats:</b> messages, reactions, stars, polls, attachments you send (file contents are stored with our media provider, Cloudinary; their details are stored with the message), contacts, groups, and block lists.", "<b>Activity:</b> online/last-seen status, typing status and read/delivered status (subject to your privacy settings), and call signalling data.", "<b>Settings:</b> your preferences (theme, notifications, storage and privacy choices).", "<b>Support:</b> the subject, description, category, app version, browser details and email you include when contacting us.", "<b>Vera AI:</b> if you use Vera, what you send to Vera (including attachments you choose) is processed by Google's Gemini service to produce a reply."]],
-      ["How it's used", ["To deliver your messages and calls, show your profile to the people you choose, apply your privacy settings, keep the service secure, answer support requests and improve reliability. We don't sell your personal information " + OWNER + " — confirm this statement is true for your business."]],
-      ["Who can see what", ["People you chat with can see your name, NetChat ID, about and signature. Your profile photo and last seen follow your Privacy settings (Everyone / Contacts / Nobody) and are applied by the app. Read receipts and typing indicators are only sent when enabled. Group invitations are enforced by our server rules according to your setting. Blocked people can't message you."]],
-      ["Service providers", ["Google Firebase (authentication, database, hosting, functions), Cloudinary (media storage), Google Gemini (Vera), and " + OWNER + " — any hosting or analytics providers you use (e.g. Netlify, GitHub Pages)."]],
-      ["Retention and deletion", ["Messages with a disappearing timer are hidden once they expire and are removed by an automatic Firestore time-to-live policy (this can take a day or more after expiry). You can delete attachments you sent from Settings › Storage & Data, and export your chat data from Settings › Chats. Other data is kept while your account exists. " + OWNER + " — retention periods, support-request retention and the process for deleting an account."]],
-      ["Your choices", ["You can edit your profile, change privacy and notification settings, block people, export your chats and sign out of all devices from Settings."]],
-      ["Children and location", [OWNER + " — minimum age, children's policy, and where data is stored/processed."]],
-      ["Changes", ["We'll update the date above when this policy changes."]]
-    ])}</div><p class="ss-note">Written from the data practices implemented in this app. It is not legal advice; items marked <span class="ss-todo">[Owner to confirm]</span> need your confirmation before you publish it.</p>`;
+    box.innerHTML = `<iframe src="./privacy.html" title="Privacy Policy" style="width:100%;height:75vh;border:0;border-radius:16px;background:#0b0f17"></iframe>`;
   } };
 
   /* ============================================================
