@@ -33,7 +33,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:label="NetChat"
+        android:label="NetChat.com"
         android:icon="@drawable/netchat_icon"
         android:roundIcon="@drawable/netchat_icon"
         android:theme="@style/AppTheme">
