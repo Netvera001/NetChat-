@@ -3,315 +3,94 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get NetChat for Android</title>
-<meta name="description" content="Download NetChat for Android. Free chat, calls, status and groups.">
-<meta name="theme-color" content="#071019">
+<title>Download NetChat for Android</title>
+<meta name="description" content="Download NetChat for Android. Free chats, calls, status and groups.">
+<meta name="theme-color" content="#071923">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --bg: #071019; --card: #0E1B28; --card2: #122336; --line: #1B3148;
-    --text: #EAF2FA; --muted: #9DB2C7; --cyan: #00D9FF; --cyan-d: #00A9C7; --ink: #04222B; --warn: #FFC86B;
-  }
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text); line-height: 1.55;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background-image: radial-gradient(520px 320px at 85% -60px, rgba(0,217,255,.20), transparent 70%),
-                      radial-gradient(420px 300px at -10% 140px, rgba(0,120,255,.14), transparent 70%);
-    background-repeat: no-repeat;
-  }
-  main { max-width: 520px; margin: 0 auto; padding: 28px 16px 56px; }
-
-  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
-  .brand svg { width: 52px; height: 52px; flex: none; border-radius: 14px; }
-  .brand b { font-size: 22px; letter-spacing: .2px; }
-  .brand span { display: block; font-size: 13px; color: var(--muted); }
-
-  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; letter-spacing: -.3px; }
-  .lead { margin: 0 0 22px; color: var(--muted); font-size: 16px; }
-
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; }
-  .chips li { list-style: none; font-size: 13px; padding: 6px 11px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: #CFE0F0; }
-  .chips { padding: 0; }
-
-  .getbox { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; }
-  button.btn, a.btn {
-    display: block; width: 100%; border: 0; cursor: pointer; text-align: center; text-decoration: none;
-    font-family: inherit; font-weight: 700; font-size: 18px; line-height: 1.2; color: var(--ink);
-    background: linear-gradient(180deg, #2BE4FF, var(--cyan)); padding: 16px; border-radius: 14px;
-    box-shadow: 0 6px 18px rgba(0,217,255,.25);
-  }
-  button.btn:active, a.btn:active { transform: translateY(1px); }
-  button.btn[disabled] { opacity: .8; cursor: default; box-shadow: none; }
-  a.btn.alt { background: var(--card2); color: var(--cyan); box-shadow: none; border: 1px solid var(--line); font-size: 16px; font-weight: 700; padding: 14px; margin-top: 10px; }
-  .bar { display: none; height: 10px; background: #0A1622; border-radius: 99px; overflow: hidden; margin-top: 14px; border: 1px solid var(--line); }
-  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan-d), var(--cyan)); border-radius: 99px; transition: width .15s linear; }
-  .status:empty { display: none; }
-  .status { margin-top: 10px; text-align: center; color: #C5D6E8; font-size: 15px; }
-  .done { display: none; margin-top: 6px; }
-  .small { font-size: 13px; color: var(--muted); margin: 8px 0 0; text-align: center; }
-  .meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--muted); }
-
-  .meta { flex-wrap: wrap; justify-content: center; column-gap: 16px; }
-  .notice { margin: 0 0 12px; text-align: center; color: var(--cyan); font-size: 15px; }
-  .meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  [hidden] { display: none !important; }
-  .news { margin: 0; padding: 14px 16px 14px 34px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: #C5D6E8; overflow-wrap: anywhere; }
-
-  h2 { font-size: 20px; margin: 34px 0 12px; letter-spacing: -.2px; }
-  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; counter-reset: s; }
-  ol.steps li { counter-increment: s; position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 14px 14px 58px; }
-  ol.steps li::before {
-    content: counter(s); position: absolute; left: 14px; top: 14px; width: 32px; height: 32px; border-radius: 50%;
-    background: rgba(0,217,255,.14); color: var(--cyan); font-weight: 800; display: grid; place-items: center;
-  }
-  ol.steps b { color: #fff; }
-  ol.steps small { display: block; color: var(--muted); font-size: 14px; margin-top: 2px; }
-
-  .help { background: linear-gradient(180deg, #1A1A12, #15150F); border: 1px solid #4A3F1B; border-radius: 18px; padding: 16px; }
-  .help h3 { margin: 0 0 4px; font-size: 17px; color: var(--warn); }
-  .help p { margin: 0 0 10px; color: #E6D9B5; font-size: 15px; }
-  .help ol { margin: 0; padding-left: 20px; color: #F1E8CC; }
-  .help li { margin-bottom: 7px; }
-
-  details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; margin-bottom: 8px; }
-  summary { cursor: pointer; padding: 13px 0; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 10px; }
-  summary::-webkit-details-marker { display: none; }
-  summary::after { content: "+"; color: var(--cyan); font-weight: 800; }
-  details[open] summary::after { content: "–"; }
-  details p { margin: 0 0 13px; color: #C5D6E8; font-size: 15px; }
-
-  a.link { color: var(--cyan); }
-  footer { margin-top: 30px; text-align: center; color: var(--muted); font-size: 13px; }
-  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+:root{color-scheme:light dark;--bg:#f3f8fa;--surface:#fff;--text:#071923;--muted:#52666f;--line:#d8e5ea;--link:#006f85}
+@media(prefers-color-scheme:dark){:root{--bg:#071923;--surface:#0f2835;--text:#edf7fa;--muted:#9db6c0;--line:#1d3c4b;--link:#55e4ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Plus Jakarta Sans",system-ui,sans-serif}
+.wrap{max-width:560px;margin:auto;padding:0 20px}
+header{background:#071923;color:#fff;padding:24px 0 40px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;margin-bottom:36px}
+.brand svg{width:40px;height:40px;border-radius:11px}
+h1{font-size:clamp(32px,9vw,46px);line-height:1.1;letter-spacing:-.03em;margin:0 0 12px}
+header p{color:#b9d0d9;margin:0 0 24px}
+.btn{display:block;text-align:center;text-decoration:none;font-weight:800;font-size:18px;padding:17px;border-radius:14px;background:#00d9ff;color:#04222b}
+.btn.alt{background:transparent;color:#fff;border:1px solid #31596b;margin-top:10px;font-size:16px;padding:13px}
+header .meta{font-size:14px;text-align:center;margin:12px 0 0}
+[hidden]{display:none!important}
+h2{font-size:20px;margin:40px 0 16px}
+.thread{display:grid;gap:10px;padding:0;margin:0;list-style:none}
+.thread li{background:var(--surface);border:1px solid var(--line);border-radius:18px 18px 18px 4px;padding:14px 18px;max-width:92%}
+.thread b{display:block}
+.thread span,.muted{color:var(--muted);font-size:14px}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:600;padding:15px 0}
+details p{margin:0 0 15px;color:var(--muted)}
+a{color:var(--link)}
+:focus-visible{outline:3px solid #00a9c7;outline-offset:3px}
+footer{padding:36px 0;font-size:14px;color:var(--muted)}
 </style>
 </head>
 <body>
-<main>
-
-  <div class="brand">
-    <svg viewBox="0 0 512 512" role="img" aria-label="NetChat logo">
-      <rect width="512" height="512" fill="#071923"/>
-      <path d="M256 92c-96 0-164 56-164 132 0 44 22 80 58 104l-18 72 76-42c16 4 32 6 48 6 96 0 164-56 164-140S352 92 256 92z" fill="#00D9FF"/>
-      <path d="M200 296V176h26l62 78V176h26v120h-26l-62-78v78z" fill="#071923"/>
-    </svg>
-    <div><b>NetChat</b><span>Chat. Call. Share.</span></div>
-  </div>
-
-  <h1 id="title">Get NetChat on your Android phone</h1>
-  <p class="lead">Free messaging with chats, groups, calls, status and channels. It takes about a minute to install.</p>
-
-  <ul class="chips">
-    <li>Free</li><li>No ads</li><li>Android</li><li id="chipSize">Small download</li>
-  </ul>
-
-  <section class="getbox" aria-label="Download">
-    <p class="notice" id="notice" role="status" hidden></p>
-    <button class="btn" id="dl" type="button">Download NetChat</button>
-    <div class="bar" id="bar"><i id="fill"></i></div>
-    <div class="meter" id="meter" hidden><span id="pct">0%</span><span id="bytes"></span></div>
-    <div class="status" id="status" aria-live="polite"></div>
-    <div class="meta" id="meta"><span id="ver">Latest version</span><span id="date"></span><span id="size"></span></div>
-
-    <div class="done" id="done">
-      <a class="btn alt" href="#" id="again">Download NetChat again</a>
-      <a class="btn alt" id="open" href="intent://#Intent;package=netvera.com.netchat;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=https%3A%2F%2Fnetvera001.github.io%2FNetChat-%2Fdownload.html%23notinstalled;end">Open NetChat</a>
-      <p class="small">"Open NetChat" works only after NetChat is installed.</p>
-    </div>
-    <noscript><p class="small">
-      
-<a class="link" href="https://github.com/Netvera001/NetChat-/releases/latest/download/NetChat.apk">Download NetChat.apk</a>
-      
-      </p></noscript>
-  </section>
-
-  <section id="newsBox" hidden>
-    <h2>What’s New</h2>
-    <ul class="news" id="news"></ul>
-  </section>
-
-  <h2>How to Install</h2>
-  <ol class="steps">
-    <li><b>Download NetChat.apk.</b><small>Tap the button above. If Chrome says the file might be harmful, choose <b>Download anyway</b>.</small></li>
-    <li><b>Open Google Chrome.</b></li>
-    <li><b>Tap the three-dot menu (⋮).</b></li>
-    <li><b>Select Downloads.</b></li>
-    <li><b>Find NetChat.apk.</b></li>
-    <li><b>Tap the APK to install or update NetChat.</b><small>You can also tap it straight from Chrome’s download notification.</small></li>
-    <li><b>Follow any Android security prompt.</b><small>If asked for permission to install unknown apps, tap <b>Settings</b>, allow it for Chrome, then go back.</small></li>
+<header><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" fill="#0f2835"/><path d="M256 92c-96 0-164 56-164 132 0 44 22 80 58 104l-18 72 76-42c16 4 32 6 48 6 96 0 164-56 164-140S352 92 256 92z" fill="#00D9FF"/><path d="M200 296V176h26l62 78V176h26v120h-26l-62-78v78z" fill="#071923"/></svg>NetChat</div>
+  <h1 id="title">Your chats and calls, in one app</h1>
+  <p id="lead">Free messaging, groups, calls and status for Android.</p>
+  <a class="btn" id="dl" href="https://github.com/Netvera001/NetChat-/releases/latest/download/NetChat.apk">Download NetChat</a>
+  <a class="btn alt" id="chrome" hidden>Open this page in Chrome</a>
+  <a class="btn alt" id="open" hidden href="intent://#Intent;package=netvera.com.netchat;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=https%3A%2F%2Fnetvera001.github.io%2FNetChat-%2Fdownload.html%23notinstalled;end">Open NetChat</a>
+  <p class="meta" id="meta" role="status"></p>
+</div></header>
+<main class="wrap">
+  <h2>Install in three taps</h2>
+  <ol class="thread">
+    <li><b>1. Download</b><span>Tap the button above. If asked about the file type, choose Download anyway.</span></li>
+    <li><b>2. Open</b><span>When the download finishes, tap Open in the browser’s message.</span></li>
+    <li><b>3. Install</b><span>Tap Install. The first time, Android may ask you to allow installs from your browser.</span></li>
   </ol>
-
-  <h2>Not Installing?</h2>
-  <div class="help">
-    <h3>If it says “App not installed”</h3>
-    <p>Try these in order. To update, install over your current app; you don’t need to uninstall it first.</p>
-    <ol>
-      <li>Open Chrome, tap <b>⋮</b>, then <b>Downloads</b>, and tap <b>NetChat.apk</b> there.</li>
-      <li>Make sure your phone has at least 200 MB of free space.</li>
-      <li>Delete the old downloaded file, download NetChat again, and retry.</li>
-      <li>Still stuck? Email us before uninstalling, because uninstalling clears data kept only on this phone.</li>
-    </ol>
-  </div>
-
-  <h2>Questions</h2>
-  <details>
-    <summary>Why does my phone warn me?</summary>
-    <p>Android shows this warning for any app that did not come from the Play Store. NetChat is not on the Play Store yet, so you see it. Only install apps from sources you trust.</p>
-  </details>
-  <details>
-    <summary>Will I lose my chats if I reinstall?</summary>
-    <p>No. Your account and chats are saved online. Log in again and they come back.</p>
-  </details>
-  <details>
-    <summary>How do I update NetChat?</summary>
-    <p>The NetChat screens update by themselves when you open the app. When a new app version is released, NetChat asks you to update. Install it over your current app.</p>
-  </details>
-  <details>
-    <summary>I have an iPhone</summary>
-    <p>You cannot install this file on an iPhone. Open <a class="link" href="https://netvera001.github.io/NetChat-/index.html">NetChat in your browser</a>, then tap <b>Share</b> and <b>Add to Home Screen</b>.</p>
-  </details>
-  <details>
-    <summary>Is my information safe?</summary>
-    <p>Read how NetChat uses your information in the <a class="link" href="privacy.html">privacy policy</a>.</p>
-  </details>
-
-  <footer>NetChat &middot; Questions? <a class="link" href="mailto:myappmypride@gmail.com">myappmypride@gmail.com</a></footer>
+  <section id="newsBox" hidden><h2>What’s new</h2><ul id="news"></ul></section>
+  <h2>Help</h2>
+  <details><summary>I don’t see the Open button</summary><p>Open your Downloads folder and tap NetChat.apk.</p></details>
+  <details><summary>It says “App not installed”</summary><p>Free some storage, delete the old APK and download it again. Don’t uninstall an existing NetChat first, because data kept only on that phone would be lost.</p></details>
+  <details><summary>Why does my phone warn me?</summary><p>Android warns about apps installed from outside an app store. Only continue if you got this page from a source you trust.</p></details>
+  <details><summary>I have an iPhone</summary><p>Open <a href="index.html">NetChat in your browser</a>, then tap Share and Add to Home Screen.</p></details>
+  <footer><a href="privacy.html">Privacy policy</a><br>Questions? <a href="mailto:myappmypride@gmail.com">myappmypride@gmail.com</a></footer>
 </main>
-
 <script>
-(function () {
-  var URL_APK = "https://github.com/Netvera001/NetChat-/releases/latest/download/NetChat.apk";
-  var API = "https://api.github.com/repos/Netvera001/NetChat-/releases/latest";
-  function $(id) { return document.getElementById(id); }
-  var dl = $("dl"), bar = $("bar"), fill = $("fill"), statusEl = $("status"), done = $("done"), again = $("again");
-  var size = 0, blobUrl = null, busy = false, timer = null, label = "Download NetChat", lastAgain = 0;
-
-  function mb(n) { return (n / 1048576).toFixed(2) + " MB"; }
-  function parse(v) {
-    var m = /^\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$/i.exec(v || "");
-    return m && { n: [+m[1], +(m[2] || 0), +(m[3] || 0)], pre: m[4] || "" };
-  }
-  function compare(a, b) {
-    for (var i = 0; i < 3; i++) if (a.n[i] !== b.n[i]) return a.n[i] > b.n[i] ? 1 : -1;
-    if (a.pre === b.pre) return 0;
-    if (!a.pre) return 1;
-    if (!b.pre) return -1;
-    return a.pre.localeCompare(b.pre, "en", { numeric: true }) > 0 ? 1 : -1;
-  }
-  function whatsNew(body) {
-    return String(body || "").split(/\r?\n/).filter(function (l) { return !/^\s*#|full changelog|new contributors|<!--/i.test(l); })
-      .map(function (l) {
-        return l.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+by @\S+.*$/, "").replace(/https?:\/\/\S+/g, "")
-          .replace(/^\s*([-*+]|\d+\.)\s+/, "").replace(/[*_`]/g, "").trim();
-      }).filter(Boolean).slice(0, 4).map(function (l) { return l.length > 140 ? l.slice(0, 137) + "…" : l; });
-  }
-
-  fetch(API, { cache: "no-cache" }).then(function (r) {
-    if (!r.ok) throw new Error("http " + r.status);
-    return r.json();
-  }).then(function (rel) {
-    var apks = (rel.assets || []).filter(function (a) { return /\.apk$/i.test(a.name); });
-    var apk = apks.filter(function (a) { return a.name === "NetChat.apk"; })[0] || apks[0];
-    var tag = String(rel.tag_name || "").replace(/^v/i, ""), latest = parse(tag);
-    if (tag) $("ver").textContent = "Version " + tag;
-    if (rel.published_at) $("date").textContent = new Date(rel.published_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    if (apk) { size = apk.size; $("size").textContent = $("chipSize").textContent = mb(size); }
-    var lines = whatsNew(rel.body);
-    lines.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; $("news").appendChild(li); });
-    $("newsBox").hidden = !lines.length;
-    var mine = parse(new URLSearchParams(location.search).get("v"));
-    if (!mine || !latest) return;
-    var c = compare(latest, mine);
-    if (c > 0) {
-      label = "Update to NetChat v" + tag;
-      if (!busy) dl.textContent = label;
-      $("title").textContent = "Update NetChat";
-      $("notice").textContent = "A new version is available. Install it over your current app.";
-      $("notice").hidden = false;
-    } else if (c === 0) {
-      $("notice").textContent = "You have the latest version.";
-      $("notice").hidden = false;
+(function(){
+  var $=function(id){return document.getElementById(id)},ua=navigator.userAgent;
+  var android=/Android/i.test(ua);
+  if(android){
+    $("open").hidden=false;
+    // Chat apps' built-in browsers often cannot download files.
+    if(/; wv\)|FBAN|FBAV|Instagram|Line\//i.test(ua)){
+      $("chrome").hidden=false;
+      $("chrome").href="intent://"+location.host+location.pathname+location.search+"#Intent;scheme=https;package=com.android.chrome;end";
     }
-  }).catch(function () { $("ver").textContent = "Latest version"; $("chipSize").textContent = "Android APK"; });
-
-  function progress(p, text) {
-    bar.style.display = "block"; fill.style.width = p + "%";
-    $("meter").hidden = false; $("pct").textContent = p + "%"; $("bytes").textContent = text;
+  }else if(/iPhone|iPad|iPod/i.test(ua)){
+    $("dl").href="index.html";$("dl").textContent="Use NetChat in your browser";
+  }else{
+    $("lead").textContent="Download the Android app here, then copy it to your phone to install.";
   }
-  function finish(message) {
-    busy = false; dl.disabled = false; dl.textContent = label;
-    statusEl.textContent = message; done.style.display = "block";
-  }
-  function save() {
-    var a = document.createElement("a");
-    a.href = blobUrl; a.download = "NetChat.apk";
-    document.body.appendChild(a); a.click(); a.remove();
-  }
-  function native() {
-    window.location.assign(URL_APK);
-    var p = 0;
-    clearInterval(timer);
-    statusEl.textContent = "Chrome is downloading NetChat.apk. This meter is simulated; check Chrome’s notification for real progress.";
-    done.style.display = "block";
-    timer = setInterval(function () {
-      p = Math.min(100, p + 4);
-      progress(p, "Estimated" + (size ? " · " + mb(size * p / 100) + " / " + mb(size) : ""));
-      if (p === 100) { clearInterval(timer); finish("Check Chrome’s Downloads. Install NetChat.apk once Chrome shows it has finished."); }
-    }, 300);
-  }
-  function stream() {
-    var ctl = window.AbortController ? new AbortController() : null, idle, settled = false;
-    return new Promise(function (resolve, reject) {
-      function arm() { clearTimeout(idle); idle = setTimeout(function () { if (ctl) ctl.abort(); fail(new Error("timeout")); }, 8000); }
-      function fail(e) { if (!settled) { settled = true; clearTimeout(idle); reject(e); } }
-      arm();
-      fetch(URL_APK, { cache: "no-cache", signal: ctl ? ctl.signal : undefined }).then(function (res) {
-        if (!res.ok || !res.body || !res.body.getReader) throw new Error("no stream");
-        var total = size || +res.headers.get("content-length") || 0, reader = res.body.getReader(), chunks = [], got = 0;
-        function pump() {
-          return reader.read().then(function (r) {
-            if (settled) return;
-            if (r.done) {
-              if (!got || (total && got !== total)) throw new Error("incomplete");
-              settled = true; clearTimeout(idle);
-              return resolve(new Blob(chunks, { type: "application/vnd.android.package-archive" }));
-            }
-            arm(); chunks.push(r.value); got += r.value.length;
-            progress(total ? Math.min(100, Math.floor(got * 100 / total)) : 0, mb(got) + (total ? " / " + mb(total) : ""));
-            return pump();
-          });
-        }
-        return pump();
-      }).catch(fail);
-    });
-  }
-
-  dl.addEventListener("click", function () {
-    if (busy) return;
-    busy = true; dl.disabled = true; dl.textContent = "Downloading…"; done.style.display = "none";
-    progress(0, size ? "0.00 MB / " + mb(size) : ""); statusEl.textContent = "Starting…";
-    if (!window.fetch || !window.Promise) return native();
-    stream().then(function (blob) {
-      blobUrl = URL.createObjectURL(blob); save();
-      progress(100, mb(blob.size) + " / " + mb(blob.size));
-      finish("Open Chrome’s Downloads and tap NetChat.apk to install.");
-    }).catch(native);
-  });
-  again.href = URL_APK;
-  again.addEventListener("click", function (e) {
-    e.preventDefault();
-    if (busy || Date.now() - lastAgain < 3000) return;
-    lastAgain = Date.now();
-    if (blobUrl) save(); else window.location.assign(URL_APK);
-  });
-  function notInstalled() {
-    if (location.hash !== "#notinstalled") return;
-    done.style.display = "block";
-    statusEl.textContent = "NetChat may not be installed. Download it, then tap NetChat.apk in Chrome’s Downloads to install.";
-    history.replaceState(null, "", location.pathname + location.search);
-  }
-  window.addEventListener("hashchange", notInstalled);
-  notInstalled();
+  function num(v){var m=/^\s*v?(\d+)\.(\d+)\.(\d+)/i.exec(v||"");return m&&(+m[1]*1e10+ +m[2]*1e5+ +m[3])}
+  fetch("https://api.github.com/repos/Netvera001/NetChat-/releases/latest").then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(rel){
+    var tag=String(rel.tag_name||"").replace(/^v/i,"");
+    var apk=(rel.assets||[]).filter(function(a){return a.name==="NetChat.apk"})[0];
+    var text="Version "+tag+(apk?", "+(apk.size/1048576).toFixed(1)+" MB":"");
+    var mine=num(new URLSearchParams(location.search).get("v")),latest=num(tag);
+    if(mine&&latest){
+      if(latest>mine){$("title").textContent="Update NetChat";$("dl").textContent="Update to version "+tag;text+=". Install over your current app."}
+      else text="You have the latest version.";
+    }
+    $("meta").textContent=text;
+    String(rel.body||"").split(/\r?\n/).map(function(l){return l.replace(/^\s*[-*]\s+/,"").replace(/[*_`#]|https?:\/\/\S+/g,"").trim()})
+      .filter(function(l){return l&&!/full changelog/i.test(l)}).slice(0,4).forEach(function(l){var li=document.createElement("li");li.textContent=l;$("news").appendChild(li);$("newsBox").hidden=false});
+  }).catch(function(){});
+  if(location.hash==="#notinstalled")$("meta").textContent="NetChat isn’t installed yet. Tap Download first.";
 })();
 </script>
 </body>
