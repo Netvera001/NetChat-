@@ -275,6 +275,7 @@ class UpdateChecker(
                 return
             }
             val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
+            UpdateBadgeKeeper.save(activity)
             activity.startActivity(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
