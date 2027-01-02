@@ -19,10 +19,14 @@
   // The sheet is full height and slides with translateY, which stays smooth while the finger moves.
   function heights() {
     const vh = window.visualViewport?.height || window.innerHeight, small = Math.max(270, Math.min(vh * .56, 480));
-    return { compact: small, mid: Math.max(small, vh * .68), full: vh };
+    // The tallest the sheet may go: just under the chat header, so the contact stays visible.
+    const header = document.querySelector('.chat-header')?.getBoundingClientRect();
+    const top = header && header.height ? Math.max(0, header.bottom - (window.visualViewport?.offsetTop || 0)) + 4 : 0;
+    const full = Math.max(small, vh - top);
+    return { vh, compact: small, mid: Math.min(full, Math.max(small, vh * .68)), full };
   }
   function place(h, animate) {
-    const ease = animate ? 'transform .42s cubic-bezier(.22,1,.36,1)' : 'none', vh = heights().full;
+    const ease = animate ? 'transform .42s cubic-bezier(.22,1,.36,1)' : 'none', vh = heights().vh;
     panel.style.transition = ease; panel.style.transform = `translate3d(0,${vh - h}px,0)`;
     composer.style.transition = ease; composer.style.transform = `translate3d(0,${-h}px,0)`;
   }
