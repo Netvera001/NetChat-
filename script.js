@@ -2392,7 +2392,9 @@ async function sendMessagePayload(payload = {}) {
     const ownExpiry = window.netChatTakeExpiry?.() || null;
     if (filesToUpload.length || !(await getDocFromCache(conversationRef).catch(() => null))?.exists()) { // saved first, so closing the app cannot lose it
       inFlight.add(clientId);
-      await outbox.put({ id: clientId, uid: user.uid, conversationId, targetUid, isGroup, text: messageText, files: filesToUpload, extra, replyTo: replyData, ownExpiry });
+      // If this phone can't store the copy, still send now rather than failing the whole message.
+      await outbox.put({ id: clientId, uid: user.uid, conversationId, targetUid, isGroup, text: messageText, files: filesToUpload, extra, replyTo: replyData, ownExpiry })
+        .catch((error) => console.warn("Could not save for offline sending:", error));
       if (!navigator.onLine) { inFlight.delete(clientId); markWaiting(optimistic); return true; }
     }
     let conversationSnapshot = await getDocFromCache(conversationRef).catch(() => getDoc(conversationRef));
@@ -4109,6 +4111,17 @@ function addChatMedia(incoming) {
   selectedChatMedia = result.accepted;
   return result;
 }
+// Android can hand over a file that is only a temporary link to the gallery; copy its data in straight away.
+async function readPickedFiles(files) {
+  const copies = await Promise.all(files.map(async (file) => {
+    try {
+      const data = await file.arrayBuffer();
+      return data.byteLength ? new File([data], file.name, { type: file.type, lastModified: file.lastModified }) : null;
+    } catch (error) { console.warn("Could not read picked file:", error); return null; }
+  }));
+  if (copies.includes(null)) toast("A file couldn't be read. Download it to your phone, then choose it again.");
+  return copies.filter(Boolean);
+}
 window.netChatLimitMedia = (files) => validateMediaSelection([], files).accepted;
 chatImageInput?.addEventListener("click", () => { chatImageInput.value = ""; });
 chatGalleryInput?.addEventListener("click", (event) => {
@@ -4121,20 +4134,20 @@ chatGalleryInput?.addEventListener("click", (event) => {
   }
   chatGalleryInput.value = "";   // reset lazily, right before the next pick
 });
-chatImageInput?.addEventListener("change", () => {
+chatImageInput?.addEventListener("change", async () => {
   const picked = Array.from(chatImageInput.files || []);
   if (!picked.length) return;
-  addChatMedia(picked);
+  addChatMedia(await readPickedFiles(picked));
   renderChatMediaPreview();
 });
 
 
 // ===============================
 // GALLERY SELECTION
-chatGalleryInput?.addEventListener("change", () => {
+chatGalleryInput?.addEventListener("change", async () => {
   const picked = Array.from(chatGalleryInput.files || []);
   if (!picked.length) return;
-  addChatMedia(picked);
+  addChatMedia(await readPickedFiles(picked));
   renderChatMediaPreview();
 });
 
