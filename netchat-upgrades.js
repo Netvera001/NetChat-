@@ -879,7 +879,7 @@ const soundDefaults = { sent: true, received: true, typing: false, call: true };
 function soundPreferences() { try { return { ...soundDefaults, ...JSON.parse(localStorage.getItem("nx:sounds") || "{}") }; } catch { return { ...soundDefaults }; } }
 let audioContext;
 /* Vibration: real navigator.vibrate patterns, honouring Message Notifications / Group sounds. */
-function vibrateFor(kind) {
+function vibrateFor(kind, isGroup) {
   try {
     if (!navigator.vibrate) return;
     const mode = JSON.parse(localStorage.getItem("nx:vibrate") ?? '"Default"');
@@ -887,25 +887,30 @@ function vibrateFor(kind) {
     if (kind === "received") {
       if (JSON.parse(localStorage.getItem("nx:msgNotif") ?? "true") === false) return;
       const active = window.netChatGetActiveConversation?.();
-      if (active?.target?.isGroup && JSON.parse(localStorage.getItem("nx:grpNotif") ?? "true") === false) return;
+      if ((isGroup ?? active?.target?.isGroup) && JSON.parse(localStorage.getItem("nx:grpNotif") ?? "true") === false) return;
     }
     const patterns = { Default: { received: [60], call: [200, 100, 200] }, Long: { received: [250], call: [500, 200, 500, 200, 500] } };
     const pattern = (patterns[mode] || patterns.Default)[kind];
     if (pattern) navigator.vibrate(pattern);
   } catch {}
 }
-function playSound(kind) {
-  vibrateFor(kind);
+// Browsers keep audio silent until the person has touched the page, so unlock it on the first tap.
+function unlockAudio() {
+  try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); if (audioContext.state === "suspended") audioContext.resume(); } catch {}
+}
+["pointerdown", "keydown"].forEach((name) => document.addEventListener(name, unlockAudio, { capture: true }));
+function playSound(kind, isGroup) {
+  vibrateFor(kind, isGroup);
   if (!soundPreferences()[kind]) return;
   try {
     if (kind === "received" && JSON.parse(localStorage.getItem("nx:msgNotif") ?? "true") === false) return;
     const active = window.netChatGetActiveConversation?.();
-    if (kind === "received" && active?.target?.isGroup && JSON.parse(localStorage.getItem("nx:grpNotif") ?? "true") === false) return;
+    if (kind === "received" && (isGroup ?? active?.target?.isGroup) && JSON.parse(localStorage.getItem("nx:grpNotif") ?? "true") === false) return;
   } catch {}
   if (document.hidden && kind === "typing") return;
   try {
     audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioContext.state === "suspended") return;
+    if (audioContext.state === "suspended") audioContext.resume();
     const oscillator = audioContext.createOscillator(); const gain = audioContext.createGain();
     const frequencies = { sent: 620, received: 820, typing: 460, call: 740 };
     oscillator.type = kind === "call" ? "sine" : "triangle"; oscillator.frequency.value = frequencies[kind] || 600;
@@ -921,9 +926,26 @@ function openSoundSettings() {
     const input = event.target.closest('[data-group-toggle^="sound:"]'); if (!input) return;
     const next = { ...soundPreferences(), [input.dataset.groupToggle.slice(6)]: input.checked };
     localStorage.setItem("nx:sounds", JSON.stringify(next));
+    if (input.checked) { unlockAudio(); playSound(input.dataset.groupToggle.slice(6)); }   // preview the cue
   });
 }
 window.netChatOpenSoundSettings = openSoundSettings;
+// Messages arriving in chats that are not open (the open chat is handled below).
+const watchChats = setInterval(() => {
+  if (!me() || !window.netChatDB) return;
+  clearInterval(watchChats);
+  const counts = new Map();
+  let ready = false;
+  onSnapshot(query(collection(window.netChatDB, "chats"), where("participants", "array-contains", me())), (snapshot) => {
+    snapshot.docs.forEach((item) => {
+      const data = item.data(), now = Number(data.unreadCount?.[me()] || 0);
+      const muted = window.netChatIsChatMuted ? window.netChatIsChatMuted(data, me()) : (data.mutedBy || []).includes(me());
+      if (ready && now > (counts.get(item.id) || 0) && !muted && window.netChatGetActiveConversation?.()?.conversationId !== item.id) playSound("received", !!data.isGroup);
+      counts.set(item.id, now);
+    });
+    if (!snapshot.metadata.fromCache) ready = true;
+  }, (error) => console.warn("Sound listener failed:", error));
+}, 1000);
 const renderedConversationIds = new Map();
 window.addEventListener("netchat:messages-rendered", (event) => {
   if (!event.detail) return; // channels send this event too (for search highlights), with no conversation attached

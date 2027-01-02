@@ -1225,6 +1225,7 @@ function listenToTypingStatus(conversationId, otherUserId) {
   currentTypingUnsubscribe = onValue(typingRef, (snapshot) => {
     const value = snapshot.val();
     const isTyping = value === true || (value?.active === true && Date.now() - Number(value.updatedAt || 0) < 6000);
+    if (isTyping && !peerIsTyping) window.netChatPlaySound?.("typing");
     peerIsTyping = isTyping;
     paintPeerStatus();
   });
@@ -5223,18 +5224,23 @@ document.querySelectorAll("#chatDropdown .menu-item").forEach((item) => {
 async function netChatMarkAllRead() {
   try {
     const uid = window.netChatAuthUser.uid;
-    const q = query(collection(window.netChatDB, "chats"), where("participants", "array-contains", uid));
-    const snap = await getDocs(q);
-    snap.docs.forEach((chatDoc) => {
-      if ((chatDoc.data().unreadCount?.[uid] || 0) > 0) {
-        updateDoc(chatDoc.ref, { [`unreadCount.${uid}`]: 0 });
-      }
-    });
-    document.querySelectorAll("#chatList .badge").forEach((b) => b.remove());
-    toast("All chats marked as read");
+    const snap = await getDocs(query(collection(window.netChatDB, "chats"), where("participants", "array-contains", uid)));
+    const chats = snap.docs
+      .filter((d) => (d.data().unreadCount?.[uid] || 0) > 0)
+      .map((d) => updateDoc(d.ref, { [`unreadCount.${uid}`]: 0 }));
+    // The NetChat system card has its own unread count, stored outside "chats".
+    const system = netChatSystemItems
+      .filter((item) => item.read !== true)
+      .map((item) => updateDoc(doc(window.netChatDB, "systemInbox", uid, "items", item.id), { read: true }));
+    const results = await Promise.allSettled([...chats, ...system]);
+    const failed = results.filter((r) => r.status === "rejected");
+    failed.forEach((r) => console.error("Mark all read failed:", r.reason));
+    toast(!results.length ? "No unread messages"
+      : failed.length ? `${failed.length} could not be marked as read (${failed[0].reason?.code || "error"})`
+      : "All chats marked as read");
   } catch (error) {
     console.error("Mark all read failed:", error);
-    toast("Could not update chats");
+    toast(`Could not mark as read (${error?.code || "check connection"})`);
   }
 }
 window.netChatMarkAllRead = netChatMarkAllRead;
