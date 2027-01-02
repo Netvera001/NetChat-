@@ -45,26 +45,26 @@
       if (state === 'maybe') {
         if (Math.abs(dy) < 6 && Math.abs(dx) < 6) {
           const view = panel.querySelector('.clippardy-media-view');
-          if (e.cancelable && Math.abs(dy) > Math.abs(dx) && activeTab === 'gif' && (sheet !== 'full' || (dy > 0 && view.scrollTop <= 0))) e.preventDefault();
+          if (e.cancelable && Math.abs(dy) > Math.abs(dx) && activeTab !== 'emoji' && (sheet !== 'full' || (dy > 0 && view.scrollTop <= 0))) e.preventDefault();
           return;
         }
         const handle = e.target.closest('.clippardy-keyboard-grabber,.clippardy-keyboard-toolbar,.ncg-top');
         const view = panel.querySelector('.clippardy-media-view');
-        const top = activeTab === 'gif' && view && (dy < 0 ? sheet !== 'full' : view.scrollTop <= 0);
+        const top = activeTab !== 'emoji' && view && (dy < 0 ? sheet !== 'full' : view.scrollTop <= 0);
         state = Math.abs(dy) > Math.abs(dx) && (handle || top) ? 'drag' : 'scroll';
         if (state === 'scroll') return;
         panel.querySelector('.clippardy-picker-content').style.paddingBottom = '0px';   // draw everything while dragging
       }
       e.preventDefault();
       speed = (t.clientY - lastY) / Math.max(1, e.timeStamp - lastT); lastY = t.clientY; lastT = e.timeStamp;
-      const max = heights()[activeTab === 'gif' ? 'full' : 'mid'];
+      const max = heights()[activeTab !== 'emoji' ? 'full' : 'mid'];
       h = Math.max(heights().compact, Math.min(max, h0 - dy));
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (panel && state === 'drag') place(h, false); });
     }, { passive: false });
     const end = () => {
       if (state !== 'drag') { state = ''; return; }
       state = ''; cancelAnimationFrame(frame); frame = 0;
-      const levels = activeTab === 'gif' ? ['compact', 'mid', 'full'] : ['compact', 'mid'], sizes = heights();
+      const levels = activeTab !== 'emoji' ? ['compact', 'mid', 'full'] : ['compact', 'mid'], sizes = heights();
       const aim = h - speed * 180;   // a quick flick carries further
       setSheet(levels.reduce((best, l) => Math.abs(sizes[l] - aim) < Math.abs(sizes[best] - aim) ? l : best));
     };
@@ -81,6 +81,7 @@
     const vv = window.visualViewport;
     const vh = vv?.height || window.innerHeight;
     const bottomGap = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
+    if (activeTab === 'emoji' && sheet === 'full') sheet = 'mid';
     const panelHeight = heights()[sheet];
     panel.classList.toggle('ncg-mid', sheet === 'mid'); panel.classList.toggle('ncg-full', sheet === 'full');
     panel.style.maxHeight = 'none';
@@ -96,7 +97,7 @@
     composer.style.setProperty('box-shadow', 'none', 'important');
     composer.style.setProperty('backdrop-filter', 'none', 'important');
     const media = panel.querySelector('.clippardy-media-view');
-    if (media) media.style.touchAction = sheet === 'full' ? 'pan-y' : 'none';
+    if (media) media.style.touchAction = activeTab === 'emoji' || sheet === 'full' ? 'pan-x pan-y' : 'pan-x';
     panel.style.height = `${vh}px`;
     panel.style.bottom = `${bottomGap}px`;
     panel.querySelector('.clippardy-picker-content').style.paddingBottom = `${vh - panelHeight}px`;
@@ -156,13 +157,30 @@
     };
     img.onerror=()=>{URL.revokeObjectURL(url);alert('This image could not be opened.');}; img.src=url;
   }
+  async function sendText(url) {
+    const box = $('#messageInput'), draft = box?.value || '';
+    const sending = window.netChatSendMessage?.({ text: url, files: [] });
+    if (box && draft) { box.value = draft; box.dispatchEvent(new Event('input', { bubbles: true })); }
+    await sending;
+  }
+  async function sendSticker(item) {
+    const mark = url => url.split('#')[0] + '#nc-sticker';
+    close();
+    try {
+      if (item.url) return await sendText(mark(item.url));
+      const blob = await (await fetch(item.data)).blob();
+      const file = new File([blob], 'sticker.webp', { type: blob.type || 'image/webp' });
+      // offline: the normal queue keeps the picture and sends it later
+      if (!navigator.onLine) return void await window.netChatSendMessage?.({ text: '', files: [file] });
+      const { url } = await window.netChatUploadMedia(file);
+      const list = readStickers(), saved = list.find(x => x.id === item.id);
+      if (saved) { saved.url = url; try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {} }
+      await sendText(mark(url));
+    } catch (error) { console.error('Sticker not sent:', error); alert('Could not send that sticker. Check your connection and try again.'); }
+  }
   function renderStickers(){
     const host=$('.clippardy-media-view',panel); if(!host)return;
-    const items=readStickers();
-    host.innerHTML=`<div class="clippardy-media-actions"><label class="clippardy-media-action">＋ Add sticker<input class="clippardy-file-input" type="file" accept="image/*"></label><small>Saved on this device</small></div><div class="clippardy-sticker-grid">${items.map(x=>`<div class="clippardy-sticker-item"><button type="button" class="clippardy-sticker-send" data-sticker="${escapeHtml(x.id)}" aria-label="Send ${escapeHtml(x.name)}"><img src="${x.data}" alt="${escapeHtml(x.name)}"></button><button type="button" class="clippardy-sticker-delete" data-delete-sticker="${escapeHtml(x.id)}" aria-label="Delete sticker">×</button></div>`).join('')||'<p class="clippardy-empty">No personal stickers yet. Add an image to start your collection.</p>'}</div>`;
-    $('.clippardy-file-input',host)?.addEventListener('change',e=>{const f=e.target.files?.[0];if(f)saveStickerFile(f);});
-    host.querySelectorAll('[data-sticker]').forEach(b=>b.addEventListener('click',()=>{const item=readStickers().find(x=>x.id===b.dataset.sticker);if(!item)return;fetch(item.data).then(r=>r.blob()).then(blob=>{const f=new File([blob],`${item.name}.webp`,{type:'image/webp'});composerAdd([f]);}).catch(()=>alert('Could not prepare this sticker.'));}));
-    host.querySelectorAll('[data-delete-sticker]').forEach(b=>b.addEventListener('click',()=>{localStorage.setItem(STORAGE_KEY,JSON.stringify(readStickers().filter(x=>x.id!==b.dataset.deleteSticker)));renderStickers();}));
+    window.NCStickers.mount(host, { send: sendSticker, create: saveStickerFile, notice: text => { const n = document.createElement('p'); n.textContent = text; n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:20000;background:#233138;color:#fff;padding:8px 14px;border-radius:18px;font-size:13px'; document.body.appendChild(n); setTimeout(() => n.remove(), 1500); } });
   }
   function renderGifs(){
     const host=$('.clippardy-media-view',panel); if(!host)return;
@@ -213,7 +231,7 @@
     document.body.appendChild(panel);if(reacting)panel.classList.add('clippardy-reaction-mode');else{composer.classList.add('clippardy-picker-composer');$('#emojiBtn')?.setAttribute('aria-expanded','true');}layout();
     $('.clippardy-picker-close',panel).addEventListener('click',()=>{ if (activeTab === 'emoji' && !reactionPick) eraseLast(); else close(); });
     panel.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
-    $('.clippardy-picker-search-icon',panel).addEventListener('click',()=>{if(activeTab==='gif'){setSheet('full');panel.querySelector('.ncg-search input')?.focus();return;}window.NCEmoji.toggleSearch(panel);});
+    $('.clippardy-picker-search-icon',panel).addEventListener('click',()=>{if(activeTab==='gif'){setSheet('full');panel.querySelector('.ncg-search input')?.focus();return;}(activeTab==='sticker'||activeTab==='stickers'?window.NCStickers:window.NCEmoji).toggleSearch(panel);});
     outsideHandler=e=>{if(panel&&!panel.contains(e.target)&&!composer?.contains(e.target)&&!e.target.closest?.('[data-react-open]'))close();};document.addEventListener('pointerdown',outsideHandler,true);
     bindDrag();
     switchTab('emoji');

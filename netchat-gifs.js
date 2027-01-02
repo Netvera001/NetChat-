@@ -23,38 +23,56 @@
     finally { clearTimeout(timer); }
   }
   const providers = {
-    async giphy(q) {
-      const p = new URLSearchParams({ api_key: keys().giphy, limit: "24", rating: "g" });
+    async giphy(q, kind, page) {
+      const p = new URLSearchParams({ api_key: keys().giphy, limit: "24", rating: "g", offset: String(page * 24) });
       if (q) p.set("q", q);
-      const j = await getJson(`https://api.giphy.com/v1/gifs/${q ? "search" : "trending"}?${p}`);
+      const j = await getJson(`https://api.giphy.com/v1/${kind}/${q ? "search" : "trending"}?${p}`);
       return j.data.map((g) => ({ source: "giphy", title: g.title, thumb: g.images.fixed_width_small?.url || g.images.fixed_width.url,
         url: g.images.downsized?.url || g.images.original.url, sent: g.analytics?.onsent?.url }));
     },
-    async klipy(q) {
-      const p = new URLSearchParams({ per_page: "24", customer_id: userId(), content_filter: "high" });
+    async klipy(q, kind, page) {
+      const p = new URLSearchParams({ per_page: "24", page: String(page + 1), customer_id: userId(), content_filter: "high" });
       if (q) p.set("q", q);
-      const j = await getJson(`https://api.klipy.com/api/v1/${encodeURIComponent(keys().klipy)}/gifs/${q ? "search" : "trending"}?${p}`);
+      const j = await getJson(`https://api.klipy.com/api/v1/${encodeURIComponent(keys().klipy)}/${kind}/${q ? "search" : "trending"}?${p}`);
       if (!Array.isArray(j.data?.data)) throw new Error("Unexpected KLIPY reply");
       return j.data.data.map((g) => {
-        const f = g.file || g.files || {}, pick = (...s) => s.map((k) => f[k]?.gif?.url).find(Boolean);
+        const f = g.file || g.files || {}, pick = (...s) => s.map((k) => f[k]?.gif?.url || f[k]?.webp?.url || f[k]?.png?.url).find(Boolean);
         return { source: "klipy", title: g.title, thumb: pick("xs", "sm", "md"), url: pick("md", "sm", "hd") };
       }).filter((g) => g.url);
     }
   };
-  async function load(mode, q) {
+  async function load(mode, q, kind = "gifs", page = 0) {
+    if (window.netChatDB) await loadRemote();   // keys saved on the admin page
     const ready = Object.keys(providers).filter((n) => keys()[n]);
     if (!ready.length) throw new Error("Add your API keys in gif-config.js");
     let use = mode === "both" ? ready : ready.filter((n) => n === mode);
     if (!use.length) use = ready;
-    let done = await Promise.allSettled(use.map((n) => providers[n](q)));
+    let done = await Promise.allSettled(use.map((n) => providers[n](q, kind, page)));
     const others = ready.filter((n) => !use.includes(n));
-    if (done.every((d) => d.status === "rejected") && others.length) { use = others; done = await Promise.allSettled(use.map((n) => providers[n](q))); }
+    if (done.every((d) => d.status === "rejected") && others.length) { use = others; done = await Promise.allSettled(use.map((n) => providers[n](q, kind, page))); }
     done.forEach((d, i) => { if (d.status === "rejected") report(use[i], d.reason); });
     const lists = done.filter((d) => d.status === "fulfilled").map((d) => d.value);
     if (!lists.length) throw new Error("GIF search is unavailable. Check your connection and keys.");
     const items = [];
     for (let i = 0; i < Math.max(...lists.map((l) => l.length)); i++) lists.forEach((l) => l[i] && items.push(l[i]));
     return { items, failed: use.filter((_, i) => done[i].status === "rejected") };
+  }
+  // Loads the next page whenever the end of a list scrolls into view.
+  function endless(container, alive, fetchPage, draw) {
+    const end = document.createElement("div"), seen = new Set(); end.style.height = "40px";
+    let page = 1, busy = false;
+    const watch = new IntersectionObserver(async ([entry]) => {
+      if (!alive()) return watch.disconnect();
+      if (!entry.isIntersecting || busy) return;
+      busy = true;
+      try {
+        const fresh = (await fetchPage(page++)).items.filter((i) => !seen.has(i.url) && seen.add(i.url));
+        if (!alive() || !fresh.length || page > 20) watch.disconnect();
+        if (alive() && fresh.length) { container.insertBefore(draw(fresh), end); watch.unobserve(end); watch.observe(end); }
+      } catch { page--; }
+      busy = false;
+    }, { rootMargin: "0px 0px 300px 0px" });
+    container.appendChild(end); watch.observe(end);
   }
   function mount(host, addToComposer, sheet) {
     if (!document.getElementById("ncgStyle")) {
@@ -64,7 +82,7 @@
 .ncg-top,.ncg-chips{display:none}
 .ncg-mid .ncg-chips{display:flex;gap:10px;overflow-x:auto;padding:10px 16px;position:sticky;top:0;z-index:2;background:#11181d;touch-action:pan-x}
 .ncg-chips button{flex:none;padding:8px 16px;border-radius:22px;border:1px solid #36434a;background:none;color:#cbd5da;font-size:15px}
-.ncg-full .clippardy-keyboard-toolbar{display:none}
+.ncg-full:has(.ncg) .clippardy-keyboard-toolbar{display:none}
 .ncg-full .ncg-top{touch-action:none;display:block;position:sticky;top:0;z-index:2;background:#11181d;padding:6px 16px 10px}
 .ncg-search{display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;border-radius:28px;background:#000}
 .ncg-back{border:0;background:none;color:#e8eef0;font-size:24px;padding:0}
@@ -90,7 +108,7 @@
       <div class="ncg-row"><div class="ncg-seg"><button type="button">GIF</button><button type="button" data-stickers>Stickers</button></div>
       </div></div>
       <div class="ncg-chips">${["👋 Hi","😂 Haha","❤️ Love","😢 Sad","😮 Wow","🎉 Happy Birthday","🙏 Thank you","🌅 Good Morning"].map((c) => `<button type="button">${c}</button>`).join("")}</div>
-      <p data-note class="ncg-note"></p><div data-grid class="ncg-grid"></div><p class="ncg-credit">Powered by KLIPY · Powered By GIPHY</p>`;
+      <p data-note class="ncg-note"></p><div data-grid class="ncg-grid"></div><div data-more></div><p class="ncg-credit">Powered by KLIPY · Powered By GIPHY</p>`;
     host.appendChild(box);
     const input = box.querySelector('input[type="search"]'), note = box.querySelector("[data-note]"), grid = box.querySelector("[data-grid]");
     let run = 0, timer;
@@ -101,7 +119,7 @@
         const { items, failed } = await load(remote.mode || "both", input.value.trim());
         if (mine !== run) return;
         note.textContent = items.length ? "" : "No GIFs found.";
-        grid.replaceChildren(...items.map((g) => {
+        const tile = (g) => {
           const b = document.createElement("button"), img = new Image();
           b.type = "button";
           img.src = g.thumb || g.url; img.alt = g.title || "GIF"; img.loading = "lazy";
@@ -112,7 +130,13 @@
             if (g.sent) fetch(`${g.sent}&random_id=${userId()}&ts=${Date.now()}`).catch(() => {});
           };
           return b;
-        }));
+        };
+        grid.replaceChildren(...items.map(tile));
+        box.querySelector("[data-more]").replaceChildren();
+        const term = input.value.trim();
+        if (items.length) endless(box.querySelector("[data-more]"), () => mine === run && box.isConnected,
+          (page) => load(remote.mode || "both", term, "gifs", page),
+          (fresh) => { const extra = document.createElement("div"); extra.className = "ncg-grid"; extra.append(...fresh.map(tile)); return extra; });
       } catch (e) { if (mine === run) { grid.replaceChildren(); note.textContent = e.message; } }
     }
     input.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 450); };
@@ -125,13 +149,14 @@
     }; });
   }
   // A message that is only a GIPHY/KLIPY link is drawn as the GIF itself (private, group and channel).
-  const GIF_LINK = /^https:\/\/(media\d*\.giphy\.com|[\w.-]*klipy\.com)\/\S+\.(gif|webp)(\?\S*)?$/i;
+  const GIF_LINK = /^(https:\/\/(media\d*\.giphy\.com|[\w.-]*klipy\.com)\/\S+\.(gif|webp|png)(\?[^\s#]*)?(#nc-sticker)?|https:\/\/res\.cloudinary\.com\/\S+#nc-sticker)$/i;
   function decorate() {
     document.querySelectorAll(".msg-bubble > p.msg-text:not([data-gif])").forEach((p) => {
       const url = p.textContent.trim(); if (!GIF_LINK.test(url)) return;
       p.dataset.gif = "1"; p.style.display = "none";
       const img = new Image(); img.src = url; img.alt = "GIF"; img.className = "ncg-msg";
       p.before(img); p.parentElement.classList.add("ncg-bubble");
+      if (url.endsWith("#nc-sticker")) { img.alt = "Sticker"; p.parentElement.classList.add("nc-sticker"); }
     });
   }
   if (typeof document !== "undefined") {
@@ -140,8 +165,11 @@
 html body .msg-row .msg-bubble .ncg-msg{display:block;width:auto!important;height:auto!important;min-width:110px;max-width:190px!important;max-height:210px!important;object-fit:cover;border-radius:11px}
 html body .msg-row .msg-bubble.ncg-bubble>.msg-meta{position:absolute;right:8px;bottom:8px;margin:0!important;padding:3px 6px!important;border-radius:10px;background:#0009;color:#fff}
 html body .msg-row .msg-bubble.ncg-bubble>.msg-meta *{color:#fff!important}`;
+    css.textContent += `html body .msg-row .msg-bubble.ncg-bubble.nc-sticker{background:transparent!important;border:0!important;box-shadow:none!important}
+html body .msg-row .msg-bubble.nc-sticker .ncg-msg{width:150px!important;height:150px!important;max-width:150px!important;object-fit:contain}
+.msg-bubble.nc-sticker::before,.msg-bubble.nc-sticker::after{display:none!important}`;
     document.head.appendChild(css);
     new MutationObserver(decorate).observe(document.documentElement, { childList: true, subtree: true });
   }
-  window.NCGifs = { mount, load, isGif: (text) => GIF_LINK.test(text) };
+  window.NCGifs = { mount, load, endless, isGif: (text) => GIF_LINK.test(text), label: (text) => (GIF_LINK.test(text) ? (text.endsWith("#nc-sticker") ? "Sticker" : "GIF") : "") };
 })();
