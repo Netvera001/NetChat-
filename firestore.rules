@@ -2281,6 +2281,14 @@ service cloud.firestore {
     // Signed-in users can only read it; you change "version" in the Firebase console (the console is not limited by rules).
     match /appConfig/{docId} {
       allow read: if signedIn();
+      // GIF provider keys and source, set from the admin dashboard
+      allow create, update: if docId == 'gif' && adminStaff()
+        && request.resource.data.keys().hasOnly(['giphy', 'klipy', 'mode']);
+      // Last provider failure seen by an app user
+      allow create, update: if docId == 'gifHealth' && signedIn()
+        && request.resource.data.keys().hasOnly(['giphyAt', 'giphyError', 'klipyAt', 'klipyError'])
+        && request.resource.data.get('giphyError', '').size() <= 60
+        && request.resource.data.get('klipyError', '').size() <= 60;
       // Live Rooms limits, managed by the NetChat administration team
       allow create, update: if docId == 'liveRooms' && adminStaff()
         && request.resource.data.keys().hasOnly(['enabled', 'maxListeners', 'maxMinutes', 'testers'])

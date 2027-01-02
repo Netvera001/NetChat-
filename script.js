@@ -2451,7 +2451,7 @@ async function sendMessagePayload(payload = {}) {
       ...(earliestExpiryMs ? { expiresAt: new Date(earliestExpiryMs) } : {}),
       ...(ownExpiry ? { expiryKind: ownExpiry.kind, ...(ownExpiry.kind === "viewed" ? { viewTimer: ownExpiry.seconds } : {}) } : {})
     });
-    let preview = messageText || (extra.poll ? `📊 ${extra.poll.question}` : extra.location ? (extra.location.live ? "📍 Live location" : "📍 Location") : "");
+    let preview = window.NCGifs?.isGif(messageText) ? "GIF" : messageText || (extra.poll ? `📊 ${extra.poll.question}` : extra.location ? (extra.location.live ? "📍 Live location" : "📍 Location") : "");
     if (!preview && uploadedMedia.length) {
       const kind = uploadedMedia[0].resourceType;
       preview = kind === "video" ? "🎥 Video" : kind === "audio" ? "🎙 Voice note" : kind === "document" ? `📄 ${uploadedMedia[0].fileName}` : uploadedMedia.length > 1 ? `📷 ${uploadedMedia.length} photos` : "📷 Photo";

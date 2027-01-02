@@ -16,10 +16,12 @@ const NAV = [
   ["health", "monitor_heart", "System health", "health"],
   ["audit", "history", "Activity log", "audit"],
   ["live", "construction", "Maintenance", "settings"],
+  ["gifs", "gif_box", "GIF providers", "settings"],
   ["updates", "system_update", "App updates", "settings"],
   ["settings", "settings", "Settings", "settings"]
 ];
 const VIEWS = {
+  gifs: () => import("./admin-gifs.js"),
   live: () => import("./admin-live.js"),
   updates: () => import("./admin-updates.js"),
   overview: () => import("./admin-overview.js"), users: () => import("./admin-users.js"), reports: () => import("./admin-reports.js"),

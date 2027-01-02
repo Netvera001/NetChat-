@@ -14,6 +14,58 @@
     caretStart = input.selectionStart ?? input.value.length;
     caretEnd = input.selectionEnd ?? caretStart;
   }
+  let sheet = 'compact';   // compact -> mid (shortcuts) -> full (search)
+  function setSheet(level) { sheet = level; layout(); }
+  // The sheet is full height and slides with translateY, which stays smooth while the finger moves.
+  function heights() {
+    const vh = window.visualViewport?.height || window.innerHeight, small = Math.max(270, Math.min(vh * .56, 480));
+    return { compact: small, mid: Math.max(small, vh * .68), full: vh };
+  }
+  function place(h, animate) {
+    const ease = animate ? 'transform .42s cubic-bezier(.22,1,.36,1)' : 'none', vh = heights().full;
+    panel.style.transition = ease; panel.style.transform = `translate3d(0,${vh - h}px,0)`;
+    composer.style.transition = ease; composer.style.transform = `translate3d(0,${-h}px,0)`;
+  }
+  function bindDrag() {
+    let y0 = 0, x0 = 0, h0 = 0, h = 0, lastY = 0, lastT = 0, speed = 0, state = '', frame = 0;
+    panel.querySelector('.clippardy-keyboard-grabber').style.cssText = 'height:30px;flex:0 0 30px;touch-action:none';
+    panel.querySelector('.clippardy-keyboard-toolbar').style.touchAction = 'none';
+    panel.style.willChange = 'transform'; if (composer) composer.style.willChange = 'transform';
+    panel.addEventListener('touchstart', e => {
+      const t = e.touches[0]; y0 = lastY = t.clientY; x0 = t.clientX; lastT = e.timeStamp; speed = 0;
+      h0 = h = heights()[sheet]; state = 'maybe';
+    }, { passive: true });
+    panel.addEventListener('touchmove', e => {
+      if (!state || state === 'scroll') return;
+      const t = e.touches[0], dy = t.clientY - y0, dx = t.clientX - x0;
+      if (state === 'maybe') {
+        if (Math.abs(dy) < 6 && Math.abs(dx) < 6) {
+          const view = panel.querySelector('.clippardy-media-view');
+          if (e.cancelable && Math.abs(dy) > Math.abs(dx) && activeTab === 'gif' && (sheet !== 'full' || (dy > 0 && view.scrollTop <= 0))) e.preventDefault();
+          return;
+        }
+        const handle = e.target.closest('.clippardy-keyboard-grabber,.clippardy-keyboard-toolbar,.ncg-top');
+        const view = panel.querySelector('.clippardy-media-view');
+        const top = activeTab === 'gif' && view && (dy < 0 ? sheet !== 'full' : view.scrollTop <= 0);
+        state = Math.abs(dy) > Math.abs(dx) && (handle || top) ? 'drag' : 'scroll';
+        if (state === 'scroll') return;
+        panel.querySelector('.clippardy-picker-content').style.paddingBottom = '0px';   // draw everything while dragging
+      }
+      e.preventDefault();
+      speed = (t.clientY - lastY) / Math.max(1, e.timeStamp - lastT); lastY = t.clientY; lastT = e.timeStamp;
+      const max = heights()[activeTab === 'gif' ? 'full' : 'mid'];
+      h = Math.max(heights().compact, Math.min(max, h0 - dy));
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (panel && state === 'drag') place(h, false); });
+    }, { passive: false });
+    const end = () => {
+      if (state !== 'drag') { state = ''; return; }
+      state = ''; cancelAnimationFrame(frame); frame = 0;
+      const levels = activeTab === 'gif' ? ['compact', 'mid', 'full'] : ['compact', 'mid'], sizes = heights();
+      const aim = h - speed * 180;   // a quick flick carries further
+      setSheet(levels.reduce((best, l) => Math.abs(sizes[l] - aim) < Math.abs(sizes[best] - aim) ? l : best));
+    };
+    panel.addEventListener('touchend', end); panel.addEventListener('touchcancel', end);
+  }
   function layout() {
     if (!panel) return;
     if (!composer) {   // reaction mode: no composer to dock, just a bottom sheet
@@ -25,14 +77,31 @@
     const vv = window.visualViewport;
     const vh = vv?.height || window.innerHeight;
     const bottomGap = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
-    const panelHeight = Math.max(270, Math.min(vh * .56, 480));
-    panel.style.height = `${panelHeight}px`;
+    const panelHeight = heights()[sheet];
+    panel.classList.toggle('ncg-mid', sheet === 'mid'); panel.classList.toggle('ncg-full', sheet === 'full');
+    panel.style.maxHeight = 'none';
+    const typing = activeTab === 'emoji' && sheet !== 'full';
+    composer.style.setProperty('visibility', typing ? 'visible' : 'hidden', 'important');
+    composer.style.setProperty('background', '#0b141b', 'important');
+    composer.style.setProperty('left', '0', 'important');
+    composer.style.setProperty('right', '0', 'important');
+    composer.style.setProperty('padding', '8px 10px', 'important');
+    composer.style.setProperty('opacity', '1', 'important');
+    composer.style.setProperty('border', '0', 'important');
+    composer.style.setProperty('border-radius', '0', 'important');
+    composer.style.setProperty('box-shadow', 'none', 'important');
+    composer.style.setProperty('backdrop-filter', 'none', 'important');
+    const media = panel.querySelector('.clippardy-media-view');
+    if (media) media.style.touchAction = sheet === 'full' ? 'pan-y' : 'none';
+    panel.style.height = `${vh}px`;
     panel.style.bottom = `${bottomGap}px`;
+    panel.querySelector('.clippardy-picker-content').style.paddingBottom = `${vh - panelHeight}px`;
+    place(panelHeight, true);
     composer.style.setProperty('position','fixed','important');
     composer.style.setProperty('left','10px','important');
     composer.style.setProperty('right','10px','important');
     composer.style.setProperty('width','auto','important');
-    composer.style.setProperty('bottom',`${panelHeight + bottomGap + 8}px`,'important');
+    composer.style.setProperty('bottom',`${bottomGap}px`,'important');
     composer.style.setProperty('z-index','15021','important');
     composer.style.setProperty('margin','0','important');
     composer.style.setProperty('box-sizing','border-box','important');
@@ -40,7 +109,7 @@
   function close() {
     if (!panel) return;
     document.removeEventListener('pointerdown', outsideHandler, true);
-    panel.remove(); panel = null; outsideHandler = null;
+    panel.remove(); panel = null; sheet = 'compact'; outsideHandler = null;
     if (composer) {
       if (originalStyle === null) composer.removeAttribute('style');
       else composer.setAttribute('style', originalStyle);
@@ -93,25 +162,39 @@
   }
   function renderGifs(){
     const host=$('.clippardy-media-view',panel); if(!host)return;
-    host.innerHTML=`<div class="clippardy-gif-intro"><div class="clippardy-gif-icon">GIF</div><b>Send a GIF from your phone</b><p>Choose an animated GIF file from your gallery. Online GIF search needs a configured provider API key.</p><label class="clippardy-media-action">＋ Choose GIF<input class="clippardy-file-input" type="file" accept="image/gif,.gif"></label></div><div class="clippardy-gif-list">${gifFiles.map((f,i)=>`<button type="button" class="clippardy-gif-file" data-gif-index="${i}">${escapeHtml(f.name)}</button>`).join('')}</div>`;
-    $('.clippardy-file-input',host)?.addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>15*1024*1024){alert('Please choose a GIF smaller than 15 MB.');return;}gifFiles.unshift(f);renderGifs();});
-    host.querySelectorAll('[data-gif-index]').forEach(b=>b.addEventListener('click',()=>{const f=gifFiles[Number(b.dataset.gifIndex)];if(f)composerAdd([f]);}));
+    host.innerHTML='';
+    window.NCGifs?.mount(host, async url => {
+      close();
+      const box = $('#messageInput'), draft = box?.value || '';
+      const sending = window.netChatSendMessage?.({ text: url, files: [] });
+      if (box && draft) { box.value = draft; box.dispatchEvent(new Event('input', { bubbles: true })); }   // keep what was being typed
+      await sending;
+    }, { setSheet, stickers: () => { setSheet('mid'); switchTab('stickers'); } });
   }
-  async function loadEmoji(wrap){
-    wrap.innerHTML='<div class="clippardy-emoji-status"><span class="clippardy-emoji-spinner"></span><b>Loading emoji library</b><small>Loading searchable Unicode emoji catalogue…</small></div>';
-    try{
-      if(!pickerPromise) pickerPromise=import('https://cdn.jsdelivr.net/npm/emoji-picker-element@1/index.js').catch(err=>{pickerPromise=null;throw err;});
-      await pickerPromise; if(!panel?.isConnected)return;
-      const picker=document.createElement('emoji-picker'); picker.className='clippardy-native-emoji-picker'; picker.setAttribute('locale','en');
-      picker.addEventListener('emoji-click',e=>{const u=e.detail?.unicode; if(!u)return; if(reactionPick){const cb=reactionPick; close(); cb(u);} else insertEmoji(u);});
-      wrap.replaceChildren(picker);
-    }catch(err){console.error('Clippardy emoji library load failed',err);if(!panel?.isConnected)return;wrap.innerHTML='<div class="clippardy-emoji-status"><b>Could not load emojis</b><small>Check your internet connection and retry.</small><button type="button" class="clippardy-emoji-retry">Retry</button></div>';$('.clippardy-emoji-retry',wrap)?.addEventListener('click',()=>{pickerPromise=null;loadEmoji(wrap);});}
+  function eraseLast() {
+    const box = $('#messageInput'); if (!box) return;
+    let start = Math.min(caretStart, box.value.length), end = Math.min(caretEnd, box.value.length);
+    if (start === end && start > 0) {   // remove one whole emoji, including skin tones and joined emoji
+      const before = box.value.slice(0, start);
+      const parts = window.Intl?.Segmenter ? [...new Intl.Segmenter().segment(before)].map(x => x.segment) : Array.from(before);
+      start -= parts[parts.length - 1].length;
+    }
+    box.value = box.value.slice(0, start) + box.value.slice(end);
+    caretStart = caretEnd = start; box.setSelectionRange(start, start);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function paintCorner() {   // emoji tab: delete key, as in other chat apps; other tabs: close
+    const b = panel.querySelector('.clippardy-picker-close'), erase = activeTab === 'emoji' && !reactionPick;
+    b.textContent = erase ? '⌫' : '×'; b.setAttribute('aria-label', erase ? 'Delete' : 'Close picker');
   }
   function switchTab(tab){
     activeTab=tab; panel.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===tab;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));});
     const host=$('.clippardy-picker-mount',panel); host.innerHTML='';
-    if(tab==='emoji'){host.innerHTML='<div class="clippardy-emoji-mount"></div>';loadEmoji($('.clippardy-emoji-mount',host));}
+    if(tab==='emoji'){host.innerHTML='<div class="clippardy-emoji-mount"></div>';const mount = $('.clippardy-emoji-mount',host); mount.style.cssText = 'height:100%;width:100%;overflow:hidden';
+      window.NCEmoji.mount(mount, u => { if (reactionPick) { const cb = reactionPick; close(); cb(u); } else insertEmoji(u); }); }
     else {host.innerHTML='<div class="clippardy-media-view"></div>';if(tab==='gif')renderGifs();else renderStickers();}
+    paintCorner();
+    layout();
   }
   function open(onPick){
     const reacting = typeof onPick === 'function';
@@ -124,10 +207,11 @@
     panel=document.createElement('section');panel.className='clippardy-keyboard-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Emoji GIF and sticker picker');
     panel.innerHTML=`<div class="clippardy-keyboard-grabber"><span></span></div><div class="clippardy-keyboard-toolbar"><button type="button" class="clippardy-picker-search-icon" aria-label="Search emojis">⌕</button><div class="clippardy-picker-tabs" role="tablist"><button type="button" data-tab="emoji" role="tab" aria-selected="true" class="active">☺ <span>Emoji</span></button><button type="button" data-tab="gif" role="tab" aria-selected="false">GIF</button><button type="button" data-tab="stickers" role="tab" aria-selected="false">▢ <span>Stickers</span></button></div><button type="button" class="clippardy-picker-close" aria-label="Close picker">×</button></div><div class="clippardy-picker-content"><div class="clippardy-picker-mount"></div></div>`;
     document.body.appendChild(panel);if(reacting)panel.classList.add('clippardy-reaction-mode');else{composer.classList.add('clippardy-picker-composer');$('#emojiBtn')?.setAttribute('aria-expanded','true');}layout();
-    $('.clippardy-picker-close',panel).addEventListener('click',close);
+    $('.clippardy-picker-close',panel).addEventListener('click',()=>{ if (activeTab === 'emoji' && !reactionPick) eraseLast(); else close(); });
     panel.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
-    $('.clippardy-picker-search-icon',panel).addEventListener('click',()=>{const search=panel.querySelector('emoji-picker')?.shadowRoot?.querySelector('input[type="search"],input');search?.focus();});
+    $('.clippardy-picker-search-icon',panel).addEventListener('click',()=>{if(activeTab==='gif'){setSheet('full');panel.querySelector('.ncg-search input')?.focus();return;}window.NCEmoji.toggleSearch(panel);});
     outsideHandler=e=>{if(panel&&!panel.contains(e.target)&&!composer?.contains(e.target)&&!e.target.closest?.('[data-react-open]'))close();};document.addEventListener('pointerdown',outsideHandler,true);
+    bindDrag();
     switchTab('emoji');
   }
   document.addEventListener('click',e=>{if(!e.target.closest?.('#emojiBtn'))return;e.preventDefault();e.stopImmediatePropagation();open();},true);
